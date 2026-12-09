@@ -23,11 +23,10 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.theme import Theme
-from textual.widgets import Button, DataTable, Input, ProgressBar, Select, Static
+from textual.widgets import Button, DataTable, Input, ProgressBar, Select, SelectionList, Static
 
 from imagen_cli.application import cache_service, matting, media_ops, superres
 from imagen_cli.application.operator_catalog import PRESET_PIPELINES as PRESETS
-from imagen_cli.application.skill_targets import prompt_order
 from imagen_cli.cli.human import render as human_render
 from imagen_cli.cli.options import (
     COMMAND_CONTROLS,
@@ -44,7 +43,7 @@ from imagen_cli.storage.private_state import PrivateStateStore
 from imagen_cli.storage.repositories import Repositories
 
 from . import preview
-from .forms import ChoiceForm, CreationForm, ModelUseForm, ProviderForm, SheetForm, SkillsForm
+from .forms import ChoiceForm, CreationForm, ModelUseForm, ProviderForm, SheetForm
 from .modal import Modal
 from .model_process import ModelProcessScreen
 
@@ -2695,6 +2694,7 @@ class SkillsScreen(Modal[bool]):
         super().__init__()
         self.deps = deps
         self.scope = "project"
+        self.agents: list[str] = []
         self.rows: list[dict[str, Any]] = []
         self.table: DataTable[Any] = DataTable(id="skills-table")
         self.status = Static("", id="skills-status")
@@ -2724,6 +2724,10 @@ class SkillsScreen(Modal[bool]):
                 ),
                 id="skills-scope-row",
             ),
+            Static(t("Agents (tick targets; All = every agent this scope supports)",
+                     "Agent（勾选目标；All = 该范围支持的全部 agent）"),
+                   id="skills-agents-label"),
+            SelectionList(id="skills-agents"),
             self.table,
             self.status,
             Horizontal(
@@ -2745,8 +2749,55 @@ class SkillsScreen(Modal[bool]):
             t("Skill", "技能"), t("Bundled", "随包版本"), t("Installed", "已装版本"),
             t("State", "状态"), t("Targets", "目标"),
         )
+        self._rebuild_agents()
         self.action_refresh()
         self.table.focus()
+
+    def _rebuild_agents(self, keep: bool = True) -> None:
+        """Fill the agent picker for the current scope.
+
+        Options: `all` (collapse to every agent supporting this scope) plus one
+        row per target with its destination. Ticks survive a scope switch only
+        when the agent still supports the new scope.
+        """
+        from imagen_cli.application.skill_targets import prompt_order, root_for
+
+        labels, preselected = prompt_order(self.scope)
+        current = set(self.agents) if keep and self.agents else set(preselected)
+        if "all" in current:
+            current.discard("all")
+            current.update(labels)
+        self.agents = [name for name in labels if name in current]
+        picker = self.query_one("#skills-agents", SelectionList)
+        picker.clear_options()
+        options: list[Any] = []
+        from rich.text import Text as _Text
+        from textual.widgets.selection_list import Selection as _Selection
+
+        all_on = bool(labels) and set(self.agents) == set(labels)
+        if labels:
+            marker = "x" if all_on else " "
+            options.append(_Selection(
+                _Text(f"[{marker}] all \u2192 {root_for(labels[0], self.scope).parent}"),
+                "all", all_on,
+            ))
+        for name in labels:
+            tick = "x" if name in self.agents else " "
+            options.append(_Selection(
+                _Text(f"[{tick}] {name} \u2192 {root_for(name, self.scope)}"),
+                name, name in self.agents,
+            ))
+        picker.add_options(options)
+        picker.styles.height = min(8, 2 + len(options))
+
+    def _agent_kwargs(self) -> list[str]:
+        """The `agents` argument for the service: explicit ticks, or all."""
+        labels = self._targets()
+        if not self.agents:
+            return ["all"]
+        if set(self.agents) == set(labels):
+            return ["all"]
+        return list(self.agents)
 
     # -- state ---------------------------------------------------------
     def _targets(self) -> list[str]:
@@ -2821,7 +2872,7 @@ class SkillsScreen(Modal[bool]):
             return
         list_fn = self._call("skills_list")
         try:
-            targets = self._targets()
+            targets = self._agent_kwargs()
             status, data = list_fn(agents=targets, scope=self.scope)
         except Exception as error:  # noqa: BLE001 - shown in the panel
             self.status.update(
@@ -2845,11 +2896,11 @@ class SkillsScreen(Modal[bool]):
         if self._last_message:
             self.status.update(self._last_message)
         else:
+            shown = "all" if targets == ["all"] else ", ".join(targets)
             self.status.update(
                 t(
-                    f"{len(self.rows)} skills · scope {self.scope} · "
-                    f"targets {len(targets)}",
-                    f"{len(self.rows)} 个技能 · 范围 {self.scope} · 目标 {len(targets)} 个",
+                    f"{len(self.rows)} skills · scope {self.scope} · agents: {shown}",
+                    f"{len(self.rows)} 个技能 · 范围 {self.scope} · agent：{shown}",
                 )
             )
 
@@ -2880,7 +2931,7 @@ class SkillsScreen(Modal[bool]):
         fn = self._call(f"skills_{verb}")
         kwargs: dict[str, Any] = {
             "scope": self.scope,
-            "agents": self._targets(),
+            "agents": self._agent_kwargs(),
         }
         if verb in {"install", "update"}:
             kwargs["force"] = force
@@ -2992,7 +3043,7 @@ class SkillsScreen(Modal[bool]):
 
         found: list[str] = []
         for name in names:
-            for _agent, root in skills_service._roots(self.scope, self._targets()):
+            for _agent, root in skills_service._roots(self.scope, self._agent_kwargs()):
                 target = root / name
                 if target.exists():
                     found.append(name)
@@ -3002,7 +3053,27 @@ class SkillsScreen(Modal[bool]):
     def on_select_changed(self, event: Select.Changed) -> None:
         if event.select.id == "skills-scope":
             self.scope = str(event.value)
+            self._rebuild_agents()
             self.action_refresh()
+
+    def on_selection_list_selection_toggled(
+        self, event: SelectionList.SelectionToggled[str]
+    ) -> None:
+        event.stop()
+        if event.selection_list.id != "skills-agents":
+            return
+        picker = self.query_one("#skills-agents", SelectionList)
+        labels = self._targets()
+        toggled = str(event.selection.value)
+        if toggled == "all":
+            # `all` is a shortcut, not an agent: on ticks every label, off
+            # clears. Read the toggle from the row state after the event.
+            self.agents = list(labels) if "all" in picker.selected else []
+        else:
+            chosen = {str(value) for value in picker.selected} - {"all"}
+            self.agents = [name for name in labels if name in chosen]
+        self._rebuild_agents()
+        self.action_refresh()
 
     def on_data_table_row_selected(self, _: DataTable.RowSelected) -> None:
         self.action_install()
@@ -4186,7 +4257,7 @@ class WorkbenchApp(App[None]):
         self.push_screen(CommandPaletteScreen(), chosen)
 
     def _open_command(self, command: str) -> None:
-        if command == "skills":
+        if command == "skills" or command.startswith("skills "):
             self.action_skills()
             return
         if self.deps.execute is None:
@@ -4212,8 +4283,6 @@ class WorkbenchApp(App[None]):
 
     def _open_command_form(self, command: str) -> None:
         fields, optional = command_fields(command)
-        if command == "skills uninstall":
-            fields = [field for field in fields if field[0] != "yes"]
         controls = _control_fields(command)
         control_names = {name for name, _, _ in controls}
         fields = [field for field in fields if field[0] not in control_names] + controls
@@ -4238,24 +4307,6 @@ class WorkbenchApp(App[None]):
                 )
             except (ValueError, TypeError) as error:
                 self._say(t("Parameter error: ", "参数错误：") + _sanitize(error), "error")
-                return
-            if command.startswith("skills ") and arguments.get("force"):
-                scope = arguments.get("scope", "project")
-                targets = ", ".join(arguments.get("target", []))
-                names = ", ".join(arguments.get("skill", []))
-
-                def confirmed(answer: bool | None) -> None:
-                    if answer is True:
-                        if command == "skills uninstall":
-                            arguments["yes"] = True
-                        self._run_command(command, arguments, options)
-
-                self.push_screen(ConfirmScreen(t(
-                    f"Discard local edits in managed skills? {command}: {names}; "
-                    f"scope {scope}; targets {targets}. Unmanaged paths remain protected.",
-                    f"丢弃受管技能的本地修改？{command}：{names}；范围 {scope}；"
-                    f"目标 {targets}。非受管目录仍受保护。",
-                )), confirmed)
                 return
             self._run_command(command, arguments, options)
 
@@ -4325,22 +4376,10 @@ class WorkbenchApp(App[None]):
             except ValidationError as error:
                 raise ValueError(describe_validation(error)) from error
 
-        form = SkillsForm if command.startswith("skills ") else ChoiceForm
-        submit_label = t("Run", "执行")
-        if command.startswith("skills "):
-            optional -= {"scope", "skill", "target"}
-            order = {"scope": 0, "skill": 1, "target": 2, "force": 3, "yes": 4}
-            fields.sort(key=lambda field: order.get(field[0], 5))
-            submit_label = {
-                "skills list": t("Show status", "查看状态"),
-                "skills install": t("Install", "安装"),
-                "skills update": t("Update", "更新"),
-                "skills uninstall": t("Uninstall", "卸载"),
-            }[command]
         self.push_screen(
-            form(
+            ChoiceForm(
                 title, fields, choices=choices, multiple=multiple, custom=custom, optional=optional,
-                validate_values=validate_values, submit_label=submit_label,
+                validate_values=validate_values, submit_label=t("Run", "执行"),
             ),
             done,
         )
@@ -4435,16 +4474,6 @@ class WorkbenchApp(App[None]):
             if known:
                 choices["artifacts"] = known
                 multiple["artifacts"] = [value for _, value in known]
-        if command.startswith("skills "):
-            from imagen_cli.application import skills_service
-            from imagen_cli.application.skill_targets import root_for
-
-            labels, preselected = prompt_order()
-            choices["target"] = [(f"{label} → {root_for(label, 'project')}", label)
-                                 for label in labels]
-            multiple["target"] = preselected
-            choices["skill"] = [(row["name"], row["name"]) for row in skills_service.available()]
-            multiple["skill"] = [value for _, value in choices["skill"]]
         if command in _EXISTING_PROFILE_COMMANDS:
             choices["profile"] = [
                 (

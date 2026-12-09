@@ -7,7 +7,6 @@ from textual.widgets import Input, Select, SelectionList, Static
 
 from imagen_cli.application.container import Container
 from imagen_cli.cli.tui.app import Deps, ResultScreen, SkillsScreen, WorkbenchApp
-from imagen_cli.cli.tui.forms import SkillsForm
 
 
 async def until(pilot, condition):
@@ -64,12 +63,15 @@ def test_skills_page_lists_and_manages(tmp_path, monkeypatch, size, scope):
                 screen.table.move_cursor(row=index)
                 await pilot.pause()
                 screen.action_install()
-                await until(
-                    pilot,
-                    lambda: (tmp_path / ".claude/skills/imagen/SKILL.md").is_file()
-                    if scope == "project"
-                    else (tmp_path / "home/.claude/skills/imagen/SKILL.md").is_file(),
-                )
+                def _installed_anywhere() -> bool:
+                    from imagen_cli.application import skills_service
+
+                    return any(
+                        (root / "imagen" / "SKILL.md").is_file()
+                        for _agent, root in skills_service._roots(scope, screen.agents)
+                    )
+
+                await until(pilot, _installed_anywhere)
                 # Update on a current copy is a no-op success path.
                 screen.action_update()
                 await pilot.pause()
@@ -118,9 +120,10 @@ def test_skills_page_uninstall_needs_confirmation(tmp_path, monkeypatch):
     asyncio.run(exercise())
 
 
-def test_command_form_still_opens_for_skills(tmp_path, monkeypatch):
-    """The generic command palette form remains available for every command."""
+def test_skills_commands_open_the_dedicated_page(tmp_path, monkeypatch):
+    """Every `skills ...` palette entry lands on SkillsScreen, never a form."""
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
 
     async def exercise():
         with Container(workspace=str(tmp_path / "workspace")) as container:
@@ -128,15 +131,13 @@ def test_command_form_still_opens_for_skills(tmp_path, monkeypatch):
                 Deps(container.repositories, container.artifact_store, execute=container.execute)
             )
             async with app.run_test(size=(100, 30)) as pilot:
-                app._open_command("skills install")
-                await until(
-                    pilot,
-                    lambda: isinstance(app.screen, SkillsForm)
-                    and bool(app.screen.query("#scope")),
-                )
-                assert isinstance(app.screen, SkillsForm)
-                await pilot.press("escape")
-                await until(pilot, lambda: not isinstance(app.screen, SkillsForm))
+                for command in ("skills", "skills list", "skills install", "skills update",
+                                "skills uninstall"):
+                    app._open_command(command)
+                    await until(pilot, lambda: isinstance(app.screen, SkillsScreen))
+                    assert isinstance(app.screen, SkillsScreen)
+                    await pilot.press("escape")
+                    await until(pilot, lambda: not isinstance(app.screen, SkillsScreen))
 
     asyncio.run(exercise())
 
@@ -164,7 +165,8 @@ def test_invalid_command_form_retains_values(tmp_path):
     asyncio.run(exercise())
 
 
-def test_scope_change_never_substitutes_another_target(tmp_path, monkeypatch):
+def test_scope_change_filters_agent_targets(tmp_path, monkeypatch):
+    """Switching scope drops ticks for agents the new scope does not support."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv('HOME', str(tmp_path / 'home'))
 
@@ -172,23 +174,21 @@ def test_scope_change_never_substitutes_another_target(tmp_path, monkeypatch):
         with Container(workspace=str(tmp_path / 'workspace')) as container:
             app = WorkbenchApp(Deps(container.repositories, container.artifact_store,
                                     execute=container.execute))
-            async with app.run_test() as pilot:
-                app._open_command('skills uninstall')
-                await until(pilot, lambda: isinstance(app.screen, SkillsForm)
-                            and bool(app.screen.query('#target')))
-                form = app.screen
-                targets = form.query_one('#target', SelectionList)
-                targets.deselect_all()
-                targets.select('eve')  # project-only
-                form.query_one('#scope', Select).value = 'global'
+            async with app.run_test(size=(100, 40)) as pilot:
+                app.action_skills()
+                await until(pilot, lambda: isinstance(app.screen, SkillsScreen))
+                screen = app.screen
+                picker = screen.query_one('#skills-agents', SelectionList)
+                picker.focus()
+                picker.deselect_all()
                 await pilot.pause()
-                assert targets.selected == []
-                await pilot.press('ctrl+enter')
-                assert app.screen is form
-                assert 'target' in str(form.query_one('#form-status', Static).render())
-                form.query_one('#scope', Select).value = 'project'
+                picker.toggle('eve')  # project-only
                 await pilot.pause()
-                assert targets.selected == []
+                assert screen.agents == ['eve']
+                screen.query_one('#skills-scope', Select).value = 'global'
+                await pilot.pause()
+                assert 'eve' not in screen.agents
+                assert screen.agents == []
 
     asyncio.run(exercise())
 

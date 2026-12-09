@@ -876,27 +876,3 @@ class CreationForm(ChoiceForm):
             self.query_one("#form-status", Static).update(message)
             return
         super().submit()
-
-
-class SkillsForm(ChoiceForm):
-    """Scope-aware agent choices, with destinations visible before executing."""
-
-    DEFAULT_CSS = "SkillsForm SelectionList { height: auto; max-height: 8; min-height: 3; }"
-
-    def on_select_changed(self, event: Select.Changed) -> None:
-        super().on_select_changed(event)
-        if event.select.id != "scope" or event.value not in {"project", "global"}:
-            return
-        from imagen_cli.application.skill_targets import prompt_order, root_for
-
-        scope = str(event.value)
-        labels, _ = prompt_order(scope)
-        picker = self.query_one("#target", SelectionList)
-        picked = set(picker.selected)
-        selected = picked.intersection(labels)
-        picker.clear_options()
-        picker.add_options([
-            Selection(Text(f"[{'x' if name in selected else ' '}] {name} → "
-                           f"{root_for(name, scope)}"), name, name in selected)
-            for name in labels
-        ])

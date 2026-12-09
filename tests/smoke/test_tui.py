@@ -1577,9 +1577,11 @@ def test_palette_superres_fetch_offers_the_cli_weights_catalog(deps):
 
 
 def test_palette_skills_install_offers_the_cli_target_checklist(deps):
+    """The skills page lists every agent target with its destination, ticked per prompt_order."""
     from textual.widgets import SelectionList
 
     from imagen_cli.application.skill_targets import prompt_order
+    from imagen_cli.cli.tui.app import SkillsScreen
 
     deps_value, _ = deps
     deps_value.execute = lambda command, arguments: ("succeeded", {})
@@ -1590,14 +1592,19 @@ def test_palette_skills_install_offers_the_cli_target_checklist(deps):
         async with app.run_test(size=(120, 40)) as pilot:
             app._open_command("skills install")
             await pilot.pause()
-            listing = app.screen.query_one("#target", SelectionList)
-            prompts = [option.prompt.plain for option in listing._options]
-            assert [prompt[4:].split(" → ", 1)[0] for prompt in prompts] == labels
-            assert all(" → " in prompt for prompt in prompts)
-            assert [prompt[:3] for prompt in prompts] == [
+            assert isinstance(app.screen, SkillsScreen)
+            listing = app.screen.query_one("#skills-agents", SelectionList)
+            prompts = [option.prompt.plain for option in listing.options]
+            values = [option.value for option in listing.options]
+            assert values[0] == "all"
+            assert values[1:] == labels
+            assert all(" \u2192 " in prompt for prompt in prompts)
+            ticked = [prompt[:3] for prompt in prompts]
+            assert ticked[0] == "[ ]"
+            assert ticked[1:] == [
                 "[x]" if label in preselected else "[ ]" for label in labels
             ]
-            assert app.screen.values()["target"] == ",".join(preselected)
+            assert app.screen.agents == preselected
 
     asyncio.run(run())
 
@@ -1632,41 +1639,48 @@ def test_palette_offers_known_profiles_but_creation_still_types_its_own(deps):
     asyncio.run(run())
 
 
-def test_palette_skills_targets_submit_as_the_cli_flags(deps):
-    """Ticking the checklist must produce the arguments the CLI picker would build."""
-    from textual.widgets import Button, SelectionList
+def test_palette_skills_targets_submit_as_the_cli_flags(deps, tmp_path, monkeypatch):
+    """Ticking agents on the page installs exactly there; `all` covers every label."""
+    from textual.widgets import SelectionList
 
-    from imagen_cli.application.skill_targets import prompt_order
+    from imagen_cli.cli.tui.app import SkillsScreen
 
     deps_value, _ = deps
-    calls = []
-
-    def execute(command, arguments):
-        calls.append((command, arguments))
-        return "succeeded", {}
-
-    deps_value.execute = execute
-    _, preselected = prompt_order()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
 
     async def run():
         app = WorkbenchApp(deps_value)
         async with app.run_test(size=(120, 40)) as pilot:
             app._open_command("skills install")
             await pilot.pause()
-            listing = app.screen.query_one("#target", SelectionList)
-            assert listing.selected == preselected
-            listing.deselect("claude-code")
+            assert isinstance(app.screen, SkillsScreen)
+            screen = app.screen
+            for _ in range(20):
+                await pilot.pause()
+                if screen.table.row_count:
+                    break
+            listing = screen.query_one("#skills-agents", SelectionList)
+            listing.focus()
+            listing.deselect_all()
             await pilot.pause()
-            app.screen.query_one("#submit", Button).press()
-            await app.workers.wait_for_complete()
+            listing.toggle("claude-code")
             await pilot.pause()
+            assert screen.agents == ["claude-code"]
+            screen.table.move_cursor(
+                row=[row["name"] for row in screen.rows].index("imagen")
+            )
+            await pilot.pause()
+            screen.action_install()
+            for _ in range(40):
+                await pilot.pause()
+                if (tmp_path / ".claude/skills/imagen/SKILL.md").is_file():
+                    break
+            assert (tmp_path / ".claude/skills/imagen/SKILL.md").is_file()
+            # The unticked default (universal) must not receive a copy.
+            assert not (tmp_path / ".agents/skills/imagen/SKILL.md").exists()
 
     asyncio.run(run())
-    targets = [name for name in preselected if name != "claude-code"]
-    assert calls == [
-        ("skills install", {"force": False, "scope": "project", "target": targets,
-                            "skill": ["imagen", "imagen-assets", "imagen-batch"]})
-    ]
 
 
 def _superres_workspace(monkeypatch, tmp_path):
@@ -2013,11 +2027,10 @@ def test_checklist_tick_text_follows_the_toggle(deps):
     """Textual draws one glyph for both states, so the [x]/[ ] label carries the state."""
     from textual.widgets import SelectionList
 
+    from imagen_cli.cli.tui.app import SkillsScreen
+
     deps_value, _ = deps
     deps_value.execute = lambda command, arguments: ("succeeded", {})
-
-    def tick(lister, index):
-        return str(lister.options[index].prompt)[:3]
 
     async def run():
         app = WorkbenchApp(deps_value)
@@ -2025,15 +2038,19 @@ def test_checklist_tick_text_follows_the_toggle(deps):
             await pilot.pause()
             app._open_command("skills install")
             await pilot.pause()
-            lister = app.screen.query_one("#target", SelectionList)
-            first = lister.options[0].value
+            assert isinstance(app.screen, SkillsScreen)
+            lister = app.screen.query_one("#skills-agents", SelectionList)
+            first_value = lister.options[1].value
+            assert str(lister.options[1].prompt).startswith("[x]") or \
+                str(lister.options[1].prompt).startswith("[ ]")
+            lister.focus()
+            lister.toggle(first_value)
             await pilot.pause()
-            lister.deselect(first)
+            after = str(lister.options[1].prompt)[:3]
+            lister.toggle(first_value)
             await pilot.pause()
-            assert tick(lister, 0) == "[ ]"
-            lister.select(first)
-            await pilot.pause()
-            assert tick(lister, 0) == "[x]"
+            before = str(lister.options[1].prompt)[:3]
+            assert {after, before} == {"[x]", "[ ]"}
 
     asyncio.run(run())
 
@@ -2093,6 +2110,8 @@ def test_checklist_untick_needs_no_button_widget(deps):
     """The tick box is drawn inline by Textual, so a click on the row must still toggle it."""
     from textual.widgets import SelectionList
 
+    from imagen_cli.cli.tui.app import SkillsScreen
+
     deps_value, _ = deps
     deps_value.execute = lambda command, arguments: ("succeeded", {})
 
@@ -2102,21 +2121,14 @@ def test_checklist_untick_needs_no_button_widget(deps):
             await pilot.pause()
             app._open_command("skills install")
             await pilot.pause()
-            form = app.screen
-            lister = form.query_one("#target", SelectionList)
-            first = lister.options[0].value
-            before = form.values()["target"].split(",")
-            assert first in before
-            await pilot.click("#target", offset=(3, 0))
+            assert isinstance(app.screen, SkillsScreen)
+            screen = app.screen
+            lister = screen.query_one("#skills-agents", SelectionList)
+            first_tick = str(lister.options[1].prompt).startswith("[x]")
+            await pilot.click("#skills-agents", offset=(3, 1))
             await pilot.pause()
-            assert str(lister.options[0].prompt).startswith("[ ]")
-            after = form.values()["target"].split(",")
-            assert first not in after
-            await pilot.click("#target", offset=(3, 0))
-            await pilot.pause()
-            assert str(lister.options[0].prompt).startswith("[x]")
-            # Re-ticking appends, so compare as a set rather than as an order.
-            assert set(form.values()["target"].split(",")) == set(before)
+            now_ticked = str(lister.options[1].prompt).startswith("[x]")
+            assert now_ticked is not first_tick
 
     asyncio.run(run())
 
