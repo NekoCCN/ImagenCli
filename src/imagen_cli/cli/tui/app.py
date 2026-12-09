@@ -2695,6 +2695,7 @@ class SkillsScreen(Modal[bool]):
         self.deps = deps
         self.scope = "project"
         self.agents: list[str] = []
+        self._agents_seeded = False
         self.rows: list[dict[str, Any]] = []
         self.table: DataTable[Any] = DataTable(id="skills-table")
         self.status = Static("", id="skills-status")
@@ -2763,7 +2764,11 @@ class SkillsScreen(Modal[bool]):
         from imagen_cli.application.skill_targets import prompt_order, root_for
 
         labels, preselected = prompt_order(self.scope)
-        current = set(self.agents) if keep and self.agents else set(preselected)
+        if keep and self._agents_seeded:
+            current = set(self.agents)
+        else:
+            current = set(preselected)
+            self._agents_seeded = True
         if "all" in current:
             current.discard("all")
             current.update(labels)
@@ -3069,10 +3074,11 @@ class SkillsScreen(Modal[bool]):
             # `all` is a shortcut, not an agent: on ticks every label, off
             # clears. Read the toggle from the row state after the event.
             self.agents = list(labels) if "all" in picker.selected else []
+            self._rebuild_agents(keep=False)
         else:
             chosen = {str(value) for value in picker.selected} - {"all"}
             self.agents = [name for name in labels if name in chosen]
-        self._rebuild_agents()
+            self._rebuild_agents()
         self.action_refresh()
 
     def on_data_table_row_selected(self, _: DataTable.RowSelected) -> None:

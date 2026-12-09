@@ -37,6 +37,15 @@ class Recorder:
         return {}
 
 
+async def until(pilot, condition):
+    """Wait for dispatched screen callbacks, not just one idle message queue."""
+    async with asyncio.timeout(10):
+        while True:
+            await pilot.pause()
+            if condition():
+                return
+
+
 @pytest.fixture
 def deps(tmp_path: Path):
     root = tmp_path / "workspace"
@@ -1663,10 +1672,8 @@ def test_palette_skills_targets_submit_as_the_cli_flags(deps, tmp_path, monkeypa
             listing = screen.query_one("#skills-agents", SelectionList)
             listing.focus()
             listing.deselect_all()
-            await pilot.pause()
             listing.toggle("claude-code")
-            await pilot.pause()
-            assert screen.agents == ["claude-code"]
+            await until(pilot, lambda: screen.agents == ["claude-code"])
             screen.table.move_cursor(
                 row=[row["name"] for row in screen.rows].index("imagen")
             )
@@ -2039,16 +2046,18 @@ def test_checklist_tick_text_follows_the_toggle(deps):
             app._open_command("skills install")
             await pilot.pause()
             assert isinstance(app.screen, SkillsScreen)
-            lister = app.screen.query_one("#skills-agents", SelectionList)
+            screen = app.screen
+            lister = screen.query_one("#skills-agents", SelectionList)
             first_value = lister.options[1].value
             assert str(lister.options[1].prompt).startswith("[x]") or \
                 str(lister.options[1].prompt).startswith("[ ]")
             lister.focus()
+            lister.deselect_all()
             lister.toggle(first_value)
-            await pilot.pause()
+            await until(pilot, lambda: screen.agents == [first_value])
             after = str(lister.options[1].prompt)[:3]
             lister.toggle(first_value)
-            await pilot.pause()
+            await until(pilot, lambda: screen.agents == [])
             before = str(lister.options[1].prompt)[:3]
             assert {after, before} == {"[x]", "[ ]"}
 
@@ -2124,11 +2133,11 @@ def test_checklist_untick_needs_no_button_widget(deps):
             assert isinstance(app.screen, SkillsScreen)
             screen = app.screen
             lister = screen.query_one("#skills-agents", SelectionList)
-            first_tick = str(lister.options[1].prompt).startswith("[x]")
+            first_value = lister.options[1].value
+            lister.deselect_all()
             await pilot.click("#skills-agents", offset=(3, 1))
-            await pilot.pause()
-            now_ticked = str(lister.options[1].prompt).startswith("[x]")
-            assert now_ticked is not first_tick
+            await until(pilot, lambda: screen.agents == [first_value])
+            assert screen.agents == [first_value]
 
     asyncio.run(run())
 

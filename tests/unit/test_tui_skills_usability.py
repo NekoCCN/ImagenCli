@@ -181,14 +181,11 @@ def test_scope_change_filters_agent_targets(tmp_path, monkeypatch):
                 picker = screen.query_one('#skills-agents', SelectionList)
                 picker.focus()
                 picker.deselect_all()
-                await pilot.pause()
                 picker.toggle('eve')  # project-only
-                await pilot.pause()
-                assert screen.agents == ['eve']
+                await until(pilot, lambda: screen.agents == ['eve'])
                 screen.query_one('#skills-scope', Select).value = 'global'
-                await pilot.pause()
+                await until(pilot, lambda: screen.agents == [])
                 assert 'eve' not in screen.agents
-                assert screen.agents == []
 
     asyncio.run(exercise())
 
