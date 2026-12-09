@@ -3468,7 +3468,8 @@ class WorkbenchApp(App[None]):
     def _sync_actions(self) -> None:
         for identity in ("edit", "transform", "model-process", "open", "save"):
             self.query_one(f"#action-{identity}", Button).disabled = not self.film_items
-        self.query_one("#action-import", Button).disabled = self.current is None
+        # Import stays available with no session: the default opens in place.
+        self.query_one("#action-import", Button).disabled = False
         self.query_one("#action-prev", Button).disabled = self.film_index <= 0
         self.query_one("#action-next", Button).disabled = (
             self.film_index < 0 or self.film_index >= len(self.film_items) - 1
@@ -4297,14 +4298,54 @@ class WorkbenchApp(App[None]):
         self._open_current(True)
 
     def action_import_image(self) -> None:
-        if self.current is None or self.deps.import_image is None:
-            self._say(t("No session to import into", "没有可导入的会话"), "info")
-            return
         session = self.current
         self.push_screen(
             FilePickerScreen(start=Path.home(), mode="open"),
-            lambda chosen: self._import_chosen(chosen, session),
+            lambda chosen: self._import_destination(chosen, session),
         )
+
+    def _import_destination(self, chosen: Path | None, session: str | None = None) -> None:
+        """Default is file-first: open the file in place without touching the database.
+
+        Only an explicit Yes stores a copy in the current session.
+        """
+        if chosen is None:
+            return
+        if session is None or self.deps.import_image is None:
+            self._say(
+                t(
+                    f"Opened in place (not stored): {chosen}",
+                    f"已原地打开（未入库）：{chosen}",
+                ),
+                "ok",
+            )
+            return
+        prompt = t(
+            f"Open {chosen.name} in place (not stored) by default.\n"
+            "Press Yes to store a copy in the current session instead.",
+            f"{chosen.name} 默认原地打开（不入库）。\n"
+            "按是则把副本存入当前会话。",
+        )
+        self.push_screen(
+            ConfirmScreen(prompt),
+            lambda store: self._import_confirmed(chosen, session, bool(store)),
+        )
+
+    def _import_confirmed(
+        self, chosen: Path | None, session: str | None, store: bool
+    ) -> None:
+        if chosen is None:
+            return
+        if not store:
+            self._say(
+                t(
+                    f"Opened in place (not stored): {chosen}",
+                    f"已原地打开（未入库）：{chosen}",
+                ),
+                "ok",
+            )
+            return
+        self._import_chosen(chosen, session)
 
     def _import_chosen(self, chosen: Path | None, session: str | None = None) -> None:
         session = session or self.current

@@ -15,6 +15,7 @@ from imagen_cli.storage.artifacts import (
     looks_like_video,
 )
 from imagen_cli.storage.repositories import Repositories
+from imagen_cli.storage.safety import fsync_directory
 
 
 def parent_of(path: PurePath) -> PurePath | None:
@@ -60,6 +61,58 @@ def import_image(
         "session": session_id,
         "artifact": dict(artifact),
         "path": str(store.get(identity)),
+    }
+
+
+
+def default_output_path(source: str | Path, data: bytes | None = None) -> Path:
+    """Sibling of ``source`` named ``<stem>.imagen<ext>``; never the source itself."""
+    path = Path(source)
+    extension = path.suffix or ".png"
+    if data:
+        try:
+            import io
+
+            from PIL import Image
+
+            with Image.open(io.BytesIO(data)) as opened:
+                formats = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp", "AVIF": ".avif"}
+                extension = formats.get(opened.format or "", extension)
+        except Exception:
+            pass
+    return path.with_name(f"{path.stem}.imagen{extension}")
+
+
+def write_new_file(destination: str | Path, data: bytes) -> dict[str, Any]:
+    """Write ``data`` to a brand-new file, creating parent directories.
+
+    Refuses to replace anything: an existing destination is a conflict the
+    caller reports, never a silent overwrite.
+    """
+    target = Path(destination)
+    if not target.name or target.is_dir() or "\x00" in str(target):
+        raise ValueError("destination must name a new file")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        raise FileExistsError(str(target))
+    fd = os.open(
+        target,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+        0o600,
+    )
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    fsync_directory(target.parent)
+    return {
+        "path": str(target.absolute()),
+        "bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
     }
 
 

@@ -525,6 +525,9 @@ def _input_schema(name: str) -> dict[str, Any]:
     elif name == "transform":
         properties = {
             "artifact": {"type": "string", "pattern": "^art_[0-9a-f]{32}$"},
+            "file": text,
+            "to": text,
+            "store": {"type": "boolean", "default": False},
             "pipeline": text,
             "op": text,
             "preset": text,
@@ -532,15 +535,18 @@ def _input_schema(name: str) -> dict[str, Any]:
             "timeout": {"type": "number", "minimum": 0},
             "budget_approval": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         }
-        required = ("artifact",)
+        required = ()
     elif name == "sheet":
         properties = {
             "artifacts": {"type": "string", "minLength": 1},
+            "files": {"type": "array", "items": text, "minItems": 1},
+            "to": text,
+            "store": {"type": "boolean", "default": False},
             "session": text,
             "columns": {"type": "integer", "minimum": 1, "maximum": 10, "default": 3},
             "cell": {"type": "integer", "minimum": 32, "maximum": 2048, "default": 256},
         }
-        required = ("artifacts",)
+        required = ()
     elif name == "ops":
         properties = {
             "op": text,
@@ -551,6 +557,9 @@ def _input_schema(name: str) -> dict[str, Any]:
     elif name == "superres run":
         properties = {
             "artifact": {"type": "string", "pattern": "^art_[0-9a-f]{32}$"},
+            "file": text,
+            "to": text,
+            "store": {"type": "boolean", "default": False},
             "model": text,
             "backend": text,
             "session": text,
@@ -560,7 +569,7 @@ def _input_schema(name: str) -> dict[str, Any]:
             "budget_approval": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
             "timeout": {"type": "number", "minimum": 0, "default": 900},
         }
-        required = ("artifact", "model")
+        required = ("model",)
     elif name == "superres models":
         properties = {"verify": {"type": "boolean", "default": False}}
         required = ()
@@ -619,8 +628,12 @@ def _input_schema(name: str) -> dict[str, Any]:
                 "minLength": 1,
                 "default": "env:REPLICATE_API_TOKEN",
             },
+            "provider": {"enum": ["local", "api", "remote"], "default": "local"},
+            "file": text,
+            "to": text,
+            "store": {"type": "boolean", "default": False},
         }
-        required = ("artifact",)
+        required = ()
     elif name == "matting models":
         properties = {"verify": {"type": "boolean", "default": False}}
         required = ()
@@ -932,8 +945,10 @@ def _input_schema(name: str) -> dict[str, Any]:
         properties = {
             "first": {"type": "string", "pattern": "^art_[0-9a-f]{32}$"},
             "second": {"type": "string", "pattern": "^art_[0-9a-f]{32}$"},
+            "file": text,
+            "second_file": text,
         }
-        required = ("first", "second")
+        required = ()
     elif name in {"asset show", "asset delete", "asset remove"}:
         properties = {"artifact": {"type": "string", "pattern": "^art_[0-9a-f]{32}$"}}
         required = ("artifact",)
@@ -961,6 +976,21 @@ def _input_schema(name: str) -> dict[str, Any]:
     if name == "profile set":
         # Either an existing credential reference, or a key file stored privately now.
         schema["anyOf"] = [{"required": ["credential_ref"]}, {"required": ["key_file"]}]
+    if name in {"transform", "matting run"}:
+        # File mode is the default source: --file PATH instead of an artifact id.
+        schema["anyOf"] = [{"required": ["artifact"]}, {"required": ["file"]}]
+    elif name == "superres run":
+        schema["anyOf"] = [
+            {"required": ["artifact", "model"]},
+            {"required": ["file", "model"]},
+        ]
+    elif name == "compare":
+        schema["anyOf"] = [
+            {"required": ["first", "second"]},
+            {"required": ["file", "second_file"]},
+        ]
+    elif name == "sheet":
+        schema["anyOf"] = [{"required": ["artifacts"]}, {"required": ["files"]}]
     return schema
 
 
@@ -991,7 +1021,15 @@ def _data_schema(command: Command) -> dict[str, Any]:
         return _object(
             {
                 "artifact": {"type": "object"},
+                "mode": {"type": "string"},
+                "provider": {"type": "string"},
                 "source": {"type": "string"},
+                "source_sha256": {"type": "string"},
+                "path": {"type": "string"},
+                "bytes": {"type": "integer"},
+                "sha256": {"type": "string"},
+                "stored": {"type": "boolean"},
+                "session": {"type": "string"},
                 "job": {"type": "object"},
                 "artifacts": {"type": "array", "items": {"type": "object"}},
                 "next_actions": {"type": "array", "items": {"type": "object"}},
@@ -1003,9 +1041,15 @@ def _data_schema(command: Command) -> dict[str, Any]:
         return _object(
             {
                 "artifact": {"type": "object"},
+                "mode": {"type": "string"},
+                "path": {"type": "string"},
+                "bytes": {"type": "integer"},
+                "sha256": {"type": "string"},
+                "stored": {"type": "boolean"},
+                "session": {"type": "string"},
                 "sources": {"type": "array", "items": {"type": "object"}},
             },
-            ("artifact", "sources"),
+            ("sources",),
         )
     if command.name == "superres models":
         return _object(
@@ -1061,6 +1105,7 @@ def _data_schema(command: Command) -> dict[str, Any]:
             {
                 "first": {"type": "string"},
                 "second": {"type": "string"},
+                "files": {"type": "array", "items": {"type": "string"}},
                 "width": {"type": "integer"},
                 "height": {"type": "integer"},
                 "identical": {"type": "boolean"},
@@ -1068,7 +1113,7 @@ def _data_schema(command: Command) -> dict[str, Any]:
                 "ssim": {"type": "number"},
                 "ssim_metric": {"type": "string"},
             },
-            ("first", "second", "identical", "psnr", "ssim", "ssim_metric"),
+            ("identical", "psnr", "ssim", "ssim_metric"),
         )
     if command.name.startswith("models "):
         return _object(

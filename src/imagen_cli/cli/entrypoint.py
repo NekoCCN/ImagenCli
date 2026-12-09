@@ -319,6 +319,10 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                 "force",
                 "target",
                 "global",
+                "file",
+                "files",
+                "second-file",
+                "store",
             }
             if name not in OPTION_METADATA and not local_option:
                 raise UsageError(i18n.t(f"Unknown option --{name}.", f"未知选项 --{name}。"))
@@ -328,7 +332,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             )
             target = parameters if local_option else controls
             repeated = name in {"input", "reference", "skill", "target", "region",
-                                "set-env"}
+                                "set-env", "files"}
             if field in target and not repeated:
                 raise UsageError(
                     i18n.t(f"Option --{name} appears twice.", f"选项 --{name} 重复出现。")
@@ -352,6 +356,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                 "source",
                 "include-invisible",
                 "push",
+                "store",
             }
             if name == "tile" and watermark_invocation:
                 boolean = True
@@ -634,9 +639,13 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
         validate(parameters, schema)
         return command, parameters, options
     if command == "transform":
-        if len(words) != 1:
-            raise _need(command, words, 1, "one artifact id", "一个产物标识")
-        parameters["artifact"] = words[0]
+        if "file" in parameters:
+            if words:
+                raise _no_positional(command, words)
+        else:
+            if len(words) != 1:
+                raise _need(command, words, 1, "one artifact id", "一个产物标识")
+            parameters["artifact"] = words[0]
         if "timeout" in controls:
             parameters["timeout"] = options.timeout
         if "pipeline" not in parameters and "op" not in parameters and "preset" not in parameters:
@@ -709,7 +718,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
         return command, parameters, options
     if command == "matting run":
         if words:
-            if len(words) != 1 or "artifact" in parameters:
+            if len(words) != 1 or "artifact" in parameters or "file" in parameters:
                 raise _need(command, words, 1, "one artifact id", "一个产物标识")
             parameters["artifact"] = words[0]
         if "timeout" in controls:
@@ -766,7 +775,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
         return command, parameters, options
     if command == "superres run":
         if words:
-            if len(words) != 1 or "artifact" in parameters:
+            if len(words) != 1 or "artifact" in parameters or "file" in parameters:
                 raise _need(command, words, 1, "one artifact id", "一个产物标识")
             parameters["artifact"] = words[0]
         if "timeout" in controls:
@@ -783,7 +792,12 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             raise _need(command, words, 1, "one model name", "一个模型名")
         parameters["model"] = words[0]
         words = []
-    if command in {"compare", "sheet", "superres fetch", "superres install",
+    if command in {"compare", "sheet"}:
+        if words:
+            raise _no_positional(command, words)
+        validate(parameters, discover(command)["input_schema"])
+        return command, parameters, options
+    if command in {"superres fetch", "superres install",
                    "superres doctor", "superres benchmark"}:
         if words:
             raise _no_positional(command, words)

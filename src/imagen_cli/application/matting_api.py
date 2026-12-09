@@ -184,9 +184,9 @@ def _inside_store(path: Any, store: Any) -> bool:
 
 
 def run(
-    repositories: Any,
-    store: Any,
-    artifact: str,
+    repositories: Any = None,
+    store: Any = None,
+    artifact: str | None = None,
     *,
     model: str = DEFAULT_MODEL,
     session: str | None = None,
@@ -200,6 +200,9 @@ def run(
     transport: Any = None,
     predictor: Any = None,
     fetch: Any = None,
+    file: str | Path | None = None,
+    to: str | Path | None = None,
+    store_result: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Matte one artifact on Replicate, after an explicit, digest-bound approval."""
     from imagen_cli import i18n
@@ -219,25 +222,45 @@ def run(
             "视频抠图尚未实现；API 路径只处理静态图。",
         ))
 
-    row = repositories.get("artifacts", artifact)
-    path = store.get(artifact) if artifact else None
-    if row is None or path is None or row["save_state"] != "published":
+    file_mode = file is not None
+    file_path: Path | None = Path(file) if file is not None else None
+    if file_mode and artifact is not None:
         return "validation_error", _failure("validation_error", i18n.t(
-            "The source must be a published artifact.",
-            "源必须是已发布的产物。",
+            "Give either an artifact id or --file, not both.",
+            "只能给产物标识或 --file，其一即可。",
         ))
-    data = path.read_bytes() if _inside_store(path, store) else None
-    if data is None:
-        return "validation_error", _failure("validation_error", i18n.t(
-            "The source path is outside the artifact store.",
-            "源路径不在产物仓库内。",
-        ))
+    if file_mode:
+        assert file_path is not None
+        source_path = file_path
+        if not source_path.is_file():
+            return "not_found", _failure("not_found", i18n.t(
+                "The source file was not found.",
+                "源文件不存在。",
+            ))
+        data = source_path.read_bytes()
+        row = None
+    else:
+        row = repositories.get("artifacts", artifact)
+        stored_path = store.get(artifact) if artifact else None
+        if row is None or stored_path is None or row["save_state"] != "published":
+            return "validation_error", _failure("validation_error", i18n.t(
+                "The source must be a published artifact.",
+                "源必须是已发布的产物。",
+            ))
+        artifact_data = stored_path.read_bytes() if _inside_store(stored_path, store) else None
+        if artifact_data is None:
+            return "validation_error", _failure("validation_error", i18n.t(
+                "The source path is outside the artifact store.",
+                "源路径不在产物仓库内。",
+            ))
+        data = artifact_data
+        source_sha256 = hashlib.sha256(data).hexdigest()
+        if source_sha256 != row["sha256"]:
+            return "validation_error", _failure("validation_error", i18n.t(
+                "The source artifact bytes changed.",
+                "源产物字节已变化。",
+            ))
     source_sha256 = hashlib.sha256(data).hexdigest()
-    if source_sha256 != row["sha256"]:
-        return "validation_error", _failure("validation_error", i18n.t(
-            "The source artifact bytes changed.",
-            "源产物字节已变化。",
-        ))
 
     requested: dict[str, Any] = {
         "resolution": resolution,
@@ -245,10 +268,24 @@ def run(
         "mask_offset": mask_offset,
         "refine_fg": refine_fg,
     }
-    try:
-        session_id = watermark_service._session(repositories, artifact, session)
-    except ValueError as error:
-        return "validation_error", _failure("validation_error", str(error))
+    session_id: str | None = None
+    if not file_mode:
+        assert artifact is not None
+        try:
+            session_id = watermark_service._session(repositories, artifact, session)
+        except ValueError as error:
+            return "validation_error", _failure("validation_error", str(error))
+    elif store_result:
+        if repositories is None or store is None:
+            return "validation_error", _failure("validation_error", i18n.t(
+                "--store needs a workspace; file mode has no database to store into.",
+                "--store 需要工作区；文件模式没有可存入的数据库。",
+            ))
+        if session is None:
+            return "validation_error", _failure("validation_error", i18n.t(
+                "--store needs --session to file the result under.",
+                "--store 需要 --session 指定归档会话。",
+            ))
 
     wanted = digest(source_sha256, model, requested)
     if accept_api != wanted:
@@ -327,6 +364,63 @@ def run(
             f"Replicate 返回 {produced.size[0]}x{produced.size[1]}，而源为 "
             f"{expected[0]}x{expected[1]}；未发布任何产物。",
         ))
+
+    if file_mode:
+        from imagen_cli.application.transfer_service import (
+            default_output_path,
+            write_new_file,
+        )
+
+        assert file_path is not None
+        destination = Path(to) if to is not None else default_output_path(
+            file_path, _png_bytes(produced),
+        )
+        try:
+            written = write_new_file(destination, _png_bytes(produced))
+        except FileExistsError:
+            return "conflict", _failure("conflict", i18n.t(
+                f"Destination already exists: {destination}. "
+                "Choose a new --to path; existing files are never overwritten.",
+                f"目标已存在：{destination}。请换一个 --to 路径；已有文件永不覆盖。",
+            ))
+        result: dict[str, Any] = {
+            "mode": "file",
+            "provider": "api",
+            "source": str(file_path.absolute()),
+            "source_sha256": source_sha256,
+            "path": written["path"],
+            "bytes": written["bytes"],
+            "sha256": written["sha256"],
+            "stored": False,
+            "report": {
+                "model": model,
+                "api_job": prediction.id,
+                "latency_s": latency,
+                "engine": {"backend": "api:replicate", "model": model,
+                           "version": entry["version"]},
+                "uploads_to": REPLICATE_API_HOST,
+                "verified": False,
+            },
+        }
+        if store_result:
+            assert session is not None
+            from imagen_cli.application.transfer_service import import_image
+
+            target_session: str = session
+            if repositories.get("sessions", target_session) is None:
+                found = [
+                    row for row in repositories.list("sessions", name=target_session)
+                    if row.get("deleted_at") is None
+                ]
+                matches: list[str] = [str(row["id"]) for row in found]
+                if len(matches) != 1:
+                    raise KeyError(target_session)
+                target_session = matches[0]
+            imported = import_image(repositories, store, target_session, written["path"])
+            result["stored"] = True
+            result["session"] = target_session
+            result["artifact"] = imported["artifact"]
+        return "succeeded", result
 
     identity = new_id("art")
     store.stage(identity, _png_bytes(produced), origin_manifest={

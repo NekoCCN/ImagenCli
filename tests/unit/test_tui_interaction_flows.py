@@ -309,6 +309,10 @@ def test_file_dialog_keeps_its_original_session(workspace, tmp_path, operation):
             app.current = other.id
             if operation == "import":
                 await app.screen.dismiss(source)
+                # File-first default: the picker is followed by a store-or-open
+                # confirmation; Yes files the copy in the original session.
+                await pilot.pause()
+                await pilot.click("#confirm-yes")
             else:
                 app.screen.query_one("#destination", Input).value = str(destination)
                 await pilot.click("#form-submit")

@@ -415,7 +415,7 @@ class Container:
             return postprocess.transform_(
                 self.repositories,
                 self.artifact_store,
-                args["artifact"],
+                args.get("artifact"),
                 pipeline=args.get("pipeline"),
                 op=args.get("op"),
                 preset=args.get("preset"),
@@ -424,6 +424,9 @@ class Container:
                 budget_approval=args.get("budget_approval"),
                 asynchronous=self.options.async_,
                 progress=self.progress,
+                file=args.get("file"),
+                to=args.get("to"),
+                store_result=args.get("store") is True,
             )
         if command.startswith("remote "):
             from jsonschema import validate
@@ -860,8 +863,22 @@ class Container:
                 from imagen_cli.cli.commands import postprocess
 
                 model = str(args.get("model", "birefnet-lite"))
-                api_model = "/" in model
-                if api_model and args.get("remote"):
+                provider = str(args.get("provider") or (
+                    "api" if "/" in model else "remote" if args.get("remote") else "local"
+                ))
+                api_model = provider == "api"
+                remote_name = args.get("remote") if provider == "remote" else None
+                if provider == "local" and args.get("remote"):
+                    return "validation_error", {
+                        "error": {
+                            "type": "validation_error",
+                            "detail": i18n.t(
+                                "--provider local cannot be combined with --remote.",
+                                "--provider local 不能与 --remote 同时使用。",
+                            ),
+                        }
+                    }
+                if provider == "api" and remote_name:
                     return "validation_error", {
                         "error": {
                             "type": "validation_error",
@@ -887,7 +904,7 @@ class Container:
                     return matting_api.run(
                         self.repositories,
                         self.artifact_store,
-                        args["artifact"],
+                        args.get("artifact"),
                         model=model,
                         session=args.get("session"),
                         resolution=args.get("resolution"),
@@ -897,6 +914,9 @@ class Container:
                         accept_api=args.get("accept_api"),
                         key_ref=str(args.get("replicate_key_ref") or "env:REPLICATE_API_TOKEN"),
                         timeout=float(args.get("timeout") or 900),
+                        file=args.get("file"),
+                        to=args.get("to"),
+                        store_result=args.get("store") is True,
                     )
                 matting_params: dict[str, Any] = {
                     key: args[key]
@@ -912,7 +932,18 @@ class Container:
                     )
                     if key in args
                 }
-                remote_name = args.get("remote")
+                if remote_name and args.get("file"):
+                    return "validation_error", {
+                        "error": {
+                            "type": "validation_error",
+                            "detail": i18n.t(
+                                "--provider remote needs a stored artifact; "
+                                "use --provider local with --file instead.",
+                                "--provider remote 需要库内产物；"
+                                "文件请用 --provider local 配 --file。",
+                            ),
+                        }
+                    }
                 if remote_name:
                     from imagen_cli.application import remote_service
 
@@ -953,7 +984,7 @@ class Container:
                 return postprocess.transform_(
                     self.repositories,
                     self.artifact_store,
-                    args["artifact"],
+                    args.get("artifact"),
                     model_params=matting_params,
                     op_name="matte",
                     session=args.get("session"),
@@ -961,6 +992,9 @@ class Container:
                     budget_approval=args.get("budget_approval"),
                     asynchronous=self.options.async_,
                     progress=self.progress,
+                    file=args.get("file"),
+                    to=args.get("to"),
+                    store_result=args.get("store") is True,
                 )
             if command == "matting models":
                 return "succeeded", matting.catalog(verify=args.get("verify") is True)
@@ -997,13 +1031,16 @@ class Container:
                 return postprocess.transform_(
                     self.repositories,
                     self.artifact_store,
-                    args["artifact"],
+                    args.get("artifact"),
                     model_params=params,
                     session=args.get("session"),
                     timeout=args.get("timeout"),
                     budget_approval=args.get("budget_approval"),
                     asynchronous=self.options.async_,
                     progress=self.progress,
+                    file=args.get("file"),
+                    to=args.get("to"),
+                    store_result=args.get("store") is True,
                 )
             if command == "superres models":
                 return "succeeded", superres.catalog(verify=args.get("verify") is True)
@@ -1091,7 +1128,8 @@ class Container:
             from imagen_cli.application.sheet_service import build as build_sheet
 
             validate(args, discover(command)["input_schema"])
-            sources = [item.strip() for item in args["artifacts"].split(",") if item.strip()]
+            sources = [item.strip() for item in args["artifacts"].split(",") if item.strip()] \
+                if args.get("artifacts") else []
             return "succeeded", build_sheet(
                 self.repositories,
                 self.artifact_store,
@@ -1099,6 +1137,9 @@ class Container:
                 session=args.get("session"),
                 columns=int(args.get("columns", 3)),
                 cell=int(args.get("cell", 256)),
+                files=args.get("files"),
+                to=args.get("to"),
+                store_result=args.get("store") is True,
             )
         if command == "compare":
             from jsonschema import validate
@@ -1107,7 +1148,9 @@ class Container:
 
             validate(args, discover(command)["input_schema"])
             return "succeeded", compare(
-                self.repositories, self.artifact_store, args["first"], args["second"]
+                self.repositories, self.artifact_store,
+                args.get("first"), args.get("second"),
+                first_file=args.get("file"), second_file=args.get("second_file"),
             )
         if command.startswith("models "):
             from jsonschema import validate
