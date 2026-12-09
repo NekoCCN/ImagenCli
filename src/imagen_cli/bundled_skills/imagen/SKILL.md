@@ -1,6 +1,6 @@
 ---
 name: imagen
-version: 1.3.3
+version: 1.4.2
 description: Use when configuring image endpoints or models, generating or editing images, or managing image tasks with the Imagen CLI.
 ---
 
@@ -21,6 +21,12 @@ imagen profile list --agent
 ```
 
 Use the installed version's help and schema; do not guess flags. For machine calls, use `--agent` or `--output json` and check the exit code plus `ok/status/data/error`. Ask the user to choose when profiles or models are missing or ambiguous. Never print credentials or inspect secret files to discover a key.
+
+## Skill maintenance
+
+Humans can run `imagen skills` (or a bare Skills subcommand) for scope, agent and skill selection, review, and explicit override confirmation. Agents and scripts must name a subcommand and use `--agent` or `--no-interactive` with explicit scope and targets; do not drive the human wizard.
+
+Use the same explicit target and scope throughout: `imagen skills install imagen --target codex --scope project --agent`, then `imagen skills list imagen --target codex --scope project --agent` and `imagen skills update imagen --target codex --scope project --agent`. Use `--scope global` for user-wide copies. Update reads bundled content from the installed CLI; upgrade the CLI separately to obtain newer skills. A missing copy needs install. Inspect conflicts before considering `--force`; never overwrite local edits without authorization. Unmanaged directories are never taken over.
 
 ## Providers and models
 
@@ -62,3 +68,10 @@ For `unknown`, `outcome_unknown`, or `accepted_maybe=true`, stop creation and in
 ## Related tasks
 
 Use `imagen-assets` for sessions, artifacts, transforms, exports, upscaling, watermarks on images or video, remote GPU workers (including the shipped Modal and Salad deploy assets), and local directory batches; use `imagen-batch` for multiple paid provider requests. Postprocessing is experimental and creates new artifacts. Never overwrite originals. Weight downloads, inference dependency installs, deletion, and forced overwrites require explicit approval. Local processing exposes the same controls to agents and users (`--timeout`, `IMAGEN_POSTPROCESS_TIMEOUT`, `IMAGEN_POSTPROCESS_MEMORY_MB`); use them when a run needs more time or memory.
+
+## NovelAI-compatible requests
+
+Read [references/novelai.md](references/novelai.md) before configuring or dispatching NovelAI-compatible work.
+Keep encoding approval separate from generation approval, including batches; no hidden retries
+or preparation. Unknown outcomes may already be charged. Preserve explicit image roles and
+private-cache provenance. Offline tests do not establish live service compatibility.

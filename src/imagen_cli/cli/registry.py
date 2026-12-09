@@ -40,6 +40,9 @@ COMMANDS = {
             for name, summary in (
                 ("generate", "生成执行计划并要求批准；--async 入队由本地 worker 执行"),
                 ("edit", "冻结输入并生成编辑计划；--async 入队由本地 worker 执行"),
+                ("vibe plan", "离线准备 Vibe 编码计划；可能单独收费，金额未知"),
+                ("vibe execute", "凭精确摘要执行一次 Vibe 编码；不自动重试"),
+                ("vibe status", "查看 Vibe 准备状态；不发送请求"),
                 ("plan show", "查看持久执行计划；不发送请求"),
                 ("plan approve", "显式批准计划摘要；不发送请求"),
                 ("plan execute", "执行已批准计划；最多发送一次供应商创建请求"),
@@ -82,6 +85,7 @@ COMMANDS = {
                 ("asset save", "把产物另存到指定路径；不覆盖已有文件"),
                 ("cache audit", "列出可回收空间与字节数；不删除"),
                 ("cache purge", "凭清单摘要确认后回收；默认 dry-run"),
+                ("skills", "交互式技能管理：选择操作、范围、agent 和技能"),
                 ("skills list", "列出可安装的 agent skill"),
                 ("skills install", "把 agent skill 安装到当前项目或全局"),
                 ("skills update", "把已安装的 agent skill 更新到当前版本"),
@@ -147,6 +151,9 @@ COMMANDS = {
 
 
 _SUMMARY_EN = {
+    "vibe plan": "Plan Vibe encoding offline; possible separate charge, amount unknown",
+    "vibe execute": "Execute exact approved Vibe digest once; never retries automatically",
+    "vibe status": "Observe persisted Vibe preparation; sends no request",
     "help": "Show command help; --agent returns the safe-call manual",
     "schema": "Inspect input, output, defaults and delivery status offline",
     "generate": "Create an execution plan requiring approval; --async queues it for the "
@@ -205,11 +212,12 @@ _SUMMARY_EN = {
     "asset save": "Save the artifact to a chosen path; never replaces an existing file",
     "cache audit": "List reclaimable entries and bytes; deletes nothing",
     "cache purge": "Reclaim after confirming the inventory digest; dry-run by default",
+    "skills": "Interactive skill manager: choose action, scope, agents and skills",
     "skills list": "List installable agent skills",
-    "skills install": "Install agent skills into the current project or globally",
-    "skills update": "Update installed agent skills to the bundled version",
+    "skills install": "Install agent skills; interactive setup when called without arguments",
+    "skills update": "Update installed skills; interactive setup when called without arguments",
     "update": "Check whether a newer release exists; installs nothing",
-    "skills uninstall": "Uninstall agent skills managed by Imagen",
+    "skills uninstall": "Uninstall managed skills; interactive setup when called without arguments",
     "models refresh": "Fetch the model list from the profile endpoint; writes provider_models only",
     "models add": "Declare a model manually with evidence=manual",
     "models use": "Set a model as the profile default; registers it as manual when undeclared",
@@ -450,6 +458,20 @@ def _input_schema(name: str) -> dict[str, Any]:
                     text,
                 )
             )
+            properties["models_path"] = {"anyOf": [text, {"type": "null"}]}
+            properties["novelai_options"] = {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "auth_mode": {"enum": ["bearer", "x-api-key"]},
+                    "reference_transport": {"enum": ["encoded", "raw"]},
+                    "vibe_encoding_transport": {"enum": ["json", "multipart"], "default": "json"},
+                },
+                "description": (
+                    "NovelAI explicit authentication/reference transport; "
+                    "model support is unverified."
+                ),
+            }
             properties["key_file"] = text
             properties["revision"] = {"type": "integer", "minimum": 1, "default": 1}
             required += ("provider", "family", "base_url", "model_default")
@@ -486,13 +508,34 @@ def _input_schema(name: str) -> dict[str, Any]:
     elif name.startswith("skills "):
         properties = {
             "scope": {"enum": ["project", "global"], "default": "project"},
-            "skill": {"type": "array", "items": text, "minItems": 1},
-            "target": {"type": "array", "items": text, "minItems": 1},
+            "skill": {"type": "array", "items": text, "minItems": 1,
+                      "description": i18n.t(
+                          "Skill names (also positional); omit for all skills",
+                          "技能名称（也可用位置参数）；省略则选择全部技能")},
+            "target": {"type": "array", "items": text, "minItems": 1,
+                       "description": i18n.t(
+                           "Repeat for agents; terminal mutations open a picker; "
+                           "otherwise defaults to universal",
+                           "可重复指定 agent；终端中的修改操作打开选择器；否则默认 universal")},
         }
         if name != "skills list":
             properties["force"] = {"type": "boolean", "default": False}
         if name == "skills uninstall":
             properties["yes"] = {"type": "boolean", "default": False}
+    elif name == "vibe plan":
+        properties = {
+            "artifact_id": {"type": "string", "pattern": "^art_[0-9a-f]{32}$"},
+            "profile": {"type": "string", "minLength": 1},
+            "model": {"type": "string", "minLength": 1, "maxLength": 256},
+            "information_extracted": {"type": "number", "minimum": 0, "maximum": 1, "default": 1},
+        }
+        required = ("artifact_id", "profile", "model")
+    elif name in {"vibe execute", "vibe status"}:
+        properties = {"preparation_id": {"type": "string", "pattern": "^vib_[0-9a-f]{32}$"}}
+        required = ("preparation_id",)
+        if name == "vibe execute":
+            properties["digest"] = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+            required += ("digest",)
     elif name.startswith(("job ", "batch ", "plan ")) and name != "batch submit":
         entity = name.split()[0]
         field = entity + "_id"
@@ -1123,7 +1166,10 @@ def _data_schema(command: Command) -> dict[str, Any]:
             }
         )
     if command.name == "skills list":
-        return _object({"skills": {"type": "array", "items": {"type": "object"}}}, ("skills",))
+        return _object({
+            "skills": {"type": "array", "items": {"type": "object"}},
+            "available": {"type": "array", "items": {"type": "string"}},
+        }, ("skills",))
     if command.name == "skills uninstall":
         return _object(
             {
@@ -1139,6 +1185,8 @@ def _data_schema(command: Command) -> dict[str, Any]:
             {
                 "scope": {"type": "string"},
                 "updated": {"type": "array", "items": {"type": "string"}},
+                "missing": {"type": "array", "items": {"type": "object"}},
+                "available": {"type": "array", "items": {"type": "string"}},
                 "current": {"type": "array", "items": {"type": "string"}},
                 "conflicts": {"type": "array", "items": {"type": "object"}},
                 "installed": {"type": "array", "items": {"type": "object"}},
@@ -1207,6 +1255,8 @@ def _data_schema(command: Command) -> dict[str, Any]:
         return _object(
             {"recovered": {"type": "array", "items": {"type": "object"}}}, ("recovered",)
         )
+    if command.name.startswith("vibe "):
+        return _object({"preparation": {"type": "object"}}, ("preparation",))
     if command.name == "plan show":
         return _object({"plan": {"type": "object"}}, ("plan",))
     if command.name == "plan approve":

@@ -54,9 +54,14 @@ def _unknown_line(turn: dict[str, Any]) -> str:
 def _conflict_reason(code: object) -> str:
     if code == "unmanaged":
         return t(
-            "not installed by Imagen and the content differs; delete that folder and reinstall",
-            "不是 Imagen 安装的，内容也不同；删掉该目录后重新安装",
+            "not managed by Imagen; inspect and back up this folder before moving it aside",
+            "不是 Imagen 管理的；检查并备份该目录后再将其移走",
         )
+    if code == "unsafe":
+        return t("symlinked path; inspect the destination", "符号链接路径；请检查目标目录")
+    if code == "exists":
+        return t("already installed; use imagen skills update with the same target and scope",
+                 "已安装；使用相同目标和范围运行 imagen skills update")
     if code == "modified":
         return t("edited after install", "安装后被修改过")
     return str(code or t("not managed by Imagen", "不是 Imagen 安装的"))
@@ -143,6 +148,20 @@ def _detail_result_lines(data: dict[str, Any]) -> list[str]:
             child = row.get("job_id") or row.get("id") or ""
             lines.append(f"  {child} · {row.get('state') or row.get('remote_state') or ''}")
     approval = data.get("approval")
+    preparation = data.get("preparation")
+    if isinstance(preparation, dict):
+        lines.append(f"Vibe {preparation['id']} · {preparation['state']}")
+        lines.append(str(preparation["charge_disclosure"]))
+        lines.append("digest: " + str(preparation["digest"]))
+        lines.append(json.dumps(preparation.get("plan", {}), ensure_ascii=False))
+        if preparation["state"] == "planned":
+            lines.append(
+                f"imagen vibe execute {preparation['id']} --digest {preparation['digest']}"
+            )
+        elif preparation["state"] == "unknown":
+            lines.append(
+                t("Outcome unknown; do not resubmit automatically.", "结果未知；不要自动重发。")
+            )
     if isinstance(approval, dict) and approval.get("plan_id"):
         lines.append(f"plan {approval.get('plan_id')} · {approval.get('state') or ''}")
     if isinstance(data.get("model"), str) and data.get("sha256"):
@@ -184,6 +203,16 @@ def _detail_result_lines(data: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _skill_locations(installed: dict[str, Any]) -> str:
+    locations: list[str] = []
+    for scope, value in installed.items():
+        if isinstance(value, dict):
+            locations.extend(f"{scope}/{agent}" for agent, present in value.items() if present)
+        elif value is True:
+            locations.append(scope)
+    return ", ".join(locations) or t("not installed", "未安装")
+
+
 def _skill_result_lines(data: dict[str, Any]) -> list[str]:
     """What `skills install`, `update` and `uninstall` did, one line each."""
     lines: list[str] = []
@@ -197,6 +226,13 @@ def _skill_result_lines(data: dict[str, Any]) -> list[str]:
             t(f"Removed {row.get('name')} ({row.get('path')})",
               f"已卸载 {row.get('name')}（{row.get('path')}）")
         )
+    for row in _rows(data, "missing")[:_MAX_ROWS]:
+        lines.append(t(
+            f"Not installed: {row.get('path')}. Install with imagen skills install "
+            f"{row.get('name')} --target {row.get('agent')} --scope {data.get('scope')}",
+            f"尚未安装：{row.get('path')}。运行 imagen skills install "
+            f"{row.get('name')} --target {row.get('agent')} --scope {data.get('scope')}",
+        ))
     updated = data.get("updated")
     if isinstance(updated, list) and updated:
         names = ", ".join(str(name) for name in updated)
@@ -208,8 +244,10 @@ def _skill_result_lines(data: dict[str, Any]) -> list[str]:
     for row in _rows(data, "existing")[:_MAX_ROWS]:
         lines.append(
             t(
-                f"Skipped {row.get('name')}: {row.get('path')} exists (add --force to replace)",
-                f"跳过 {row.get('name')}：{row.get('path')} 已存在（加 --force 覆盖）",
+                f"Skipped {row.get('name')}: {row.get('path')} — "
+                f"{_conflict_reason(row.get('reason'))}",
+                f"跳过 {row.get('name')}：{row.get('path')} — "
+                f"{_conflict_reason(row.get('reason'))}",
             )
         )
     for row in _rows(data, "conflicts")[:_MAX_ROWS]:
@@ -241,6 +279,8 @@ def _schema_rows(data: dict[str, Any]) -> list[tuple[str, str, str]]:
         detail = t("required", "必填") if name in required else t("optional", "可选")
         if "default" in spec:
             detail += t(f" · default {spec['default']}", f" · 默认 {spec['default']}")
+        if spec.get("description"):
+            detail += " · " + str(spec["description"])
         rows.append((name, kind, detail))
     return rows
 
@@ -351,6 +391,27 @@ def _import_line(data: dict[str, Any]) -> str | None:
     return None
 
 
+def _reference_lines(plan: dict[str, Any]) -> list[str]:
+    references = (plan.get("portable_context") or {}).get("references", [])
+    lines = []
+    target = plan.get("target_snapshot") or {}
+    options = target.get("novelai_options")
+    if isinstance(options, dict):
+        lines.append("Endpoint: " + str(target.get("endpoint_origin")))
+        lines.append("Authentication: " + str(options.get("auth_mode")))
+        lines.append("Reference transport: " + str(options.get("reference_transport")))
+    for index, item in enumerate(references):
+        lines.append(f"Reference {index + 1}: {item.get('kind')} · "
+                     + json.dumps(item.get("settings", {}), ensure_ascii=False, sort_keys=True))
+        if item.get("sha256"):
+            lines.append("  SHA256 " + str(item["sha256"]))
+        if item.get("encoding"):
+            lines.append("  Vibe preparation " + json.dumps(item["encoding"], sort_keys=True))
+        if item.get("transformation"):
+            lines.append("  " + json.dumps(item["transformation"], sort_keys=True))
+    return lines
+
+
 def _plain_lines(value: dict[str, Any]) -> list[str]:
     data = value.get("data") or {}
     lines: list[str] = []
@@ -370,6 +431,7 @@ def _plain_lines(value: dict[str, Any]) -> list[str]:
             )
         )
         lines.append(t(f"Digest: {plan.get('plan_digest')}", f"摘要：{plan.get('plan_digest')}"))
+        lines.extend(_reference_lines(plan))
         if plan.get("id") and plan.get("plan_digest"):
             lines.append(
                 t("Next: ", "下一步：")
@@ -449,11 +511,7 @@ def _plain_lines(value: dict[str, Any]) -> list[str]:
     skills = _rows(data, "skills")
     for row in skills[:_MAX_ROWS]:
         installed = row.get("installed") or {}
-        where = ", ".join(
-            scope
-            for scope, value in installed.items()
-            if value is True or (isinstance(value, dict) and any(value.values()))
-        ) or t("not installed", "未安装")
+        where = _skill_locations(installed)
         stale = row.get("update_available") or {}
         stale_any = any(
             value is True or (isinstance(value, dict) and any(value.values()))
@@ -636,6 +694,7 @@ def _rich(value: dict[str, Any], console: Any) -> None:
             lines.append(
                 f"[cyan]imagen plan approve {plan['id']} --digest {plan['plan_digest']}[/cyan]"
             )
+        lines.extend(_reference_lines(plan))
         console.print(Panel("\n".join(lines), title=t("Plan", "计划"), border_style="blue"))
     job = data.get("job") or {}
     if job:
@@ -739,11 +798,7 @@ def _rich(value: dict[str, Any], console: Any) -> None:
             table.add_column(column, overflow="fold")
         for row in skills[:_MAX_ROWS]:
             installed = row.get("installed") or {}
-            where = ", ".join(
-                scope
-                for scope, value in installed.items()
-                if value is True or (isinstance(value, dict) and any(value.values()))
-            ) or t("no", "否")
+            where = _skill_locations(installed)
             stale = row.get("update_available") or {}
             stale_any = any(
                 value is True or (isinstance(value, dict) and any(value.values()))

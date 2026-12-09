@@ -10,7 +10,7 @@
 
 Browse and work with images in the terminal, or let a coding agent use the same workspace through structured JSON commands. Both interfaces keep the same sessions, plans, jobs, and saved artifacts, so you can inspect and continue each other's work.
 
-Connect an OpenAI-compatible Images endpoint or Gemini native `generateContent` for generation and editing. Requests are planned locally before you approve and execute them. Local transforms, model-based restoration, and upscaling save new artifacts without overwriting their inputs.
+Connect an OpenAI-compatible Images endpoint, Gemini native `generateContent`, or a NovelAI-compatible `generate_image` endpoint for generation and editing. Requests are planned locally before you approve and execute them. Local transforms, model-based restoration, and upscaling save new artifacts without overwriting their inputs.
 
 <p align="center"><img src="assets/screenshots-0.1.10/imagen-tui.png" alt="Imagen TUI workspace with a saved session and image preview" width="960"></p>
 
@@ -34,12 +34,76 @@ Help, errors, and TUI text support English and Simplified Chinese. JSON keys, st
 
 ## What's new
 
-The upcoming `0.1.22` release adds Replicate-hosted matting and a local downscale→super-resolution watermark operation, alongside the watermark workbench and media batches:
+The current release is [v0.1.26](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.26).
+
+- **Interactive setup:** start with `imagen`, choose an image workspace or open the workbench and Skills manager.
+- **Consistent Skills maintenance:** install, status, update, and uninstall share scope, agent, and subset choices, with review and protected local edits.
+- **Recoverable forms:** TUI validation keeps your input; Skills overrides require separate confirmation.
+
+Also available:
+
+- **NovelAI-compatible generation:** text-to-image, single-image img2img, Vibe inspiration, and precise character references in the CLI and TUI.
+- **Separate Vibe preparation:** review encoding uploads and possible charges before execution; reuse matching private local encodings.
+- **Explicit gateway transport:** Vibe encoding uses official JSON by default, with opt-in multipart for documented gateways. Generation remains JSON.
+- **Updated bundled skills:** NovelAI workflows and batch inspection guidance.
+
+Compatibility has been tested offline, not against live or paid services. Hosted matting, local watermark resampling, and remote-job cleanup remain available.
+
+The watermark workbench also includes:
 
 - **Images:** `watermark identify`, `metadata`, `visible`, `erase`, `invisible`, `all`, and `classify`, with explicit license and memory-budget gates.
 - **Video:** `watermark video identify`, `metadata`, `visible`, `all`, and `invisible`, including stream-copy metadata removal and stable visible-mark removal.
 - **Batches:** `watermark batch` and `watermark video batch` process a directory into a new, empty output directory without touching the source.
 - **Isolated extras:** `watermark setup --extras ...` installs only the dependency groups a task needs, such as `visible,video,diffusion`.
+
+## NovelAI-compatible (offline-tested, not live-verified)
+
+Use `novelai / generate_image` for text-to-image, single-image img2img, Vibe inspiration,
+and precise character or character-and-style references. Model capabilities must be declared;
+they are not inferred from model names. Parameters are validated without adding tags or negative
+prompts, substituting models/samplers, or silently clamping values.
+
+```bash
+imagen profile set novelai --provider novelai --family generate_image --base-url https://images.example.test/prefix --model-default USER_SELECTED_MODEL --credential-ref env:IMAGEN_API_KEY
+imagen schema generate
+imagen schema vibe plan
+```
+
+Configuration and schema inspection are offline. Supply an HTTPS API root, not a full route:
+`/prefix` becomes `/prefix/ai/generate-image` or `/prefix/ai/encode-vibe`. Keep credentials
+in the referenced environment variable. Bearer is the default; `novelai_options.auth_mode:
+"x-api-key"` selects X-API-Key instead. Model discovery needs an explicitly configured catalog
+path. There are no credential-bearing probes, host fallbacks, or automatic retries.
+
+Img2img requires exactly one primary `inputs` image, no mask, and explicit strength/noise.
+Ordered `references` and aligned `reference_options` select Vibe or precise guidance;
+these roles are not interchangeable, and Vibe/precise mixing is refused. Precise references
+record deterministic fit/pad transformations. Count defaults to one; larger counts require
+declared capability and are never split into hidden calls.
+
+Encoded Vibe has a separate approval: `vibe plan`, review, then `vibe execute --digest`.
+Encoding may be charged separately; pricing is unknown. Status only observes. Exact cache
+matches bind endpoint/profile, source hash, model, and extraction settings. Encoded bytes stay
+private and are not portable exported assets. Raw mode is only for documented raw-reference
+servers. Generation still needs its own plan, approval, and execution.
+
+Vibe encoding defaults to the official JSON contract: base64 `image`, `model`, and
+`information_extracted`, with a binary response including HTTP 201. For a gateway that documents
+multipart encoding, explicitly set `novelai_options.vibe_encoding_transport: "multipart"` in
+profile set JSON, profile add TOML, or the TUI profile editor. This sends one validated `image`
+file with its detected MIME type and ordinary `model` / `information_extracted` form fields.
+Generation remains JSON; multipart-only generation servers are unsupported. There is no hostname
+inference or automatic fallback. Changing transport invalidates prepared approvals and cache
+reuse, so prepare and approve again. Existing default JSON identities need no cache migration.
+
+Inspect actual returned counts and seed metadata. Unknown completion may already be charged;
+queue recovery never resends or prepares automatically. A new attempt needs duplicate-cost review.
+Inpainting, streaming previews, tag suggestions, Director Tools augmentation, upscaling endpoints,
+account/subscription management, balance tracking, price tables, and automatic cost optimization
+are not supported. No live or paid service verification is claimed.
+
+See the [complete CLI workflow and JSON examples](src/imagen_cli/bundled_skills/imagen/references/novelai.md).
+The TUI uses the same typed controls and separate preparation plan, execute, and status commands.
 
 ## Install
 
@@ -170,7 +234,7 @@ The workbench has Import and Save as buttons. More (or `F10`) opens the remainin
 | Ordinary image processing | `t`; `p` edits parameters | `ops`, `transform`, `compare`, `sheet` |
 | Model restoration / upscaling | `u`; `s` manages runtimes and weights | `superres run`, `superres models`, `superres install`, `superres fetch`, `superres benchmark`, `superres doctor` |
 | Local matting / cutouts | transform page preset; `s` lists the model | `matting run`, `matting models`, `matting install`, `matting fetch`, `matting doctor`, `transform --preset '抠图贴纸 (Cutout Sticker)'` |
-| Watermark inspect / remove | command palette; no dedicated page | `watermark identify`, `watermark metadata`, `watermark visible`, `watermark erase`, `watermark invisible`, `watermark all`, `watermark classify`, `watermark batch`, `watermark video ...`, `watermark status` |
+| Watermark inspect / remove | command palette; no dedicated page | `watermark identify`, `watermark metadata`, `watermark visible`, `watermark erase`, `watermark invisible`, `watermark all`, `watermark classify`, `watermark resample`, `watermark batch`, `watermark video ...`, `watermark status` |
 | Remote GPU job | command palette; no dedicated page | `remote ...`, `watermark ... --remote NAME` |
 | Open image / folder | `o` / `O` | `asset open [--folder]` |
 | Import image / save a copy | `i` / `S` | `session import-image`, `asset save` |
@@ -178,7 +242,8 @@ The workbench has Import and Save as buttons. More (or `F10`) opens the remainin
 | Delete image | `d` | `session remove-artifact`, `asset delete` |
 | Profiles and endpoint models | `v` | `profile ...`, `models ...`, `providers` |
 | Cache audit / purge | `c` | `cache audit`, `cache purge` |
-| Jobs / batches / worker / skills | command palette; no dedicated pages | `job ...`, `batch ...`, `worker ...`, `skills ...` |
+| Agent skills | More actions → Agent skills; scope and destination selectors | `skills ...` |
+| Jobs / batches / worker | command palette; no dedicated pages | `job ...`, `batch ...`, `worker ...` |
 | Help / language | `?`, `l` | `help`, `schema`, `--zh`, `--en`, `language` |
 
 <details>
@@ -531,7 +596,7 @@ Before trusting a backend for a full image, `imagen superres doctor --backend cu
 
 ## Local matting
 
-Matting predicts an alpha channel locally and writes a new RGBA artifact; the source is never modified. It is what makes the alpha-only operators usable: `sticker_outline` and `background_blur` both refuse an ordinary RGB artifact.
+By default, matting predicts an alpha channel locally and writes a new RGBA artifact; the source is never modified. It is what makes the alpha-only operators usable: `sticker_outline` and `background_blur` both refuse an ordinary RGB artifact.
 
 ```bash
 imagen matting models
@@ -620,7 +685,7 @@ Imagen installs the upscaling runtime and weights only when you run the install 
 
 ## Watermark removal
 
-Watermark commands run in a separate, isolated `remove-ai-watermarks` environment and always write a new artifact; the source image is never modified. Start read-only:
+Except for the local `watermark resample` operation, watermark processing runs in a separate, isolated `remove-ai-watermarks` environment. Read-only inspection publishes no artifact; processing writes a new artifact without modifying the source image. Start read-only:
 
 ```bash
 imagen watermark status
@@ -768,23 +833,28 @@ imagen matting run ARTIFACT_ID --remote worker --accept-remote DIGEST
 Imagen ships skills that teach coding agents when to use it, how to discover commands and schemas, how to follow the plan and approval lifecycle, how to handle unknown outcomes, and how to respect cost, credential, and weight-download boundaries.
 
 ```bash
-imagen skills list
-imagen skills install                     # asks which agents, in a terminal
-imagen skills install --target universal  # the shared .agents/skills directory
-imagen skills install --target claude-code --target codex
-imagen skills install --scope global --target claude-code
-imagen skills uninstall --target codex
+imagen                                   # terminal launcher: workbench, skills, or help
+imagen skills                            # unified interactive skill manager
+imagen skills install                    # scope → agents → skill subset → review
+imagen skills update                     # same workflow; updates existing copies
+imagen skills uninstall                  # same workflow; safe removal by default
+imagen skills list --no-interactive       # direct status, without prompts
+imagen skills install imagen --scope global --target claude-code
+imagen skills update imagen --scope global --target claude-code
 ```
 
-<img src="assets/screenshots-0.1.10/imagen-cli-skills.png" alt="Agent skill installation options" width="760">
+In a human terminal, `imagen skills` offers Status, Install, Update, and Uninstall. Bare subcommands enter the same workflow at the scope step. Choose project or global scope, agent destinations, and a subset of `imagen`, `imagen-assets`, and `imagen-batch`. The review shows exactly which operation, scope, skills, and directories will be affected, followed by an equivalent CLI command.
 
-- Default scope is the current project; `--scope global` installs into user directories.
-- Without `--target`, skills go to `universal` — the shared `.agents/skills` directory that most agents read. Add more agents with `--target`, which may be repeated; `--target all` selects every target in the bundled compatibility table.
-- In a terminal without `--target`, Imagen opens a checklist: arrows move, space selects, `a` selects all, enter confirms, `q` cancels. The shared directory and any agent directory already present in the project start ticked. Without a terminal — or with `--no-interactive` — the command installs into the default target and never prompts.
-- Project-only agents are reported when global installation is requested.
-- Installation writes a managed manifest (`.imagen-install.json`). Uninstall refuses unmanaged directories and symlinked paths. A locally modified managed skill needs `--force --yes`.
+- Numbered action/scope/review menus accept Enter for the shown default. In checklists, arrows move, Space toggles, `a` toggles all, and Enter accepts the selected entries. `b` goes back and `q` cancels. No files change before the review is accepted. Empty selections cannot silently choose a different target.
+- Safe mode is the default. Override mode requires typing `overwrite` for install/update or `remove` for uninstall. It applies only to managed copies; unmanaged directories and symlinked paths remain protected. Canceling or going back at confirmation preserves local edits.
+- The initial scope is project. The shared `universal` target and detected agent directories start selected; all bundled skills start selected. Global scope only offers agents that support it. Inspect the displayed destination paths, especially when agent-specific environment variables override them.
+- Explicit skill options remain supported and do not open the full wizard. An interactive install/update/uninstall without `--target` still offers the agent checklist. Use repeated `--target` or `--target all`, positional skill names or repeated `--skill`, and `--scope global` (or `--global`).
+- Without a terminal, with `--no-interactive`, or with machine output, no prompts appear. Existing subcommands retain their defaults: project scope, `universal` target, all bundled skills, and no force. Bare `skills list` in scripts still inspects both scopes. `imagen skills` itself requires a human terminal; scripts must name a subcommand. Bare `imagen` still prints help outside an interactive terminal.
+- `skills update` uses the skills bundled with the installed CLI; it does not upgrade the CLI package. Missing copies show an install command. Repeat install reports existing copies and points to update; repeat update/uninstall is safe. Explicit CLI `--force` retains its existing meaning; removing modified managed skills additionally requires `--yes`.
 
-The bundled skills are `imagen`, `imagen-assets`, and `imagen-batch`.
+The TUI exposes the same choices through **More actions → Agent skills**, or `skills` in the command palette. Force-enabled actions open a separate confirmation; confirming removal supplies the CLI's `--yes`. The command palette keeps invalid values editable, including invalid execution options such as timeout.
+
+The interactive launcher and TUI cover common image and provider workflows, but are not a universal replacement for every CLI option. Machine formatting (`--agent`, `--output json/jsonl`) and unattended execution (`--no-interactive`) stay explicit. Choose an image workspace from the `imagen` launcher or pass `--workspace`; bulk JSON batch input and advanced deployment settings retain their CLI/schema interfaces and command-palette forms.
 
 ## Machine interface
 
@@ -869,7 +939,7 @@ imagen tui
 
 **Upscaling fails before inference.** The runtime or weights are missing. For the runtime, run `superres install --backend cpu --accept`. For weights, run `superres models`, then `superres fetch --model NAME --accept` after reviewing the license.
 
-**Watermark commands report a missing environment.** Run `imagen watermark setup --accept` after reviewing the plan, then check `imagen watermark status`. Watermark work stays in an isolated environment and is never imported into the TUI or CLI process.
+**Watermark commands report a missing environment.** Run `imagen watermark setup --accept` after reviewing the plan, then check `imagen watermark status`. These operations stay in an isolated environment and are never imported into the TUI or CLI process. `watermark resample` is the exception: it runs locally in-process using super-resolution weights.
 
 **Video commands report a missing ffmpeg or dependency.** Install `ffmpeg` and `ffprobe`, run `imagen watermark setup --extras visible,video,diffusion --accept`, then restart Imagen. `video invisible` and `--include-invisible` are lossy and cannot certify SynthID removal.
 
@@ -881,7 +951,7 @@ imagen tui
 - **Image quality:** expand evaluation across illustration, photography, and other domains, including visual comparison and user preference. Postprocessing stays experimental until this is complete.
 - **Platform support:** verify Windows on physical hardware and improve processing resource controls on Windows and macOS. Size, buffer, and timeout checks leave sandbox-level guarantees for later; Linux address-space limits cap virtual address space only, so RSS and GPU memory can still grow.
 - **Language support:** add more interface languages. English is the default; Chinese is available through `--lang zh-CN` or `IMAGEN_LANG=zh-CN`.
-- **Parity:** improve dedicated TUI workflows for batch, worker, and skills operations; the command palette and local-model management already exist.
+- **Parity:** improve dedicated TUI workflows for batch and worker operations; the command palette and local-model management already exist.
 
 ## Development
 

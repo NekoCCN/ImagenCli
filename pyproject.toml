@@ -50,6 +50,7 @@ include = [
   "README.md",
   "README.en.md",
   "README.zh-CN.md",
+  "CHANGELOG.md",
   "LICENSE",
   "pyproject.toml",
 ]

@@ -44,7 +44,7 @@ from imagen_cli.storage.private_state import PrivateStateStore
 from imagen_cli.storage.repositories import Repositories
 
 from . import preview
-from .forms import ChoiceForm, CreationForm, ModelUseForm, ProviderForm, SheetForm
+from .forms import ChoiceForm, CreationForm, ModelUseForm, ProviderForm, SheetForm, SkillsForm
 from .modal import Modal
 from .model_process import ModelProcessScreen
 
@@ -2160,6 +2160,16 @@ class ProvidersScreen(Modal[bool]):
         parameters: dict[str, Any] = {
             key: value for key, value in values.items() if key != "api_key"
         }
+        auth_mode = parameters.pop("auth_mode", "bearer")
+        reference_transport = parameters.pop("reference_transport", "encoded")
+        vibe_encoding_transport = parameters.pop("vibe_encoding_transport", "json")
+        if parameters.get("provider") == "novelai":
+            parameters["novelai_options"] = {
+                "auth_mode": auth_mode,
+                "reference_transport": reference_transport,
+                "vibe_encoding_transport": vibe_encoding_transport,
+            }
+            parameters["models_path"] = parameters.get("models_path") or None
         secret = values.get("api_key", "")
         if secret:
             if self.deps.secret_ref is None:
@@ -2184,8 +2194,15 @@ class ProvidersScreen(Modal[bool]):
                 private_store=self.deps.private_store,
             )
 
+        draft = {**values, "credential_ref": values.get("credential_ref") or "private:draft"}
+        if values.get("provider") == "novelai":
+            draft["novelai_options"] = {  # type: ignore[assignment]
+                "auth_mode": values.get("auth_mode", "bearer"),
+                "reference_transport": values.get("reference_transport", "encoded"),
+                "vibe_encoding_transport": values.get("vibe_encoding_transport", "json"),
+            }
         catalog = fetch(
-            {**values, "credential_ref": values.get("credential_ref") or "private:draft"},
+            draft,
             send_credential=True,
             resolve_credential=credential,
         )
@@ -2239,15 +2256,24 @@ class ProvidersScreen(Modal[bool]):
         from urllib.parse import urlsplit
 
         profile = dict(profile)
-        if profile.get("models_path") is None:
+        if profile.get("models_path") is None and profile.get("provider") != "novelai":
             profile["models_path"] = urlsplit(str(profile["base_url"])).path.rstrip("/") + "/models"
+        if profile.get("provider") == "novelai" and profile.get("models_path") is None:
+            profile["models_path"] = ""
+        if profile.get("novelai_options"):
+            profile.update(profile["novelai_options"])
         defaults = [
             (
                 name,
                 placeholder,
                 _sanitize(profile["id"] if name == "profile" else profile.get(name, value)),
             )
-            for name, placeholder, value in self.FIELDS
+            for name, placeholder, value in [
+                *self.FIELDS,
+                ("auth_mode", "", "bearer"),
+                ("reference_transport", "", "encoded"),
+                ("vibe_encoding_transport", "", "json"),
+            ]
         ]
 
         def done(values: dict[str, str] | None) -> None:
@@ -2760,6 +2786,12 @@ def command_fields(command: str) -> tuple[list[tuple[str, str, str]], set[str]]:
         if isinstance(default, bool):
             default = "true" if default else "false"
         placeholder = str(kind or "value")
+        if kind == "array":
+            placeholder = t("Comma-separated values or JSON array", "逗号分隔的值或 JSON 数组")
+            if "," in ((spec.get("items") or {}).get("pattern") or ""):
+                placeholder = t(
+                    "Semicolon-separated regions or JSON array", "分号分隔的区域或 JSON 数组"
+                )
         if "enum" in spec:
             placeholder = " | ".join(str(item) for item in spec["enum"])
         fields.append((name, placeholder, str(default) if default != "" else ""))
@@ -2840,6 +2872,19 @@ def _creation_arguments(values: dict[str, str], operation: str, session: str) ->
         "prompt": values["prompt"],
         "count": int(values.get("count", "1")),
     }
+    if any(key.startswith("nai_") for key in values):
+        from .novelai_forms import parameters, reference
+
+        if values.get("nai_primary"):
+            operation = "edit"
+            arguments["operation"] = operation
+            arguments["inputs"] = ["artifact:" + values["nai_primary"]]
+        arguments["provider_params"] = parameters(
+            values, operation=operation, model=values.get("model", "")
+        )
+        references, options = reference(values)
+        arguments["references"] = references
+        arguments["reference_options"] = options
     for name in ("size", "aspect_ratio", "image_size"):
         if values.get(name):
             arguments[name] = values[name]
@@ -3729,6 +3774,7 @@ class WorkbenchApp(App[None]):
             ("cache", t("Reclaim space", "清理缓存"), "c", False),
             ("providers", t("Providers", "端点"), "v", False),
             ("superres", t("Local models", "本地模型"), "s", False),
+            ("skills", t("Agent skills", "Agent 技能"), "", False),
             ("commands", t("All commands", "全部命令"), ":", False),
             ("help", t("Keyboard shortcuts", "快捷键"), "?", False),
             ("toggle_language", t("Switch language", "切换语言"), "l", False),
@@ -3745,6 +3791,20 @@ class WorkbenchApp(App[None]):
 
         self.push_screen(ActionsScreen(choices), selected)
 
+    def action_skills(self) -> None:
+        actions = [
+            ("list", t("Status / list", "状态 / 列表"), False),
+            ("install", t("Install", "安装"), False),
+            ("update", t("Update installed skills", "更新已安装技能"), False),
+            ("uninstall", t("Uninstall", "卸载"), False),
+        ]
+
+        def selected(action: str | None) -> None:
+            if action is not None:
+                self._open_command("skills " + action)
+
+        self.push_screen(ActionsScreen(actions), selected)
+
     def action_commands(self) -> None:
         def chosen(command: str | None) -> None:
             if command is not None:
@@ -3753,6 +3813,9 @@ class WorkbenchApp(App[None]):
         self.push_screen(CommandPaletteScreen(), chosen)
 
     def _open_command(self, command: str) -> None:
+        if command == "skills":
+            self.action_skills()
+            return
         if self.deps.execute is None:
             self._say(t("Executor unavailable", "执行器不可用"), "error")
             return
@@ -3776,6 +3839,8 @@ class WorkbenchApp(App[None]):
 
     def _open_command_form(self, command: str) -> None:
         fields, optional = command_fields(command)
+        if command == "skills uninstall":
+            fields = [field for field in fields if field[0] != "yes"]
         controls = _control_fields(command)
         control_names = {name for name, _, _ in controls}
         fields = [field for field in fields if field[0] not in control_names] + controls
@@ -3800,6 +3865,24 @@ class WorkbenchApp(App[None]):
                 )
             except (ValueError, TypeError) as error:
                 self._say(t("Parameter error: ", "参数错误：") + _sanitize(error), "error")
+                return
+            if command.startswith("skills ") and arguments.get("force"):
+                scope = arguments.get("scope", "project")
+                targets = ", ".join(arguments.get("target", []))
+                names = ", ".join(arguments.get("skill", []))
+
+                def confirmed(answer: bool | None) -> None:
+                    if answer is True:
+                        if command == "skills uninstall":
+                            arguments["yes"] = True
+                        self._run_command(command, arguments, options)
+
+                self.push_screen(ConfirmScreen(t(
+                    f"Discard local edits in managed skills? {command}: {names}; "
+                    f"scope {scope}; targets {targets}. Unmanaged paths remain protected.",
+                    f"丢弃受管技能的本地修改？{command}：{names}；范围 {scope}；"
+                    f"目标 {targets}。非受管目录仍受保护。",
+                )), confirmed)
                 return
             self._run_command(command, arguments, options)
 
@@ -3844,9 +3927,47 @@ class WorkbenchApp(App[None]):
                 done,
             )
             return
+        def validate_values(values: dict[str, str]) -> None:
+            from jsonschema import ValidationError, validate
+
+            from imagen_cli.cli.usage import describe_validation
+
+            arguments = _convert_arguments(
+                command, {key: value for key, value in values.items() if key not in control_names}
+            )
+            from imagen_cli.cli.usage import describe_pydantic
+
+            try:
+                converted = _convert_controls(
+                    {key: value for key, value in values.items() if key in control_names}
+                )
+                _control_options(self.deps.options, converted)
+                if converted.get("timeout") == 0 and command not in LOCAL_TIMEOUT_COMMANDS:
+                    raise ValueError(t("timeout must be positive", "timeout 必须为正数"))
+            except ValueError as error:
+                described = describe_pydantic(error)
+                raise ValueError(str(described or error)) from error
+            try:
+                validate(arguments, discover(command)["input_schema"])
+            except ValidationError as error:
+                raise ValueError(describe_validation(error)) from error
+
+        form = SkillsForm if command.startswith("skills ") else ChoiceForm
+        submit_label = t("Run", "执行")
+        if command.startswith("skills "):
+            optional -= {"scope", "skill", "target"}
+            order = {"scope": 0, "skill": 1, "target": 2, "force": 3, "yes": 4}
+            fields.sort(key=lambda field: order.get(field[0], 5))
+            submit_label = {
+                "skills list": t("Show status", "查看状态"),
+                "skills install": t("Install", "安装"),
+                "skills update": t("Update", "更新"),
+                "skills uninstall": t("Uninstall", "卸载"),
+            }[command]
         self.push_screen(
-            ChoiceForm(
-                title, fields, choices=choices, multiple=multiple, custom=custom, optional=optional
+            form(
+                title, fields, choices=choices, multiple=multiple, custom=custom, optional=optional,
+                validate_values=validate_values, submit_label=submit_label,
             ),
             done,
         )
@@ -3942,9 +4063,15 @@ class WorkbenchApp(App[None]):
                 choices["artifacts"] = known
                 multiple["artifacts"] = [value for _, value in known]
         if command.startswith("skills "):
+            from imagen_cli.application import skills_service
+            from imagen_cli.application.skill_targets import root_for
+
             labels, preselected = prompt_order()
-            choices["target"] = [(label, label) for label in labels]
+            choices["target"] = [(f"{label} → {root_for(label, 'project')}", label)
+                                 for label in labels]
             multiple["target"] = preselected
+            choices["skill"] = [(row["name"], row["name"]) for row in skills_service.available()]
+            multiple["skill"] = [value for _, value in choices["skill"]]
         if command in _EXISTING_PROFILE_COMMANDS:
             choices["profile"] = [
                 (
@@ -4029,6 +4156,7 @@ class WorkbenchApp(App[None]):
         fields: list[tuple[str, str, str]],
         *,
         optional: set[str],
+        operation: str = "generate",
     ) -> CreationForm:
         profiles = queries.iter_all(self.deps.repositories, "profiles")
         models = self._declared_models()
@@ -4059,10 +4187,13 @@ class WorkbenchApp(App[None]):
             title,
             fields,
             profiles=profiles,
+            operation=operation,
             models=models,
             optional=optional,
             fetch_models=fetch_models,
             add_profile=self.action_providers,
+            artifacts=self._artifact_choices(),
+            vibe_action=lambda action: self._open_command("vibe " + action),
         )
 
     def action_new_session(self) -> None:
@@ -4194,7 +4325,7 @@ class WorkbenchApp(App[None]):
                 return
             arguments = _creation_arguments(values, "generate", session["name"])
             options = _control_options(self.deps.options, _convert_controls(values))
-            self._run_creation("generate", arguments, t("Generate", "生成"), options)
+            self._run_creation(arguments["operation"], arguments, t("Generate", "生成"), options)
 
         profile_default, model_default = self._creation_defaults(session)
         self.push_screen(
@@ -4233,7 +4364,7 @@ class WorkbenchApp(App[None]):
             if not values or self.deps.execute is None:
                 return
             arguments = _creation_arguments(values, "edit", session["name"])
-            arguments["inputs"] = ["artifact:" + identity]
+            arguments.setdefault("inputs", ["artifact:" + identity])
             options = _control_options(self.deps.options, _convert_controls(values))
             self._run_creation("edit", arguments, t("Edit", "编辑"), options)
 
@@ -4256,6 +4387,7 @@ class WorkbenchApp(App[None]):
                     ("async", "true | false", ""),
                 ],
                 optional={"profile", "model", "async", "size", "aspect_ratio", "image_size"},
+                operation="edit",
             ),
             done,
         )
