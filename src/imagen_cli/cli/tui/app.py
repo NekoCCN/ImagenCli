@@ -64,6 +64,10 @@ class Deps:
     models_add: Callable[[str, str], tuple[str, dict[str, Any]]] | None = None
     models_use: Callable[[str, str], tuple[str, dict[str, Any]]] | None = None
     open_artifact: Callable[[str, bool], tuple[str, dict[str, Any]]] | None = None
+    skills_list: Callable[..., tuple[str, dict[str, Any]]] | None = None
+    skills_install: Callable[..., tuple[str, dict[str, Any]]] | None = None
+    skills_update: Callable[..., tuple[str, dict[str, Any]]] | None = None
+    skills_uninstall: Callable[..., tuple[str, dict[str, Any]]] | None = None
     import_image: Callable[[str, str], tuple[str, dict[str, Any]]] | None = None
     save_artifact: Callable[[str, str], tuple[str, dict[str, Any]]] | None = None
     create_session: Callable[..., dict[str, Any]] | None = None
@@ -94,6 +98,14 @@ class Deps:
             self.models_use = self._models_use
         if self.open_artifact is None:
             self.open_artifact = self._open_artifact
+        if self.skills_list is None:
+            self.skills_list = self._skills_list
+        if self.skills_install is None:
+            self.skills_install = self._skills_install
+        if self.skills_update is None:
+            self.skills_update = self._skills_update
+        if self.skills_uninstall is None:
+            self.skills_uninstall = self._skills_uninstall
         if self.import_image is None:
             self.import_image = self._import_image
         if self.save_artifact is None:
@@ -185,6 +197,26 @@ class Deps:
         from imagen_cli.cli.commands import models
 
         return models.use_(self.repositories, profile, model)
+
+    def _skills_list(self, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+        from imagen_cli.application import skills_service
+
+        return skills_service.list_(**kwargs)
+
+    def _skills_install(self, names: Any, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+        from imagen_cli.application import skills_service
+
+        return skills_service.install_(names, **kwargs)
+
+    def _skills_update(self, names: Any, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+        from imagen_cli.application import skills_service
+
+        return skills_service.update_(names, **kwargs)
+
+    def _skills_uninstall(self, names: Any, **kwargs: Any) -> tuple[str, dict[str, Any]]:
+        from imagen_cli.application import skills_service
+
+        return skills_service.uninstall_(names, **kwargs)
 
     def _open_artifact(self, artifact: str, folder: bool) -> tuple[str, dict[str, Any]]:
         from imagen_cli.application.opener import open_path
@@ -2641,6 +2673,358 @@ def _convert_arguments(command: str, values: dict[str, str]) -> dict[str, Any]:
     return arguments
 
 
+
+class SkillsScreen(Modal[bool]):
+    """Manage bundled agent skills: status table plus install/update/uninstall.
+
+    The table reads `skills_service.list_` for the current scope; every action
+    goes through one Deps callable (the same service the CLI uses), never a
+    second implementation. Force (discarding local edits) always needs its own
+    confirmation, and uninstall always needs one.
+    """
+
+    BINDINGS = [
+        Binding("i", "install", t("Install", "安装")),
+        Binding("u", "update", t("Update", "更新")),
+        Binding("d", "uninstall", t("Uninstall", "卸载")),
+        Binding("r", "refresh", t("Refresh", "刷新")),
+        Binding("escape", "dismiss_screen", t("Close", "关闭")),
+    ]
+
+    def __init__(self, deps: Deps) -> None:
+        super().__init__()
+        self.deps = deps
+        self.scope = "project"
+        self.rows: list[dict[str, Any]] = []
+        self.table: DataTable[Any] = DataTable(id="skills-table")
+        self.status = Static("", id="skills-status")
+        self.busy = False
+        self._last_message = ""
+
+    def compose(self) -> ComposeResult:
+        yield Vertical(
+            Static(t("Agent skills", "Agent 技能"), classes="panel-title"),
+            Static(
+                t(
+                    "i install · u update · d uninstall · r refresh · enter toggles "
+                    "selection\n"
+                    "Selected skills apply to every ticked agent target; scope switches "
+                    "between project and global.",
+                    "i 安装 · u 更新 · d 卸载 · r 刷新 · enter 切换选择\n"
+                    "所选技能会作用到每个勾选的 agent 目标；范围可在项目与全局之间切换。",
+                ),
+                classes="panel-hint",
+            ),
+            Horizontal(
+                Static(t("Scope", "范围"), id="skills-scope-label"),
+                Select(
+                    [("project", "project"), ("global", "global")],
+                    value="project",
+                    id="skills-scope",
+                ),
+                id="skills-scope-row",
+            ),
+            self.table,
+            self.status,
+            Horizontal(
+                Button(t("Install", "安装"), id="skills-install", variant="primary"),
+                Button(t("Update", "更新"), id="skills-update"),
+                Button(t("Uninstall", "卸载"), id="skills-uninstall", variant="error"),
+                Button(t("Refresh", "刷新"), id="skills-refresh"),
+                Button(t("Close", "关闭"), id="skills-close"),
+                classes="dialog-actions",
+            ),
+            classes="panel",
+            id="skills",
+        )
+
+    def on_mount(self) -> None:
+        self.table.cursor_type = "row"
+        self.table.zebra_stripes = True
+        self.table.add_columns(
+            t("Skill", "技能"), t("Bundled", "随包版本"), t("Installed", "已装版本"),
+            t("State", "状态"), t("Targets", "目标"),
+        )
+        self.action_refresh()
+        self.table.focus()
+
+    # -- state ---------------------------------------------------------
+    def _targets(self) -> list[str]:
+        from imagen_cli.application.skill_targets import prompt_order
+
+        labels, _ = prompt_order(self.scope)
+        return labels
+
+    def _call(self, name: str):  # type: ignore[no-untyped-def]
+        fn = getattr(self.deps, name, None)
+        if fn is None:
+            fn = _executor(self.deps)
+            command = "skills " + name.removeprefix("skills_")
+            return lambda **kw: fn(command, kw)
+        return fn
+
+    def _summarize(self, data: dict[str, Any]) -> str:
+        bits = []
+        for key in ("installed", "updated", "removed"):
+            rows = data.get(key)
+            if isinstance(rows, list) and rows:
+                names = []
+                for row in rows:
+                    if isinstance(row, dict):
+                        names.append(str(row.get("name") or row.get("skill") or "?"))
+                    else:
+                        names.append(str(row))
+                bits.append(f"{key}: {', '.join(names)}")
+        for key in ("existing", "conflicts"):
+            rows = data.get(key)
+            if isinstance(rows, list) and rows:
+                labels = ", ".join(
+                    _sanitize(row.get("name") if isinstance(row, dict) else row)
+                    for row in rows
+                )
+                bits.append(f"{key}: {labels}")
+        current = data.get("current")
+        if isinstance(current, list) and current:
+            bits.append("current: " + ", ".join(str(item) for item in current))
+        failed = data.get("failed")
+        if isinstance(failed, list) and failed:
+            bits.append(f"failed: {len(failed)}")
+        return " · ".join(bits)
+
+    def _state_cell(self, row: dict[str, Any]) -> str:
+        installed = row.get("installed") or {}
+        present = installed.get(self.scope) if isinstance(installed, dict) else installed
+        updates = row.get("update_available") or {}
+        outdated = updates.get(self.scope) if isinstance(updates, dict) else updates
+        if present is True and outdated:
+            return t("Update available", "有更新")
+        if present is True:
+            return t("Installed", "已安装")
+        if present:
+            return t("Installed", "已安装")
+        return t("Not installed", "未安装")
+
+    def _installed_version(self, row: dict[str, Any]) -> str:
+        versions = row.get("installed_version") or {}
+        value = versions.get(self.scope) if isinstance(versions, dict) else versions
+        return _sanitize(value) if value else "—"
+
+    def _targets_cell(self, row: dict[str, Any]) -> str:
+        installed = row.get("installed") or {}
+        per_scope = installed.get(self.scope) if isinstance(installed, dict) else None
+        if isinstance(per_scope, dict):
+            return ", ".join(name for name, on in per_scope.items() if on) or "—"
+        return "—"
+
+    def action_refresh(self) -> None:
+        if self.busy:
+            return
+        list_fn = self._call("skills_list")
+        try:
+            targets = self._targets()
+            status, data = list_fn(agents=targets, scope=self.scope)
+        except Exception as error:  # noqa: BLE001 - shown in the panel
+            self.status.update(
+                t("Cannot list skills: ", "无法列出技能：") + _sanitize(error)
+            )
+            return
+        self.rows = list(data.get("skills") or [])
+        self.table.clear()
+        for row in self.rows:
+            self.table.add_row(
+                _sanitize(row.get("name", "?")),
+                _sanitize(row.get("version", "—")),
+                self._installed_version(row),
+                self._state_cell(row),
+                _ellipsize(self._targets_cell(row), 28),
+                key=str(row.get("name", "?")),
+            )
+        self.query_one("#skills-uninstall", Button).disabled = (
+            self.busy or not self.rows
+        )
+        if self._last_message:
+            self.status.update(self._last_message)
+        else:
+            self.status.update(
+                t(
+                    f"{len(self.rows)} skills · scope {self.scope} · "
+                    f"targets {len(targets)}",
+                    f"{len(self.rows)} 个技能 · 范围 {self.scope} · 目标 {len(targets)} 个",
+                )
+            )
+
+    # -- selection ------------------------------------------------------
+    def _selected_names(self) -> list[str]:
+        if not self.rows or self.table.row_count == 0:
+            return []
+        key = self.table.coordinate_to_cell_key(self.table.cursor_coordinate).row_key
+        if key.value is None:
+            return []
+        return [str(key.value)]
+
+    def _set_busy(self, busy: bool) -> None:
+        self.busy = busy
+        for identity in ("skills-install", "skills-update", "skills-uninstall", "skills-refresh"):
+            self.query_one(f"#{identity}", Button).disabled = busy
+
+    # -- actions --------------------------------------------------------
+    def _run(self, verb: str, names: list[str], *, force: bool = False) -> None:
+        if self.busy:
+            return
+        self._set_busy(True)
+        self.status.update(t(f"Running skills {verb}…", f"正在执行 skills {verb}…"))
+        self._execute(verb, list(names), force)
+
+    @work(thread=True, group="skills", exclusive=True)
+    def _execute(self, verb: str, names: list[str], force: bool) -> None:
+        fn = self._call(f"skills_{verb}")
+        kwargs: dict[str, Any] = {
+            "scope": self.scope,
+            "agents": self._targets(),
+        }
+        if verb in {"install", "update"}:
+            kwargs["force"] = force
+        elif verb == "uninstall":
+            kwargs.update({"force": force, "yes": force})
+        try:
+            status, data = fn(names, **kwargs)
+        except Exception as error:  # noqa: BLE001 - shown in the panel
+            self.app.call_from_thread(self._failed, verb, _sanitize(error))
+            return
+        self.app.call_from_thread(self._done, verb, status, data)
+
+    def _failed(self, verb: str, message: str) -> None:
+        self._set_busy(False)
+        if self.is_mounted:
+            self.status.update(t(f"skills {verb} failed: ", f"skills {verb} 失败：") + message)
+
+    def _done(self, verb: str, status: str, data: dict[str, Any]) -> None:
+        self._set_busy(False)
+        if not self.is_mounted:
+            return
+        parts = [f"skills {verb} · {status}"]
+        summary = self._summarize(data)
+        if summary:
+            parts.append(summary)
+        reason = error_message(data_error(data))
+        if reason:
+            parts.append(reason)
+        message = " · ".join(parts)
+        self.status.update(message)
+        self._last_message = message
+        self.action_refresh()
+
+    def _confirm_then(self, prompt: str, verb: str, names: list[str], *, force: bool) -> None:
+        def confirmed(answer: bool | None) -> None:
+            if answer is True:
+                self._run(verb, names, force=force)
+
+        self.app.push_screen(ConfirmScreen(prompt), confirmed)
+
+    def action_install(self) -> None:
+        names = self._selected_names()
+        if not names:
+            self.status.update(t("No skill selected", "没有选中技能"))
+            return
+        conflicts = self._existing_conflicts(names, verb="install")
+        if conflicts:
+            self._confirm_then(
+                t(
+                    f"Replace existing copies of {', '.join(names)}? "
+                    "This discards local edits in managed copies.",
+                    f"替换 {', '.join(names)} 的现有副本？这会丢弃受管副本中的本地修改。",
+                ),
+                "install", names, force=True,
+            )
+            return
+        self._run("install", names)
+
+    def action_update(self) -> None:
+        names = self._selected_names()
+        if not names:
+            self.status.update(t("No skill selected", "没有选中技能"))
+            return
+        conflicts = self._existing_conflicts(names, verb="update")
+        if conflicts:
+            self._confirm_then(
+                t(
+                    f"Discard local edits in {', '.join(names)} and update? "
+                    "Unmanaged paths stay protected.",
+                    f"丢弃 {', '.join(names)} 的本地修改并更新？非受管目录仍受保护。",
+                ),
+                "update", names, force=True,
+            )
+            return
+        self._run("update", names)
+
+    def action_uninstall(self) -> None:
+        names = self._selected_names()
+        if not names:
+            self.status.update(t("No skill selected", "没有选中技能"))
+            return
+        conflicts = self._existing_conflicts(names, verb="uninstall")
+        if conflicts:
+            self._confirm_then(
+                t(
+                    f"Remove {', '.join(names)} and discard local edits? "
+                    "Only Imagen-managed copies are removed.",
+                    f"删除 {', '.join(names)} 并丢弃本地修改？只删除 Imagen 受管的副本。",
+                ),
+                "uninstall", names, force=True,
+            )
+            return
+        self._confirm_then(
+            t(
+                f"Remove the managed copies of {', '.join(names)}?",
+                f"删除 {', '.join(names)} 的受管副本？",
+            ),
+            "uninstall", names, force=False,
+        )
+
+    def _existing_conflicts(self, names: list[str], *, verb: str) -> list[str]:
+        """Names whose copies are already managed but drifted or unmanaged alike.
+
+        Install/update only need the force confirmation when a copy exists and
+        differs; the service itself refuses unmanaged paths either way, and
+        that refusal is surfaced by re-listing after the run.
+        """
+        from imagen_cli.application import skills_service
+
+        found: list[str] = []
+        for name in names:
+            for _agent, root in skills_service._roots(self.scope, self._targets()):
+                target = root / name
+                if target.exists():
+                    found.append(name)
+                    break
+        return found if verb == "uninstall" else []
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        if event.select.id == "skills-scope":
+            self.scope = str(event.value)
+            self.action_refresh()
+
+    def on_data_table_row_selected(self, _: DataTable.RowSelected) -> None:
+        self.action_install()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        actions = {
+            "skills-install": self.action_install,
+            "skills-update": self.action_update,
+            "skills-uninstall": self.action_uninstall,
+            "skills-refresh": self.action_refresh,
+            "skills-close": self.action_dismiss_screen,
+        }
+        action = actions.get(str(event.button.id))
+        if action is not None:
+            action()
+
+    def action_dismiss_screen(self) -> None:
+        if not self.busy:
+            self.dismiss(False)
+
+
 class ResultScreen(Modal[None]):
     BINDINGS = [Binding("escape", "close", t("Close", "关闭"))]
 
@@ -3792,18 +4176,7 @@ class WorkbenchApp(App[None]):
         self.push_screen(ActionsScreen(choices), selected)
 
     def action_skills(self) -> None:
-        actions = [
-            ("list", t("Status / list", "状态 / 列表"), False),
-            ("install", t("Install", "安装"), False),
-            ("update", t("Update installed skills", "更新已安装技能"), False),
-            ("uninstall", t("Uninstall", "卸载"), False),
-        ]
-
-        def selected(action: str | None) -> None:
-            if action is not None:
-                self._open_command("skills " + action)
-
-        self.push_screen(ActionsScreen(actions), selected)
+        self.push_screen(SkillsScreen(self.deps), lambda _done: None)
 
     def action_commands(self) -> None:
         def chosen(command: str | None) -> None:

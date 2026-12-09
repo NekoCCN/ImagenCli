@@ -10,7 +10,7 @@
 
 在终端中浏览和处理图片，也可以让 coding agent 通过结构化 JSON 命令操作同一工作区。两种界面使用相同的会话、计划、任务和已保存产物，你和 agent 可以查看并接续彼此的工作。
 
-连接 OpenAI-compatible Images、Gemini 原生 `generateContent` 或 NovelAI 兼容 `generate_image` 端点，完成生成与编辑。请求先在本地形成计划，再由你批准并执行。普通后处理、模型恢复和超分会另存新产物，不覆盖输入图片。
+连接 OpenAI-compatible Images、Gemini 原生 `generateContent` 或 NovelAI 兼容 `generate_image` 端点，完成生成与编辑。请求先在本地形成计划，再由你批准并执行。本地后处理默认走文件：变换、模型恢复、超分、抠图、比较与联系表可用 `--file` 处理库外图片并写入新文件，不触碰工作区数据库；只有加 `--store` 才入库。任何模式都不覆盖输入图片。
 
 <p align="center"><img src="assets/screenshots-0.1.10/imagen-tui-zh-CN.png" alt="Imagen TUI 工作区：已保存的会话与图片预览" width="960"></p>
 
@@ -26,7 +26,7 @@
 - **人和 agent 接续工作**：在 TUI 中审阅，通过 CLI/JSON 自动化，从任一界面恢复同一会话。
 - **生成前先审阅**：检查冻结请求与摘要，再分别批准和执行。结果未知时不会自动重试。
 - **集中管理图像工作**：浏览、分支、导出、比较已保存产物，生成联系表，并保留来源信息。
-- **本地处理图片**：普通变换与模型处理使用独立页面；模型页用于恢复和超分，大图超预算先询问。
+- **本地处理图片**：普通变换与模型处理使用独立页面；模型页用于恢复和超分，大图超预算先询问。本地处理默认走文件（`--file`），入库是显式选项（`--store`）。
 - **按明确边界移除水印**：先检查，保留原图，并在运行前确认管线许可与任何图片上传。
 - **按明确边界自动化**：用 JSON Schema 发现命令，使用随包 agent skills，执行已授权的批量请求或本地后台任务。
 
@@ -34,7 +34,7 @@
 
 ## 新更新
 
-当前版本为 [v0.1.26](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.26)。
+当前版本为 [v0.1.28](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.28)。
 
 - **交互式入口：**运行 `imagen`，选择图片工作区、打开工作台或进入 Skills 管理。
 - **一致的 Skills 维护：**安装、状态、更新和卸载共用范围、Agent 和技能子集选择，执行前可审阅，保护本地修改。
@@ -414,7 +414,7 @@ imagen cache audit
 imagen cache purge --plan DIGEST --yes
 ```
 
-`asset delete` 删除产物实体及本地文件；`session remove-artifact` 从会话移除图片，并在没有其他会话引用时默认回收文件。`session import-image` 把外部图片复制进会话成为新产物，不修改原文件；`asset save` 把经过校验的副本另存到新路径，不覆盖已有文件。逻辑删除会话会释放名称以便复用；导出与导入会重映射标识，导出不包含私有凭据。
+`asset delete` 删除产物实体及本地文件；`session remove-artifact` 从会话移除图片，并在没有其他会话引用时默认回收文件。`session import-image` 把外部图片复制进会话成为新产物，不修改原文件——这是显式入库的入口；单次本地处理优先用 `--file`，不产生库内记录。`asset save` 把经过校验的副本另存到新路径，不覆盖已有文件。逻辑删除会话会释放名称以便复用；导出与导入会重映射标识，导出不包含私有凭据。
 
 TUI 对应操作：`n` 新建会话，`f` 从当前轮次分支，`e` 导出，`x` 通过 Yes/No 确认删除，`d` 删除当前图片，`o` / `O` 打开图片或目录，`i` 导入图片、`S` 另存副本，`c` 打开缓存清理。缓存页查看清单后点击“清理”（或按 `p`），再回答是／否。应用在删除前校验已确认的清单；清单变化就刷新并要求重新确认。清理结果和失败项留在页面上。CLI 清理仍使用 `--plan ... --yes`。
 
@@ -482,16 +482,18 @@ imagen batch wait bat_... --timeout 600
 
 <p align="center"><img src="assets/screenshots-0.1.10/imagen-tui-params-zh-CN.png" alt="guided_smooth 参数编辑弹窗裁剪" width="760"></p>
 
-参数截图为 `guided_smooth` 编辑弹窗的裁剪。浏览预设并实时预览，调整参数后应用。结果另存为新产物。
+参数截图为 `guided_smooth` 编辑弹窗的裁剪。浏览预设并实时预览，调整参数后应用。对库内产物应用会另存新产物。
 
 ```bash
 imagen ops                                  # 目录
 imagen ops --op guided_smooth               # 单个算子
 imagen ops --preset '去AI塑料感' --verbose    # 配方详情
-imagen transform ARTIFACT_ID --preset '像素化'
-imagen transform ARTIFACT_ID --op 'guided_smooth:radius=4,epsilon=0.001,strength=0.5'
-imagen compare --first art_a --second art_b
-imagen sheet --artifacts art_a,art_b,art_c --columns 3
+imagen transform --file photo.png --preset '像素化'
+imagen transform --file photo.png --op 'guided_smooth:radius=4,epsilon=0.001,strength=0.5'
+imagen transform --file photo.png --op invert --to out.png
+imagen transform --file photo.png --op invert --store --session sketchbook
+imagen compare --file a.png --second-file b.png
+imagen sheet --files a.png --files b.png --to sheet.png
 ```
 
 目录覆盖平滑、线条提取、明暗与颜色调整、周期频率抑制、缩放、联系表和图像比较。部分操作参考引导滤波、加权最小二乘和 Local Laplacian 方法，近似实现与变体会注明。
@@ -503,9 +505,11 @@ imagen sheet --artifacts art_a,art_b,art_c --columns 3
 - 频率抑制可能删除有意的网点。
 - 差异指标只给出数值，结论请打开图片对照。
 
-`元数据提纯`（`--preset '元数据提纯'` 或 `--op strip_metadata`）先应用 EXIF 方向，再重新编码，丢弃 EXIF、XMP、IPTC、C2PA 与 PNG 文本块；ICC 色彩配置保留。PNG 到 PNG 像素不变。它不处理 SynthID 这类像素级不可见水印。结果另存为新产物，源文件不变。
+文件模式是本地处理的默认形态：用 `--file PATH` 代替产物标识，结果写入新文件（默认同目录 `<stem>.imagen<ext>`，或 `--to PATH`），永不覆盖源文件与已有文件；只有加 `--store --session SES` 才把结果存入工作区。库内来源保持既有行为并另存新产物。`compare` 可用两个文件或两个产物标识；`sheet` 可用 `--files`（可重复）或 `--artifacts`。
 
-TUI：`t` 打开普通图像处理页，`p` 调参，`enter` 应用。`u` 打开模型工作台，直接选择真实模型，按 ACG／修复筛选，查看原图和预计输出尺寸，调节后端、分块、重叠与超时。支持前台／后台执行，下载权重和每次运行确认分开操作。`s` 管理本地权重与运行时。应用会生成新产物，源文件保持不变。
+`元数据提纯`（`--preset '元数据提纯'` 或 `--op strip_metadata`）先应用 EXIF 方向，再重新编码，丢弃 EXIF、XMP、IPTC、C2PA 与 PNG 文本块；ICC 色彩配置保留。PNG 到 PNG 像素不变。它不处理 SynthID 这类像素级不可见水印。结果为新文件或新产物，源文件不变。
+
+TUI：`t` 打开普通图像处理页，`p` 调参，`enter` 应用。`u` 打开模型工作台，直接选择真实模型，按 ACG／修复筛选，查看原图和预计输出尺寸，调节后端、分块、重叠与超时。支持前台／后台执行，下载权重和每次运行确认分开操作。`s` 管理本地权重与运行时。应用会生成新产物，源文件保持不变。导入动作（`i`）默认原地打开所选文件，只有明确选“是”才把副本存入当前会话。
 
 ### 阻塞、后台任务与进度
 
@@ -589,8 +593,9 @@ TUI 命令面板提供同样的后端与确认选项。
 ```bash
 imagen matting models
 imagen matting install --model birefnet-lite --accept
-imagen matting run ARTIFACT_ID
-imagen transform ARTIFACT_ID --preset '抠图贴纸 (Cutout Sticker)'
+imagen matting run --file photo.png
+imagen matting run --file photo.png --provider local --to cutout.png
+imagen transform --file photo.png --preset '抠图贴纸 (Cutout Sticker)'
 ```
 
 `s` 打开的本地模型表会同时列出超分与抠图两类，并带一个「类别」列。默认权重是 `birefnet-lite`：MIT 许可的 BiRefNet_lite ONNX 导出，输入 1024×1024，在插画与实拍上都能保住发丝软边。权重不随包分发，每条都固定 SHA-256，只有加 `--accept` 才下载。
@@ -599,16 +604,16 @@ imagen transform ARTIFACT_ID --preset '抠图贴纸 (Cutout Sticker)'
 
 | 家族 | 怎么调用 | 算力在哪 | 图片去哪 | 成本 |
 |---|---|---|---|---|
-| 本地 | `imagen matting run ART` | 本机（`--backend cpu/cuda/openvino`） | 不出本机 | 权重，下载一次 |
-| 自建 worker | `imagen matting run ART --remote NAME --accept-remote DIGEST` | 你自己构建的容器（Salad、Modal 或任何端点） | 你的端点 | 你付算力 |
-| 第三方 API | `imagen matting run ART --model owner/name --accept-api DIGEST` | Replicate | **api.replicate.com** | 厂商按次计费 |
+| 本地 | `imagen matting run --provider local` | 本机（`--backend cpu/cuda/openvino`） | 不出本机 | 权重，下载一次 |
+| 自建 worker | `imagen matting run --provider remote --remote NAME --accept-remote DIGEST` | 你自己构建的容器（Salad、Modal 或任何端点） | 你的端点 | 你付算力 |
+| 第三方 API | `imagen matting run --provider api --model owner/name --accept-api DIGEST` | Replicate | **api.replicate.com** | 厂商按次计费 |
 
-三条路互斥：`--remote` 搭配 `owner/name` 模型，或给 API 模型显式加 `--backend`，都会返回 `validation_error`，而不是悄悄选一条。
+一个 `--provider local|api|remote` 统一决定算力在哪；不写时沿用旧推断：厂商 `owner/name` 模型即 `api`、带 `--remote` 即 `remote`、其余为 `local`。三条路互斥：`--provider api` 搭配 `--remote`、或给 API 模型显式加 `--backend`，都会返回 `validation_error`，而不是悄悄选一条。`--provider remote` 需要库内产物；文件请用 `local`（或 `api`）。
 
 ```bash
 imagen matting models                                    # 本地与托管模型并列，带 backend 列
-imagen matting run ARTIFACT_ID --model sprited/birefnet-toonout    # 只打印 digest，不上传
-imagen matting run ARTIFACT_ID --model sprited/birefnet-toonout --accept-api DIGEST
+imagen matting run --file photo.png --provider api --model sprited/birefnet-toonout    # 只打印 digest，不上传
+imagen matting run --file photo.png --provider api --model sprited/birefnet-toonout --accept-api DIGEST --to cutout.png
 ```
 
 `sprited/birefnet-toonout` 是默认托管模型：ToonOut，MIT 许可的 BiRefNet 微调，专攻二次元与线稿。`sprited/birefnet` 提供官方变体集合（本命令固定 `variant=general`、`precision=fp32`、`output_format=cutout`），`men1scus/birefnet` 是使用量最大的封装，`m-kunz/birefnet_portrait` 面向人像。`sprited/birefnet-video` 只登记、未实现。
@@ -635,7 +640,7 @@ imagen superres fetch --model dejpg-srformer-light --accept
 imagen superres run ARTIFACT_ID --model dejpg-srformer-light
 ```
 
-旧 `transform --op superres:...` 脚本保持兼容。独立入口复用同一套执行、预算确认与产物保存链路。
+旧 `transform --op superres:...` 脚本保持兼容。独立入口复用同一套执行与预算确认链路；与 `transform` 一样可用 `--file`/`--to` 文件优先运行，或加 `--store --session` 入库。
 
 Film-Degrainer（tika）标记为 CC0-1.0；DeJPG_SRFormer_light（Helaman）为 CC BY 4.0，
 要求保留署名并说明变更。两者均为 notaneimu 的社区 ONNX 转换，不是官方导出。
@@ -870,7 +875,7 @@ TUI 中通过 **更多操作 → Agent 技能** 或命令面板的 `skills` 进�
 - 会话导出不包含私有凭据。
 - 供应商错误只保留安全分类；原始响应内容不会出现在人类输出中。
 - 结果未知的创建等你核对任务，Imagen 不会自动重试。
-- 后处理写入新产物，源文件保持不变。
+- 后处理写入新文件（文件模式，默认）或新产物（入库模式），源文件保持不变。除非加 `--store`，结果不会进入工作区数据库。
 - 模型权重只在你接受许可后下载。
 - 提权只在交互确认之后发起。
 

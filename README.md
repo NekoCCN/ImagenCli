@@ -10,7 +10,7 @@
 
 Browse and work with images in the terminal, or let a coding agent use the same workspace through structured JSON commands. Both interfaces keep the same sessions, plans, jobs, and saved artifacts, so you can inspect and continue each other's work.
 
-Connect an OpenAI-compatible Images endpoint, Gemini native `generateContent`, or a NovelAI-compatible `generate_image` endpoint for generation and editing. Requests are planned locally before you approve and execute them. Local transforms, model-based restoration, and upscaling save new artifacts without overwriting their inputs.
+Connect an OpenAI-compatible Images endpoint, Gemini native `generateContent`, or a NovelAI-compatible `generate_image` endpoint for generation and editing. Requests are planned locally before you approve and execute them. Local processing is file-first: transforms, restoration, upscaling, matting, comparison, and contact sheets accept `--file` and write a new file without touching the workspace database; stored artifacts remain the opt-in path via `--store`. Nothing overwrites its input.
 
 <p align="center"><img src="assets/screenshots-0.1.10/imagen-tui.png" alt="Imagen TUI workspace with a saved session and image preview" width="960"></p>
 
@@ -26,7 +26,7 @@ Connect an OpenAI-compatible Images endpoint, Gemini native `generateContent`, o
 - **Move between people and agents.** Review in the TUI, automate with CLI/JSON, and resume the same sessions from either interface.
 - **Review before generating.** Inspect a frozen request and its digest, then approve and execute it as separate steps. Unknown outcomes are not retried automatically.
 - **Keep image work together.** Browse, fork, export, compare, and make contact sheets from saved artifacts and their provenance.
-- **Process locally.** Use ordinary transforms or the separate model-processing page for restoration and upscaling. Large processing asks for budget confirmation first.
+- **Process locally.** Use ordinary transforms or the separate model-processing page for restoration and upscaling. Large processing asks for budget confirmation first. Local work defaults to files (`--file`); the database is opt-in (`--store`).
 - **Remove watermarks on explicit terms.** Inspect first, keep the source, and confirm the pipeline license and any image upload before a run.
 - **Automate with explicit boundaries.** Discover commands through JSON Schema, use bundled agent skills, and run authorized batches or local background jobs.
 
@@ -34,7 +34,7 @@ Help, errors, and TUI text support English and Simplified Chinese. JSON keys, st
 
 ## What's new
 
-The current release is [v0.1.26](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.26).
+The current release is [v0.1.28](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.28).
 
 - **Interactive setup:** start with `imagen`, choose an image workspace or open the workbench and Skills manager.
 - **Consistent Skills maintenance:** install, status, update, and uninstall share scope, agent, and subset choices, with review and protected local edits.
@@ -424,7 +424,7 @@ imagen cache audit
 imagen cache purge --plan DIGEST --yes
 ```
 
-`asset delete` removes the artifact entity and its local file. `session remove-artifact` detaches the image from a session and, by default, reclaims the file when no other session references it. `session import-image` copies an external image into a session as a new artifact without changing the source file; `asset save` writes a verified copy to a new path and never replaces an existing file. Soft-deleting a session frees its name for reuse; exports and imports remap identities, and exports do not include private credentials.
+`asset delete` removes the artifact entity and its local file. `session remove-artifact` detaches the image from a session and, by default, reclaims the file when no other session references it. `session import-image` copies an external image into a session as a new artifact without changing the source file — the explicit opt-in for storage; one-off local processing uses `--file` instead and stores nothing. `asset save` writes a verified copy to a new path and never replaces an existing file. Soft-deleting a session frees its name for reuse; exports and imports remap identities, and exports do not include private credentials.
 
 TUI equivalents: `n` creates a session, `f` forks the current turn, `e` exports, `x` deletes with Yes/No confirmation, `d` removes the current image, `o` / `O` open the image or folder, `i` imports an image and `S` saves a copy, and `c` opens cache cleanup. In the cache page, review the list and click Purge (or press `p`), then answer Yes/No. The app checks the confirmed list before deleting; if the list changes, it refreshes and asks you to confirm again. Cleanup results and any failed items remain visible. CLI cleanup still uses `--plan ... --yes`.
 
@@ -492,16 +492,18 @@ Postprocessing is experimental. The CLI and TUI share one catalog, and every des
 
 <p align="center"><img src="assets/screenshots-0.1.10/imagen-tui-params.png" alt="Cropped guided_smooth parameter editor" width="760"></p>
 
-The parameter screenshot is a cropped `guided_smooth` form. Browse presets with a live preview, tune parameters, then apply. Results are saved as a new artifact.
+The parameter screenshot is a cropped `guided_smooth` form. Browse presets with a live preview, tune parameters, then apply. Applying to a stored artifact saves a new artifact.
 
 ```bash
 imagen ops                                  # catalog
 imagen ops --op guided_smooth               # one operator
 imagen ops --preset 'Anti-AI Organic' --verbose  # recipe details
-imagen transform ARTIFACT_ID --preset 'Pixel Art'
-imagen transform ARTIFACT_ID --op 'guided_smooth:radius=4,epsilon=0.001,strength=0.5'
-imagen compare --first art_a --second art_b
-imagen sheet --artifacts art_a,art_b,art_c --columns 3
+imagen transform --file photo.png --preset 'Pixel Art'
+imagen transform --file photo.png --op 'guided_smooth:radius=4,epsilon=0.001,strength=0.5'
+imagen transform --file photo.png --op invert --to out.png
+imagen transform --file photo.png --op invert --store --session sketchbook
+imagen compare --file a.png --second-file b.png
+imagen sheet --files a.png --files b.png --to sheet.png
 ```
 
 The catalog covers smoothing, line extraction, tone and color adjustment, periodic-frequency suppression, resizing, contact sheets, and image comparison. Some operations follow guided filtering, weighted least squares, or Local Laplacian methods; variants and approximations are labeled.
@@ -513,9 +515,11 @@ What each transform may change:
 - Frequency suppression can delete intentional halftone patterns.
 - Difference metrics report numbers; open the images to judge the result.
 
-`Metadata Cleanup` (`--preset 'Metadata Cleanup'` or `--op strip_metadata`) applies EXIF orientation, re-encodes, and drops EXIF, XMP, IPTC, C2PA and PNG text chunks; the ICC color profile is kept. PNG-to-PNG output keeps the exact pixels. It does not remove pixel-level watermarks such as SynthID. The result is a new artifact and the source stays untouched.
+File mode is the default for local processing: give `--file PATH` instead of an artifact id and the result goes to a new file (default sibling `<stem>.imagen<ext>`, or `--to PATH`), never overwriting the source or any existing file. Add `--store --session SES` only when the result should also be filed in the workspace. Stored sources keep the existing behavior and save a new artifact. `compare` accepts two files or two artifact ids; `sheet` accepts `--files` (repeatable) or `--artifacts`.
 
-TUI: `t` opens ordinary image processing; `p` edits parameters; `enter` applies. `u` opens the model workbench with actual model entries, ACG/restoration filters, original preview, expected output dimensions, and backend/tile/overlap/timeout controls. Choose foreground or background execution; download weights and confirm each run separately. `s` manages local weights and runtimes. Applying saves a new artifact and leaves the source untouched.
+`Metadata Cleanup` (`--preset 'Metadata Cleanup'` or `--op strip_metadata`) applies EXIF orientation, re-encodes, and drops EXIF, XMP, IPTC, C2PA and PNG text chunks; the ICC color profile is kept. PNG-to-PNG output keeps the exact pixels. It does not remove pixel-level watermarks such as SynthID. The result is a new file or artifact and the source stays untouched.
+
+TUI: `t` opens ordinary image processing; `p` edits parameters; `enter` applies. `u` opens the model workbench with actual model entries, ACG/restoration filters, original preview, expected output dimensions, and backend/tile/overlap/timeout controls. Choose foreground or background execution; download weights and confirm each run separately. `s` manages local weights and runtimes. Applying saves a new artifact and leaves the source untouched. The import action (`i`) opens a picked file in place by default; only an explicit Yes stores a copy in the current session.
 
 ### Blocking, background jobs, and progress
 
@@ -601,8 +605,9 @@ By default, matting predicts an alpha channel locally and writes a new RGBA arti
 ```bash
 imagen matting models
 imagen matting install --model birefnet-lite --accept
-imagen matting run ARTIFACT_ID
-imagen transform ARTIFACT_ID --preset '抠图贴纸 (Cutout Sticker)'
+imagen matting run --file photo.png
+imagen matting run --file photo.png --provider local --to cutout.png
+imagen transform --file photo.png --preset '抠图贴纸 (Cutout Sticker)'
 ```
 
 `s` lists both model families in one table, with a Family column. The shipped default is `birefnet-lite`: an MIT-licensed BiRefNet_lite ONNX export with a 1024×1024 input. It holds soft edges on hair and fur for illustrations and photographs alike. Weights are never bundled; each entry is pinned to a SHA-256 and downloaded only with `--accept`.
@@ -611,16 +616,16 @@ imagen transform ARTIFACT_ID --preset '抠图贴纸 (Cutout Sticker)'
 
 | Family | How | Runs on | Where the image goes | Cost |
 |---|---|---|---|---|
-| Local | `imagen matting run ART` | this machine (`--backend cpu/cuda/openvino`) | never leaves the machine | weights, downloaded once |
-| Your own worker | `imagen matting run ART --remote NAME --accept-remote DIGEST` | the container you built (Salad, Modal, any endpoint) | your endpoint | you pay the compute |
-| Vendor API | `imagen matting run ART --model owner/name --accept-api DIGEST` | Replicate | **api.replicate.com** | the vendor bills each run |
+| Local | `imagen matting run --provider local` | this machine (`--backend cpu/cuda/openvino`) | never leaves the machine | weights, downloaded once |
+| Your own worker | `imagen matting run --provider remote --remote NAME --accept-remote DIGEST` | the container you built (Salad, Modal, any endpoint) | your endpoint | you pay the compute |
+| Vendor API | `imagen matting run --provider api --model owner/name --accept-api DIGEST` | Replicate | **api.replicate.com** | the vendor bills each run |
 
-The three paths are mutually exclusive. `--remote` together with an `owner/name` model, or an explicit `--backend` with one, is a `validation_error` rather than a quiet choice of one path.
+One `--provider local|api|remote` selector names where the work runs. Omitting it keeps the previous inference: a vendor `owner/name` model implies `api`, `--remote` implies `remote`, anything else is `local`. The three paths are mutually exclusive: `--remote` together with `--provider api`, or an explicit `--backend` with an API model, is a `validation_error` rather than a quiet choice of one path. `--provider remote` needs a stored artifact; files use `--provider local` (or `api`).
 
 ```bash
 imagen matting models                                    # local and hosted, with a backend column
-imagen matting run ARTIFACT_ID --model sprited/birefnet-toonout    # prints the digest, uploads nothing
-imagen matting run ARTIFACT_ID --model sprited/birefnet-toonout --accept-api DIGEST
+imagen matting run --file photo.png --provider api --model sprited/birefnet-toonout    # prints the digest, uploads nothing
+imagen matting run --file photo.png --provider api --model sprited/birefnet-toonout --accept-api DIGEST --to cutout.png
 ```
 
 `sprited/birefnet-toonout` is the default hosted model: ToonOut, an MIT-licensed BiRefNet fine-tune for anime and line art. `sprited/birefnet` exposes the official variant set (this command always uses `variant=general`, `precision=fp32`, `output_format=cutout`), `men1scus/birefnet` is the most-used packaging, and `m-kunz/birefnet_portrait` is portrait-tuned. `sprited/birefnet-video` is listed but not implemented.
@@ -654,7 +659,7 @@ imagen superres fetch --model dejpg-srformer-light --accept
 imagen superres run ARTIFACT_ID --model dejpg-srformer-light
 ```
 
-Existing `transform --op superres:...` scripts remain compatible. The separate entry uses the same execution, budget-confirmation, and artifact-storage path.
+Existing `transform --op superres:...` scripts remain compatible. The separate entry uses the same execution and budget-confirmation path; like `transform`, it accepts `--file`/`--to` for file-first runs and `--store --session` to file the result.
 
 Film-Degrainer by tika is listed as CC0-1.0. DeJPG_SRFormer_light by Helaman is
 CC BY 4.0: retain attribution and indicate changes. These are community ONNX
@@ -902,7 +907,7 @@ Sessions, plans, jobs, managed images, cache, and private credentials live in th
 - Session exports exclude private credentials.
 - Provider errors are reduced to safe categories; raw response bodies stay out of human output.
 - Unknown creation outcomes wait for you to inspect the job; Imagen sends no automatic retry.
-- Postprocessing writes a new artifact and leaves the source file untouched.
+- Postprocessing writes a new file (file mode, the default) or a new artifact (stored mode) and leaves the source untouched. Nothing reaches the workspace database unless you pass `--store`.
 - Model weights download only after you accept the license.
 - Elevation runs only after an interactive confirmation.
 

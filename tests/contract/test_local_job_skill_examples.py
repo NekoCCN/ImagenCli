@@ -46,8 +46,13 @@ def test_documented_compare_examples_are_parseable(relative):
                 .replace('art_b', 'art_' + 'b' * 32) for value in shlex.split(line)[1:]]
         command, args, _ = _parse(argv)
         assert command == 'compare'
-        assert args['first'] == 'art_' + 'a' * 32
-        assert args['second'] == 'art_' + 'b' * 32
+        if '--file' in argv:
+            # File-first example: two files, nothing stored.
+            assert args['file'].endswith('.png')
+            assert args['second_file'].endswith('.png')
+        else:
+            assert args['first'] == 'art_' + 'a' * 32
+            assert args['second'] == 'art_' + 'b' * 32
 
 
 def test_updated_reference_installs_with_job_commands(tmp_path, monkeypatch):

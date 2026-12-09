@@ -1,6 +1,6 @@
 ---
 name: imagen-assets
-version: 1.13.0
+version: 1.14.0
 description: Use when browsing or resuming Imagen sessions, importing or saving artifacts, applying local transforms, comparing images, upscaling, removing watermarks from images or video in single runs or directory batches, using a remote GPU endpoint, or reclaiming workspace disk space.
 ---
 
@@ -8,7 +8,7 @@ description: Use when browsing or resuming Imagen sessions, importing or saving 
 
 Explain choices, confirmations, and results in the user's language. Keep commands, flags, IDs, and JSON keys unchanged. Use CLI help from the installed version before unfamiliar operations.
 
-Artifacts are managed files. Transforms and contact sheets create new artifacts without overwriting inputs; comparison is read-only.
+Artifacts are managed files inside the workspace database. Local processing is file-first by default: `transform`, `matting run`, `superres run`, `compare`, and `sheet` accept `--file` (or `--files` / `--second-file`) and write a brand-new output file without touching the database. Only `--store --session SES` files the result into the workspace. Stored sources still create new artifacts; nothing ever overwrites its input.
 
 ## Session history
 
@@ -25,7 +25,7 @@ imagen asset open art_... --agent
 imagen asset save art_... ./copy.png --agent
 ```
 
-`session import-image` copies an external image into the session as a new artifact without changing the source file, so transforms, edits, and model runs can use it. `asset save` writes a verified copy to a new path and refuses to replace an existing file; choose another name instead.
+`session import-image` copies an external image into the session as a new artifact without changing the source file, so transforms, edits, and model runs can use it. It is the explicit opt-in for database storage; for one-off local work prefer `--file` so nothing is stored. `asset save` writes a verified copy to a new path and refuses to replace an existing file; choose another name instead.
 
 Choose the user's session and artifact, not a similar-looking one. `session show` returns `data.artifacts` for generated images, local transforms, model results, and contact sheets, including historical outputs. Check each artifact's `available` and `path`; unavailable files retain their records. `data.references` lists turn references and `data.links` lists legacy session ownership. Import remaps IDs and resolves duplicate session names. Session deletion is logical and frees its name. Exports omit credentials and private storage. Open the actual output for the user; a successful command alone does not display it.
 
@@ -33,13 +33,17 @@ Choose the user's session and artifact, not a similar-looking one. `session show
 
 ```bash
 imagen ops --agent
+imagen transform --file photo.png --op pixelate:scale=4 --agent
+imagen transform --file photo.png --op pixelate:scale=4 --to out.png --agent
 imagen transform art_... --op pixelate:scale=4 --agent
 imagen transform art_... --pipeline pipeline.json --agent
+imagen compare --file a.png --second-file b.png --agent
 imagen compare --first art_a --second art_b --agent
+imagen sheet --files a.png --files b.png --to sheet.png --agent
 imagen sheet --artifacts art_a,art_b,art_c --columns 3 --agent
 ```
 
-`transform` requires `--op`, `--pipeline`, or `--preset`. `--op` names one operator with inline parameters (`pixelate:scale=4`); `--preset` names a catalog recipe. Confirm the exact name and its parameters with `imagen ops --agent` and `imagen ops --op NAME --agent` instead of guessing. `compare` reports PSNR/SSIM without creating an artifact. A contact sheet infers a common source session; use `--session` for inputs from different sessions. Postprocessing is experimental: metric changes do not establish better perceptual quality.
+`transform` requires `--op`, `--pipeline`, or `--preset`, plus exactly one source: an artifact id or `--file PATH`. File mode runs in the foreground, writes a new file (default sibling `<stem>.imagen<ext>`, or `--to PATH`), and stores nothing unless `--store --session SES` is also given. `--to` never replaces the source or any existing file. `--op` names one operator with inline parameters (`pixelate:scale=4`); `--preset` names a catalog recipe. Confirm the exact name and its parameters with `imagen ops --agent` and `imagen ops --op NAME --agent` instead of guessing. `compare` works on two artifact ids or two files and stores nothing. A stored contact sheet infers a common source session; use `--session` for inputs from different sessions. Postprocessing is experimental: metric changes do not establish better perceptual quality.
 
 ## Model restoration and runtime installation
 
@@ -53,31 +57,31 @@ Inspect the catalog and let the user select a model and review its source/licens
 imagen superres models --agent
 imagen superres doctor --backend cuda --agent
 imagen superres fetch --model realesrgan-x4plus --accept --agent
-imagen superres run ARTIFACT_ID --model USER_SELECTED_MODEL --backend cpu --tile 256 --overlap 16 --timeout 900 --wait --agent
+imagen superres run --file photo.png --model USER_SELECTED_MODEL --backend cpu --tile 256 --overlap 16 --timeout 900 --wait --agent
 ```
 
 `superres doctor` runs one tile on a 32×32 sample and reports which provider actually ran; use it before trusting a `--backend` choice. It proves the backend, not output quality.
 
-Do not download weights or install inference dependencies automatically. `superres run` needs `--model`; `--accept` authorizes downloading missing weights, so append it only after explicit authorization. Already downloaded weights do not require that flag in the CLI. The older `transform --op 'superres:model=NAME,...'` syntax remains compatible. Report permission/dependency errors. Never substitute ordinary resizing and claim successful model-based upscaling.
+Do not download weights or install inference dependencies automatically. `superres run` needs `--model` and one source (artifact id or `--file`); `--accept` authorizes downloading missing weights, so append it only after explicit authorization. Already downloaded weights do not require that flag in the CLI. The older `transform --op 'superres:model=NAME,...'` syntax remains compatible. Report permission/dependency errors. Never substitute ordinary resizing and claim successful model-based upscaling.
 
 ## Local matting (alpha cutouts)
 
-Matting predicts an alpha channel with a pinned local ONNX model and always writes a new RGBA artifact; the source stays untouched. It is the operator that unlocks everything alpha-dependent, so run it first in a chain.
+Matting predicts an alpha channel with a pinned local ONNX model and always writes a new RGBA image; the source stays untouched. It is the operator that unlocks everything alpha-dependent, so run it first in a chain. One `--provider local|api|remote` selector names where the work runs; `--provider remote` needs a stored artifact, so files use `--provider local` (or `api`). Without it, a vendor `owner/name` model implies `api`, `--remote` implies `remote`, and everything else is `local`.
 
 ```bash
 imagen matting models --agent
 imagen matting doctor --agent
+imagen matting run --file photo.png --provider local --agent
+imagen matting run --file photo.png --model birefnet-lite --feather 2 --agent
 imagen matting run ARTIFACT_ID --agent
-imagen matting run ARTIFACT_ID --model birefnet-lite --feather 2 --agent
-imagen transform ARTIFACT_ID --op 'matte:model=birefnet-lite' --agent
-imagen transform ARTIFACT_ID --op 'matte:model=birefnet-lite' --agent
+imagen transform --file photo.png --op 'matte:model=birefnet-lite' --agent
 ```
 
 Two ready-made recipes chain matting with an alpha-only operator: one adds the sticker outline, one blurs the background. Their names are localized, so read them from `imagen ops --agent` and pass the exact key to `--preset` instead of guessing.
 
 `matting run` needs the `ai-onnx` runtime and downloaded weights. `matting models` reports local and hosted backends; `matting install --model NAME --accept` installs the local runtime and weights; `matting fetch NAME --accept` downloads local weights only; `matting doctor` proves a local backend with one real inference and never downloads anything. Do not download weights or install dependencies without explicit authorization.
 
-Hosted models use `imagen matting run ARTIFACT_ID --model owner/name --accept-api DIGEST`. Read `REPLICATE_API_TOKEN` from the environment; never print it. First run without `--accept-api` to obtain the digest and upload/cost disclosure. Show the destination (`api.replicate.com`), model and billing note, then ask for approval before repeating with the exact digest. This uploads the image to Replicate and incurs vendor charges. Do not combine API models with `--remote` or an explicit local `--backend`; do not treat hosted models as downloadable local weights.
+Hosted models use `--provider api` (inferred from a vendor `owner/name` model): `imagen matting run --file photo.png --model owner/name --accept-api DIGEST`. Read `REPLICATE_API_TOKEN` from the environment; never print it. First run without `--accept-api` to obtain the digest and upload/cost disclosure. Show the destination (`api.replicate.com`), model and billing note, then ask for approval before repeating with the exact digest. This uploads the image to Replicate and incurs vendor charges. Do not combine API models with `--remote` or an explicit local `--backend`; do not treat hosted models as downloadable local weights. File results stay on disk unless `--store --session` is given.
 
 The shipped default is `birefnet-lite` (MIT, BiRefNet_lite ONNX export, 1024x1024 input). It keeps soft edges on hair and fur for both illustrations and photographs. Non-commercial weights are deliberately not in the catalog: do not add one, and do not describe a CC BY-NC model as a drop-in default. `--tile` splits large images (`0` means one pass), `--overlap` keeps tile seams out of hair edges, `--feather` blurs the alpha and `--edge-shift` moves the apparent boundary; leave both at `0` unless the user asks for a softer or tighter edge.
 
