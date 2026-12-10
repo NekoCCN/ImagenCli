@@ -57,11 +57,13 @@ class BatchService:
         prepare: Prepare | None = None,
         run: RunChild | None = None,
         provider_limit: ProviderLimit | None = None,
+        resolve_session: Callable[[str], str | None] | None = None,
     ) -> None:
         self.repositories = repositories
         self.prepare = prepare or (lambda creation: creation)
         self.run = run
         self.provider_limit = provider_limit
+        self.resolve_session = resolve_session
 
     def submit(
         self,
@@ -81,6 +83,8 @@ class BatchService:
         # dispatch, or a conflict after saving). Refuse here, offline,
         # before anything is frozen or dispatched.
         sessions = [str(creation.session) for creation in creations]
+        if resolve_session := self.resolve_session:
+            sessions = [resolve_session(identity) or identity for identity in sessions]
         if len(set(sessions)) != len(sessions):
             duplicated = next(name for name in sessions if sessions.count(name) > 1)
             raise ValueError(

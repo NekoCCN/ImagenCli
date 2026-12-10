@@ -1,8 +1,12 @@
 """CLI wiring: three mutually exclusive matting paths and their schema."""
 
 from typing import Any, cast
+from unittest.mock import Mock
+
+import pytest
 
 import imagen_cli.application.matting_api as matting_api
+from imagen_cli.application import remote_service
 from imagen_cli.application.container import Container
 from imagen_cli.cli.commands import postprocess
 from imagen_cli.cli.registry import discover
@@ -33,13 +37,36 @@ def test_api_mating_options_are_advertised():
     assert schema["replicate_key_ref"]["default"] == "env:REPLICATE_API_TOKEN"
 
 
-def test_api_model_with_remote_is_rejected(tmp_path):
+@pytest.mark.parametrize(("options", "reason"), [
+    ({"provider": "remote"}, "--remote NAME"),
+    ({"provider": "api", "remote": "salad"}, "API"),
+    ({"model": "sprited/birefnet-toonout", "remote": "salad"}, "API"),
+    ({"provider": "local", "remote": "salad"}, "--provider local"),
+])
+def test_invalid_provider_options_never_reach_a_route(tmp_path, monkeypatch, options, reason):
+    dispatch = Mock(side_effect=AssertionError("invalid options must not reach a provider"))
+    monkeypatch.setattr(matting_api, "run", dispatch)
+    monkeypatch.setattr(postprocess, "transform_", dispatch)
+    monkeypatch.setattr(remote_service, "run_operation", dispatch)
     with Container(workspace=str(tmp_path / "ws")) as container:
-        status, data = container.execute("matting run", {
-            "artifact": ARTIFACT, "model": "sprited/birefnet-toonout", "remote": "salad",
-        })
+        status, data = container.execute("matting run", {"artifact": ARTIFACT, **options})
+    dispatch.assert_not_called()
     assert status == "validation_error"
     assert data["error"]["type"] == "validation_error"
+    assert reason in data["error"]["detail"]
+
+
+@pytest.mark.parametrize("provider", [{}, {"provider": "remote"}])
+def test_remote_name_routes_stored_artifact_to_worker(tmp_path, monkeypatch, provider):
+    dispatch = Mock(return_value=("succeeded", {}))
+    monkeypatch.setattr(remote_service, "run_operation", dispatch)
+    with Container(workspace=str(tmp_path / "ws")) as container:
+        status, _ = container.execute("matting run", {
+            "artifact": ARTIFACT, "remote": "salad", **provider,
+        })
+    assert status == "succeeded"
+    dispatch.assert_called_once()
+    assert dispatch.call_args.args[2:] == (ARTIFACT, "salad", "matte")
 
 
 def test_api_model_with_explicit_local_backend_is_rejected(tmp_path):

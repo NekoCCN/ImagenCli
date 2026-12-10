@@ -34,7 +34,7 @@ Help, errors, and TUI text support English and Simplified Chinese. JSON keys, st
 
 ## What's new
 
-The current release is [v0.1.34](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.34).
+The current release is [v0.1.35](https://pypi.org/project/imagen-cli/0.1.35/).
 
 - **Interactive setup:** start with `imagen`, choose an image workspace or open the workbench and Skills manager.
 - **Consistent Skills maintenance:** install, status, update, and uninstall share scope, agent, and subset choices, with review and protected local edits.
@@ -232,7 +232,7 @@ The workbench has Import and Save as buttons. More (or `F10`) opens the remainin
 | Generate / edit | `g` / `m` | `generate`, `edit` |
 | Approve / execute / retry a plan | plan page: `a`, `enter`, `r` | `plan approve`, `plan execute`, `plan retry` |
 | Ordinary image processing | `t`; `p` edits parameters | `ops`, `transform`, `compare`, `sheet` |
-| Model restoration / upscaling | `u`; `s` manages runtimes and weights | `superres run`, `superres models`, `superres install`, `superres fetch`, `superres benchmark`, `superres doctor` |
+| Model restoration / upscaling | `u` (current image, or external file when none is open); More → Process external file; `s` manages runtimes and weights | `superres run`, `superres models`, `superres install`, `superres fetch`, `superres benchmark`, `superres doctor` |
 | Local matting / cutouts | transform page preset; `s` lists the model | `matting run`, `matting models`, `matting install`, `matting fetch`, `matting doctor`, `transform --preset '抠图贴纸 (Cutout Sticker)'` |
 | Watermark inspect / remove | command palette; no dedicated page | `watermark identify`, `watermark metadata`, `watermark visible`, `watermark erase`, `watermark invisible`, `watermark all`, `watermark classify`, `watermark resample`, `watermark batch`, `watermark video ...`, `watermark status` |
 | Remote GPU job | command palette; no dedicated page | `remote ...`, `watermark ... --remote NAME` |
@@ -243,7 +243,7 @@ The workbench has Import and Save as buttons. More (or `F10`) opens the remainin
 | Profiles and endpoint models | `v` | `profile ...`, `models ...`, `providers` |
 | Cache audit / purge | `c` | `cache audit`, `cache purge` |
 | Agent skills | More actions → Agent skills; scope and destination selectors | `skills ...` |
-| Jobs / batches / worker | command palette; no dedicated pages | `job ...`, `batch ...`, `worker ...` |
+| Jobs / batches / worker | command palette (`batch submit` confirms before dispatch); no dedicated pages | `job ...`, `batch ...`, `worker ...` |
 | Help / language | `?`, `l` | `help`, `schema`, `--zh`, `--en`, `language` |
 
 <details>
@@ -257,7 +257,7 @@ Command help for `generate`. Run `help` and `schema` for the current parameter l
 
 ## Configure endpoints
 
-Profiles keep an endpoint, model defaults, and a credential reference. This build can execute **OpenAI Images** (`openai` / `images`) and **Gemini native** (`gemini` / `generate_content`). Other adapter definitions are not executable routes in this build and are refused during planning. The configured endpoint still determines model availability and accepted parameters.
+Profiles keep an endpoint, model defaults, and a credential reference. This build can execute **OpenAI Images** (`openai` / `images`), **Gemini native** (`gemini` / `generate_content`), and **NovelAI-compatible** (`novelai` / `generate_image`). Other adapter definitions are not executable routes in this build and are refused during planning. The configured endpoint still determines model availability and accepted parameters.
 
 ```bash
 imagen profile set local \
@@ -337,7 +337,7 @@ Use `"profile": "gemini"` in the same generation/edit JSON workflow below. Model
 
 ## Generate and edit
 
-Both operations follow the same lifecycle. `generate` creates an image; `edit` takes existing artifacts as inputs and may take a mask.
+Both operations follow the same lifecycle. `generate` creates an image; `edit` takes existing artifacts or files as inputs (masked editing is not supported during planning).
 
 ```bash
 imagen generate --input-json request.json --output json
@@ -480,9 +480,11 @@ imagen batch wait bat_... --timeout 600
 }
 ```
 
-Give every child its own session — children planned against one session can fail after the first one publishes (stale-session refusal before dispatch, or a publication conflict after the job saved). Children succeed or fail independently. A partial failure does not re-run the whole batch; plan a new request only for the children that definitively failed. If a child's outcome is unknown, inspect that job before deciding. Judge a child by `data.summary.state`, then `job get`, then `session show` (`data.turns[].publication_state`) — a saved job is not proof the session published it.
+Give every child its own distinct session: `batch submit` resolves each child's session reference (by ID or name) and refuses the batch offline before planning or dispatching if two children resolve to the same session ID (for example, one using `ses_...` and another using that session's name). Children succeed or fail independently. A partial failure does not re-run the whole batch; plan a new request only for the children that definitively failed. If a child's outcome is unknown, inspect that job before deciding. Judge a child by `data.summary.state`, then `job get`, then `session show` (`data.turns[].publication_state`) — a saved job is not proof the session published it.
 
-Batch submission sends real requests. Obtain explicit authorization for the whole batch first.
+`batch submit` itself does not accept `--dry-run`; to preview children before submitting, run `imagen generate --input-json child.json --dry-run` (or `edit`) per child. `--dry-run` does not dispatch to a provider, but it is not read-only: it still writes the frozen plan to the workspace and stages any `file:` inputs, so pass an isolated `--workspace` when previews must not write.
+
+Batch submission sends real requests. In the CLI, `batch submit` approves and executes directly without a second prompt; in the TUI command palette (`:` → `batch submit`), submitting the form opens a confirmation dialog (defaulting to No) showing the request count and charge disclosure before dispatching. Obtain explicit authorization for the whole batch first.
 
 ## Local postprocessing
 
@@ -519,7 +521,7 @@ File mode is the default for local processing: give `--file PATH` instead of an 
 
 `Metadata Cleanup` (`--preset 'Metadata Cleanup'` or `--op strip_metadata`) applies EXIF orientation, re-encodes, and drops EXIF, XMP, IPTC, C2PA and PNG text chunks; the ICC color profile is kept. PNG-to-PNG output keeps the exact pixels. It does not remove pixel-level watermarks such as SynthID. The result is a new file or artifact and the source stays untouched.
 
-TUI: `t` opens ordinary image processing; `p` edits parameters; `enter` applies. `u` opens the model workbench with actual model entries, ACG/restoration filters, original preview, expected output dimensions, and backend/tile/overlap/timeout controls. Choose foreground or background execution; download weights and confirm each run separately. `s` manages local weights and runtimes. Applying saves a new artifact and leaves the source untouched. The import action (`i`) opens a picked file in place by default; only an explicit Yes stores a copy in the current session.
+TUI: `t` opens ordinary image processing; `p` edits parameters; `enter` applies. `u` opens the model workbench for the active image — or opens a file picker for an external file when no image is open (including in an empty workspace); **More → Process external file** opens the same external-file picker anytime. The model workbench offers actual model entries, ACG/restoration filters, original preview, expected output dimensions, and backend/tile/overlap/timeout controls. Stored artifacts can run in the foreground or background; external-file runs default to **File only** (writing a sibling file without storing it, with **File + store** opt-in when a session is open) and run synchronously with the same license and budget confirmations. Download weights and confirm each run separately; `s` manages local weights and runtimes. The import action (`i`) opens a picked file in place by default; only an explicit Yes stores a copy in the current session.
 
 ### Blocking, background jobs, and progress
 
@@ -539,7 +541,7 @@ Starting a worker also runs any queued generation requests. Review that queue be
 
 CLI progress appears on stderr in an interactive terminal. JSON returns one final result; JSONL includes progress events. The TUI shows the same processing stages: ordinary pipelines count completed steps, model inference counts completed tiles, and loading/encoding/saving use an activity indicator. Remote generation shows observable stages rather than an estimated percentage. Completed background outputs appear in the TUI automatically.
 
-Local processing has two adjustable limits. The deadline adapts to the image size and the selected operators; set `IMAGEN_POSTPROCESS_TIMEOUT` (seconds, `0` disables it) or write `"postprocess_timeout_seconds"` in `config.json` to replace it, and `--timeout 0` disables the deadline for one run. The working-memory cap defaults to 2 GiB; set `IMAGEN_POSTPROCESS_MEMORY_MB` (MiB, `0` removes the cap and its confirmation prompt) or `"postprocess_memory_mb"` in the same file, which lives in the platform user config directory for `imagen-cli`. Above the cap, a run asks for confirmation instead of failing silently.
+Local processing has two adjustable limits. The deadline adapts to the image size and the selected operators; set `IMAGEN_POSTPROCESS_TIMEOUT` (seconds, `0` disables it) or write `"postprocess_timeout_seconds"` in `config.json` to replace it. For one run, `--timeout` on `transform`, `superres run`, and `matting run` accepts finite numbers from `0` to `86400` seconds — including fractional seconds (for example `--timeout 1.5`) and `0` to disable the deadline — while wait/execute commands (`job wait`, `batch wait`, `plan execute`) require a positive whole integer. The working-memory cap defaults to 2 GiB; set `IMAGEN_POSTPROCESS_MEMORY_MB` (MiB, `0` removes the cap and its confirmation prompt) or `"postprocess_memory_mb"` in the same file, which lives in the platform user config directory for `imagen-cli`. Above the cap, a run asks for confirmation instead of failing silently.
 
 The processing timeout stops that computation. A `job wait` timeout only stops waiting; the job continues. Local cancellation stops queued or running processing without saving a partial image.
 
@@ -600,7 +602,7 @@ Before trusting a backend for a full image, `imagen superres doctor --backend cu
 
 ## Local matting
 
-By default, matting predicts an alpha channel locally and writes a new RGBA artifact; the source is never modified. It is what makes the alpha-only operators usable: `sticker_outline` and `background_blur` both refuse an ordinary RGB artifact.
+By default, matting predicts an alpha channel locally and writes a new RGBA file with `--file` (not stored unless `--store --session` is added), or a new RGBA artifact for stored inputs; the source is never modified. It is what makes the alpha-only operators usable: `sticker_outline` and `background_blur` both refuse an ordinary RGB image.
 
 ```bash
 imagen matting models
@@ -620,7 +622,7 @@ imagen transform --file photo.png --preset '抠图贴纸 (Cutout Sticker)'
 | Your own worker | `imagen matting run --provider remote --remote NAME --accept-remote DIGEST` | the container you built (Salad, Modal, any endpoint) | your endpoint | you pay the compute |
 | Vendor API | `imagen matting run --provider api --model owner/name --accept-api DIGEST` | Replicate | **api.replicate.com** | the vendor bills each run |
 
-One `--provider local|api|remote` selector names where the work runs. Omitting it keeps the previous inference: a vendor `owner/name` model implies `api`, `--remote` implies `remote`, anything else is `local`. The three paths are mutually exclusive: `--remote` together with `--provider api`, or an explicit `--backend` with an API model, is a `validation_error` rather than a quiet choice of one path. `--provider remote` needs a stored artifact; files use `--provider local` (or `api`).
+One `--provider local|api|remote` selector names where the work runs. Omitting it keeps the previous inference: a vendor `owner/name` model implies `api`, `--remote` implies `remote`, anything else is `local`. The three paths are strictly mutually exclusive: `--provider remote` requires `--remote NAME` (and a stored artifact; it returns `validation_error` instead of falling back to local), and combining `--provider local`, `--provider api`, or an `owner/name` model with `--remote` — or an explicit local `--backend` with an API model — returns `validation_error` without dispatching. Files use `--provider local` (or `api`).
 
 ```bash
 imagen matting models                                    # local and hosted, with a backend column
@@ -634,7 +636,7 @@ The token is read from `REPLICATE_API_TOKEN` (or `--replicate-key-ref`); it neve
 
 Non-commercial weights are deliberately absent from the catalog. Bria RMBG-2.0, for example, is CC BY-NC 4.0 and needs a separate commercial agreement, so it is not a drop-in default here.
 
-`--tile 0` runs the whole image in one pass; a positive value splits large images, and `--overlap` keeps tile seams out of hair edges. `--feather` blurs the alpha and `--edge-shift` moves the apparent boundary; both default to `0`.
+`--tile 0` uses the model's native input size as the default tile size (large images still run multiple tiles); a positive value overrides the tile size, and `--overlap` keeps tile seams out of hair edges. `--feather` blurs the alpha and `--edge-shift` moves the apparent boundary; both default to `0`.
 
 In the TUI, open the transform page and choose a matting preset; the model picker lists hosted `api:replicate` models beside local weights. Imagen first displays the exact upload destination and per-run billing note with its request digest; the image is sent only after you confirm. API models do not download weights and do not run through the local ONNX pipeline.
 
@@ -649,12 +651,12 @@ and `fp16_cached`.
 
 A matte is a prediction, not a guarantee. Thin strands, glass and semi-transparent material can be judged wrong, and an inaccurate matte leaves background colour on the edge.
 
-Run upscaling or same-size restoration through the dedicated model-processing command:
+Run upscaling or same-size restoration through the dedicated model-processing command (file-first by default; pass an artifact ID or add `--store --session` when you want a stored artifact):
 
 ```bash
-imagen superres run ARTIFACT_ID --model realesrgan-x4plus
+imagen superres run --file photo.png --model realesrgan-x4plus
 imagen superres fetch --model film-degrainer --accept
-imagen superres run ARTIFACT_ID --model film-degrainer
+imagen superres run --file photo.png --model film-degrainer
 imagen superres fetch --model dejpg-srformer-light --accept
 imagen superres run ARTIFACT_ID --model dejpg-srformer-light
 ```

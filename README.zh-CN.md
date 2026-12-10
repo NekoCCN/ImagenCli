@@ -34,7 +34,7 @@
 
 ## 新更新
 
-当前版本为 [v0.1.34](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.34)。
+当前版本为 [v0.1.35](https://pypi.org/project/imagen-cli/0.1.35/)。
 
 - **交互式入口：**运行 `imagen`，选择图片工作区、打开工作台或进入 Skills 管理。
 - **一致的 Skills 维护：**安装、状态、更新和卸载共用范围、Agent 和技能子集选择，执行前可审阅，保护本地修改。
@@ -222,7 +222,7 @@ request ──► plan (review) ──► approve ──► execute ──► jo
 | 生成／编辑 | `g` / `m` | `generate`、`edit` |
 | 批准／执行／重试计划 | 计划页：`a`、`enter`、`r` | `plan approve`、`plan execute`、`plan retry` |
 | 普通图像处理 | `t`；`p` 调参 | `ops`、`transform`、`compare`、`sheet` |
-| 模型恢复／超分 | `u`；`s` 管理运行时与权重 | `superres run`、`superres models`、`superres install`、`superres fetch`、`superres benchmark`、`superres doctor` |
+| 模型恢复／超分 | `u`（当前图片，无图时选外部文件）；更多 → 处理外部文件；`s` 管理运行时与权重 | `superres run`、`superres models`、`superres install`、`superres fetch`、`superres benchmark`、`superres doctor` |
 | 本地抠图／透明底 | 变换页预设；`s` 列出对应模型 | `matting run`、`matting models`、`matting install`、`matting fetch`、`matting doctor`、`transform --preset '抠图贴纸 (Cutout Sticker)'` |
 | 水印检查／移除 | 命令面板；无独立页面 | `watermark identify`、`watermark metadata`、`watermark visible`、`watermark erase`、`watermark invisible`、`watermark all`、`watermark classify`、`watermark resample`、`watermark batch`、`watermark video ...`、`watermark status` |
 | 远程 GPU 任务 | 命令面板；无独立页面 | `remote ...`、`watermark ... --remote NAME` |
@@ -233,7 +233,7 @@ request ──► plan (review) ──► approve ──► execute ──► jo
 | Profile 与端点模型 | `v` | `profile ...`、`models ...`、`providers` |
 | 缓存审计／回收 | `c` | `cache audit`、`cache purge` |
 | Agent 技能 | 更多操作 → Agent 技能；选择范围和目标目录 | `skills ...` |
-| 任务／批量／worker | 命令面板；无独立页面 | `job ...`、`batch ...`、`worker ...` |
+| 任务／批量／worker | 命令面板（`batch submit` 派发前先确认）；无独立页面 | `job ...`、`batch ...`、`worker ...` |
 | 帮助／语言 | `?`、`l` | `help`、`schema`、`--zh`、`--en`、`language` |
 
 <details>
@@ -247,7 +247,7 @@ request ──► plan (review) ──► approve ──► execute ──► jo
 
 ## 配置端点
 
-Profile 保存端点、默认模型与凭据引用。当前版本可执行 **OpenAI Images**（`openai` / `images`）与 **Gemini 原生接口**（`gemini` / `generate_content`）；其他适配器定义尚未接入本版本的执行路线，规划阶段会拒绝。具体模型是否可用、哪些参数生效，仍由配置的端点决定。
+Profile 保存端点、默认模型与凭据引用。当前版本可执行 **OpenAI Images**（`openai` / `images`）、**Gemini 原生接口**（`gemini` / `generate_content`）与 **NovelAI 兼容接口**（`novelai` / `generate_image`）；其他适配器定义尚未接入本版本的执行路线，规划阶段会拒绝。具体模型是否可用、哪些参数生效，仍由配置的端点决定。
 
 ```bash
 imagen profile set local \
@@ -327,7 +327,7 @@ Gemini 目录优先解析 `models[].name`，只有不存在 `models` 字段时�
 
 ## 生成与编辑
 
-两种操作走同一套流程。`generate` 创建图片；`edit` 读取已有产物作为输入，也可以带 mask。
+两种操作走同一套流程。`generate` 创建图片；`edit` 读取已有产物或文件作为输入（规划阶段不支持带 mask 的局部编辑）。
 
 ```bash
 imagen generate --input-json request.json --output json
@@ -470,9 +470,11 @@ imagen batch wait bat_... --timeout 600
 }
 ```
 
-每个子项使用独立 session —— 共用同一 session 规划的子项可能在首项发布后失败（派发前快照过期拒绝，或保存后发布冲突）。子任务独立成功或失败。部分失败时不重跑整批；只对确定失败的子项重新规划。子项结果未知时，先核对该任务再决定。判断子项结果的顺序：`data.summary.state` → `job get` → `session show`（`data.turns[].publication_state`）——已保存的任务不证明 session 已发布它。 若提交报错且没有批次 ID，不要假设整批未提交：先从原 session 的 turns/jobs 恢复（`session show`、`job get`），再决定下一步。
+每个子项必须对应不同的 session：`batch submit` 会解析每个子项的 session 引用（ID 或名称），若有两个子项解析到同一个 session ID（例如一项写 `ses_...`、另一项写该会话名称），会在规划和派发之前离线拒绝整批。子任务独立成功或失败。部分失败时不重跑整批；只对确定失败的子项重新规划。子项结果未知时，先核对该任务再决定。判断子项结果的顺序：`data.summary.state` → `job get` → `session show`（`data.turns[].publication_state`）——已保存的任务不证明 session 已发布它。若提交报错且没有批次 ID，不要假设整批未提交：先从原 session 的 turns/jobs 恢复（`session show`、`job get`），再决定下一步。
 
-批量提交会发送真实请求。提交前应取得对整批请求的明确授权。
+`batch submit` 本身不接受 `--dry-run`；提交前如需预览各子项，请按子项分别运行 `imagen generate --input-json child.json --dry-run`（编辑子项用 `edit`）。`--dry-run` 不会向供应商派发请求，但并非只读：它仍会把冻结计划写入工作区并暂存 `file:` 输入，不想写入当前工作区时请指定隔离的 `--workspace`。
+
+批量提交会发送真实请求。CLI 中 `batch submit` 会直接批准并执行，不再二次询问；TUI 命令面板（`:` → `batch submit`）提交表单后会弹出确认框（默认选“否”），显示请求数量与费用提示，确认后才派发。提交前应取得对整批请求的明确授权。
 
 ## 本地后处理
 
@@ -509,7 +511,7 @@ imagen sheet --files a.png --files b.png --to sheet.png
 
 `元数据提纯`（`--preset '元数据提纯'` 或 `--op strip_metadata`）先应用 EXIF 方向，再重新编码，丢弃 EXIF、XMP、IPTC、C2PA 与 PNG 文本块；ICC 色彩配置保留。PNG 到 PNG 像素不变。它不处理 SynthID 这类像素级不可见水印。结果为新文件或新产物，源文件不变。
 
-TUI：`t` 打开普通图像处理页，`p` 调参，`enter` 应用。`u` 打开模型工作台，直接选择真实模型，按 ACG／修复筛选，查看原图和预计输出尺寸，调节后端、分块、重叠与超时。支持前台／后台执行，下载权重和每次运行确认分开操作。`s` 管理本地权重与运行时。应用会生成新产物，源文件保持不变。导入动作（`i`）默认原地打开所选文件，只有明确选“是”才把副本存入当前会话。
+TUI：`t` 打开普通图像处理页，`p` 调参，`enter` 应用。`u` 在有当前图片时打开模型工作台，没有打开图片时（包括空工作区）直接打开外部文件选择器；**更多 → 处理外部文件**随时可用。模型工作台可直接选择真实模型，按 ACG／修复筛选，查看原图和预计输出尺寸，调节后端、分块、重叠与超时。库内产物支持前台／后台执行；外部文件运行默认**仅文件**（在源文件旁写入新文件、不入库，当前有会话时可选**文件＋入库**），同步执行并保留同样的许可与预算确认。下载权重和每次运行确认分开操作，`s` 管理本地权重与运行时。导入动作（`i`）默认原地打开所选文件，只有明确选“是”才把副本存入当前会话。
 
 ### 阻塞、后台任务与进度
 
@@ -529,7 +531,7 @@ imagen job cancel JOB_ID --scope local
 
 CLI 在交互终端的 stderr 显示进度条。JSON 只返回最终结果，JSONL 包含进度事件。TUI 显示相同处理阶段：普通管线计数已完成步骤，模型推理计数已完成分块，加载、编码和保存显示活动指示。远程生成显示可观察的阶段。后台处理完成后，TUI 自动载入新产物。
 
-本地处理有两个可调上限。处理超时按图片尺寸和所选算子自适应；用 `IMAGEN_POSTPROCESS_TIMEOUT`（秒，`0` 表示不限制）或在 `config.json` 写入 `"postprocess_timeout_seconds"` 覆盖它，单次运行可用 `--timeout 0` 取消防线。工作内存默认 2 GiB；用 `IMAGEN_POSTPROCESS_MEMORY_MB`（MiB，`0` 表示取消上限和确认提示）或在同一文件写入 `"postprocess_memory_mb"` 调整，该文件位于 `imagen-cli` 的平台用户配置目录。超过上限时会先请求确认，而不是静默失败。
+本地处理有两个可调上限。处理超时按图片尺寸和所选算子自适应；用 `IMAGEN_POSTPROCESS_TIMEOUT`（秒，`0` 表示不限制）或在 `config.json` 写入 `"postprocess_timeout_seconds"` 覆盖它。单次运行时，`transform`、`superres run`、`matting run` 的 `--timeout` 接受 `0` 到 `86400` 之间的有限数值（含小数秒，如 `--timeout 1.5`；`0` 取消本次超时），而等待／执行命令（`job wait`、`batch wait`、`plan execute`）仍要求正整数。工作内存默认 2 GiB；用 `IMAGEN_POSTPROCESS_MEMORY_MB`（MiB，`0` 表示取消上限和确认提示）或在同一文件写入 `"postprocess_memory_mb"` 调整，该文件位于 `imagen-cli` 的平台用户配置目录。超过上限时会先请求确认，而不是静默失败。
 
 处理超时会停止本次计算；`job wait` 超时只停止等待，任务继续运行。本地取消可以停止排队或执行中的处理，不保存半成品图片。
 
@@ -588,7 +590,7 @@ TUI 命令面板提供同样的后端与确认选项。
 
 ## 本地抠图
 
-抠图默认在本地预测 alpha 通道并生成新的 RGBA 产物，原图不会被修改。它正是那两个只认透明通道的算子的前提：`sticker_outline` 与 `background_blur` 对普通 RGB 产物都会直接报错。
+抠图默认在本地预测 alpha 通道：`--file` 写入新的 RGBA 文件（除非加 `--store --session`，否则不入库），库内产物则生成新的 RGBA 产物，原图不会被修改。它正是那两个只认透明通道的算子的前提：`sticker_outline` 与 `background_blur` 对普通 RGB 图片都会直接报错。
 
 ```bash
 imagen matting models
@@ -608,7 +610,7 @@ imagen transform --file photo.png --preset '抠图贴纸 (Cutout Sticker)'
 | 自建 worker | `imagen matting run --provider remote --remote NAME --accept-remote DIGEST` | 你自己构建的容器（Salad、Modal 或任何端点） | 你的端点 | 你付算力 |
 | 第三方 API | `imagen matting run --provider api --model owner/name --accept-api DIGEST` | Replicate | **api.replicate.com** | 厂商按次计费 |
 
-一个 `--provider local|api|remote` 统一决定算力在哪；不写时沿用旧推断：厂商 `owner/name` 模型即 `api`、带 `--remote` 即 `remote`、其余为 `local`。三条路互斥：`--provider api` 搭配 `--remote`、或给 API 模型显式加 `--backend`，都会返回 `validation_error`，而不是悄悄选一条。`--provider remote` 需要库内产物；文件请用 `local`（或 `api`）。
+一个 `--provider local|api|remote` 统一决定算力在哪；不写时沿用旧推断：厂商 `owner/name` 模型即 `api`、带 `--remote` 即 `remote`、其余为 `local`。三条路严格互斥：`--provider remote` 必须指定 `--remote NAME`（且仅支持库内产物，缺少 `--remote` 会返回 `validation_error`，绝不退回本地）；`--provider local`、`--provider api` 或 `owner/name` 模型与 `--remote` 混用，或给 API 模型显式加本地 `--backend`，都会直接返回 `validation_error` 而不派发。文件输入请用 `--provider local`（或 `api`）。
 
 ```bash
 imagen matting models                                    # 本地与托管模型并列，带 backend 列
@@ -622,7 +624,7 @@ imagen matting run --file photo.png --provider api --model sprited/birefnet-toon
 
 非商用权重被刻意排除在清单之外。例如 Bria RMBG-2.0 是 CC BY-NC 4.0、商用需单独协议，因此不作为默认值。
 
-`--tile 0` 表示整图一次推理；给正数则对大图分块，`--overlap` 避免接缝落在发丝上。`--feather` 羽化 alpha，`--edge-shift` 移动视觉边界，两者默认都是 `0`。
+`--tile 0` 使用模型原生输入边长作为默认分块大小（大图仍会分多块推理）；给正数可覆盖分块大小，`--overlap` 避免接缝落在发丝上。`--feather` 羽化 alpha，`--edge-shift` 移动视觉边界，两者默认都是 `0`。
 
 在 TUI 中打开 transform 页面并选择抠图 preset；模型选择器会把 `api:replicate` 托管模型与本地权重并列显示。Imagen 会先显示上传目标、按次计费说明和请求摘要；只有确认后才上传图片。API 模型不下载权重，也不会进入本地 ONNX pipeline。
 
@@ -630,12 +632,12 @@ imagen matting run --file photo.png --provider api --model sprited/birefnet-toon
 
 抠图是预测而非保证：极细发丝、玻璃与半透明材质可能判断错误，抠得不准时边缘会残留原背景颜色。
 
-超分、原尺寸降噪与 JPEG 伪影清理使用独立模型处理命令：
+超分、原尺寸降噪与 JPEG 伪影清理使用独立模型处理命令（默认文件模式；需要入库时改传产物 ID 或加 `--store --session`）：
 
 ```bash
-imagen superres run ARTIFACT_ID --model realesrgan-x4plus
+imagen superres run --file photo.png --model realesrgan-x4plus
 imagen superres fetch --model film-degrainer --accept
-imagen superres run ARTIFACT_ID --model film-degrainer
+imagen superres run --file photo.png --model film-degrainer
 imagen superres fetch --model dejpg-srformer-light --accept
 imagen superres run ARTIFACT_ID --model dejpg-srformer-light
 ```

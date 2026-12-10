@@ -353,7 +353,7 @@ _KEYBAR_KEYS: list[tuple[str, tuple[str, str]]] = [
     ("q", ("Quit", "退出")),
 ]
 _KEYBAR_TAIL = [(":", ("Commands", "命令")), ("?", ("Help", "帮助"))]
-_KEYBAR_EMPTY_WORKSPACE = {"n", "v", "s", "c", "l", "q"}
+_KEYBAR_EMPTY_WORKSPACE = {"u", "n", "v", "s", "c", "l", "q"}
 
 
 def _ellipsize(value: str, width: int) -> str:
@@ -553,9 +553,15 @@ class FilePickerScreen(Modal[Path | None]):
         Binding("backspace", "parent", t("Up one level", "上一级")),
     ]
 
-    def __init__(self, *, start: Path, mode: str = "open", filename: str = "") -> None:
+    def __init__(
+        self, *, start: Path, mode: str = "open", filename: str = "", title: str | None = None
+    ) -> None:
         super().__init__()
         self.mode = mode
+        self.heading = title or (
+            t("Import image or video", "导入图片或视频")
+            if mode == "open" else t("Save image as", "图片另存为")
+        )
         self.directory = Path(start).expanduser()
         self.items: list[Path] = []
         self.table: DataTable[Any] = DataTable(id="picker-list")
@@ -585,12 +591,7 @@ class FilePickerScreen(Modal[Path | None]):
                 )
             )
         yield Vertical(
-            Static(
-                t("Import image or video", "导入图片或视频")
-                if self.mode == "open"
-                else t("Save image as", "图片另存为"),
-                classes="panel-title",
-            ),
+            Static(self.heading, classes="panel-title"),
             *rows,
             self.table,
             self.status,
@@ -3123,6 +3124,12 @@ class ResultScreen(Modal[None]):
 
     def on_mount(self) -> None:
         ok = self.status in {"succeeded", "accepted", "approved", "planned"}
+        path = self.data.get("path")
+        if ok and self.data.get("mode") == "file" and isinstance(path, str):
+            stored = (t("Stored in the session", "已存入会话")
+                      if self.data.get("stored") is True else t("Not stored", "未入库"))
+            self.body.update(Text(t("File: ", "文件：") + _sanitize(path) + "\n" + stored))
+            return
         message = error_message(data_error(self.data)) or str(
             self.data.get("message") or self.status
         )
@@ -3796,6 +3803,7 @@ class WorkbenchApp(App[None]):
         keys = _KEYBAR_KEYS
         if self.current is None:
             keys = [entry for entry in keys if entry[0] in _KEYBAR_EMPTY_WORKSPACE]
+            keys.sort(key=lambda entry: entry[0] != "u")
         return [(key, t(*labels)) for key, labels in [*keys, *_KEYBAR_TAIL]]
 
     def _render_keybar(self) -> None:
@@ -3972,8 +3980,11 @@ class WorkbenchApp(App[None]):
         self.show_detail()
 
     def _sync_actions(self) -> None:
-        for identity in ("edit", "transform", "model-process", "open", "save"):
+        for identity in ("edit", "transform", "open", "save"):
             self.query_one(f"#action-{identity}", Button).disabled = not self.film_items
+        self.query_one("#action-model-process", Button).disabled = (
+            not self.film_items and self.deps.execute is None
+        )
         # Import stays available with no session: the default opens in place.
         self.query_one("#action-import", Button).disabled = False
         self.query_one("#action-prev", Button).disabled = self.film_index <= 0
@@ -4225,7 +4236,10 @@ class WorkbenchApp(App[None]):
         no_session = self.current is None
         rows = [
             ("edit", t("Edit image", "编辑图片"), "m", no_image),
-            ("model_process", t("Model processing", "模型处理"), "u", no_image),
+            ("model_process", t("Model processing", "模型处理"), "u",
+             no_image and self.deps.execute is None),
+            ("model_process_file", t("Process external file", "处理外部文件"), "",
+             self.deps.execute is None),
             ("transform", t("Transform", "变换"), "t", no_image),
             ("open_image", t("Open image", "打开图片"), "o", no_image),
             ("open_folder", t("Open folder", "打开目录"), "O", no_image),
@@ -4243,7 +4257,8 @@ class WorkbenchApp(App[None]):
             ("quit", t("Quit", "退出"), "q", False),
         ]
         choices = [
-            (action, f"{label}  ·  {key}", disabled) for action, label, key, disabled in rows
+            (action, f"{label}  ·  {key}" if key else label, disabled)
+            for action, label, key, disabled in rows
         ]
 
         def selected(action: str | None) -> None:
@@ -4313,6 +4328,21 @@ class WorkbenchApp(App[None]):
                 )
             except (ValueError, TypeError) as error:
                 self._say(t("Parameter error: ", "参数错误：") + _sanitize(error), "error")
+                return
+            if command == "batch submit":
+                count = len(arguments["requests"])
+                requests = f"{count} request" if count == 1 else f"{count} requests"
+
+                def confirmed(answer: bool | None) -> None:
+                    if answer is True:
+                        self._run_command(command, arguments, options)
+
+                self.push_screen(ConfirmScreen(t(
+                    f"Submit batch of {requests}?\n"
+                    "This dispatches requests and may incur provider charges.",
+                    f"提交包含 {count} 个请求的批次？\n"
+                    "这会派发请求，供应商可能收费。",
+                )), confirmed)
                 return
             self._run_command(command, arguments, options)
 
@@ -5110,7 +5140,36 @@ class WorkbenchApp(App[None]):
         )
 
     def action_model_process(self) -> None:
-        self.action_transform(model_processing=True)
+        if self.current is not None and self._current_artifact() is not None:
+            self.action_transform(model_processing=True)
+        else:
+            self.action_model_process_file()
+
+    def action_model_process_file(self) -> None:
+        if self.deps.execute is None:
+            self._say(t("Executor unavailable", "执行器不可用"), "error")
+            return
+        session = self.current
+
+        def chosen(path: Path | None) -> None:
+            if path is None:
+                return
+            try:
+                screen = ModelProcessScreen(self.deps, None, session, path)
+            except (OSError, ValueError, Image.DecompressionBombError) as error:
+                self._say(t("Cannot open image: ", "无法打开图片：") + _sanitize(error), "error")
+                return
+
+            def finished(stored: bool | None) -> None:
+                if stored:
+                    self.show_detail()
+                    self._select_artifact(len(self.film_items) - 1)
+
+            self.push_screen(screen, finished)
+
+        self.push_screen(FilePickerScreen(
+            start=Path.home(), title=t("Choose an image to process", "选择要处理的图片"),
+        ), chosen)
 
     def action_transform(self, model_processing: bool = False) -> None:
         if self.current is None or self.deps.transform is None:

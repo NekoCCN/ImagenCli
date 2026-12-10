@@ -74,7 +74,7 @@ COMMANDS = {
                 ("worker status", "查看持久 worker 与启动身份；不派发创建"),
                 ("worker start", "在支持的平台启动隔离 worker，执行 async 队列并维持心跳"),
                 ("worker recover", "仅接管过期租约做观察/恢复；不重发创建"),
-                ("batch submit", "离线校验全部子请求后按并发上限执行；每个子项独立 job"),
+                ("batch submit", "先离线校验子请求且要求会话各不相同，再按并发上限执行"),
                 ("batch get", "查看批次汇总与全部子任务事实；不改变子任务"),
                 ("batch wait", "有界等待批次汇总；不重试子任务"),
                 ("asset gc", "dry-run 列出未被引用的受管产物；--plan --yes 仅确认该清单"),
@@ -95,17 +95,17 @@ COMMANDS = {
                 ("models add", "手工声明一个模型，evidence=manual"),
                 ("models use", "把一个模型设为 profile 默认；未声明时按 manual 登记"),
                 ("models list", "列出 profile 的已声明模型"),
-                ("transform", "对产物应用确定性变换并生成新产物；不覆盖源文件"),
+                ("transform", "应用确定性变换，生成新文件或产物；文件默认不入库，且不覆盖源文件"),
                 ("compare", "计算两个产物的 PSNR 与 SSIM；只读，不创建新产物"),
                 ("sheet", "把多个产物拼成联系表并生成新产物"),
                 ("ops", "列出可用的确定性变换操作"),
-                ("superres run", "独立本地模型处理：恢复或超分，保存新产物；超预算先确认"),
+                ("superres run", "本地恢复或超分，输出新文件或产物；文件默认不入库，超预算先确认"),
                 ("superres models", "列出超分模型、许可、下载与安装状态"),
                 ("superres doctor", "用一个 32×32 图跑一 tile，证明请求的 backend 真的生效"),
                 ("superres install", "装运行时与所选模型；不给 --model 只装运行时；需 --accept"),
                 ("superres fetch", "按固定摘要下载超分权重；需 --accept"),
                 ("superres benchmark", "用降采样自洽比较多个超分模型的 PSNR/SSIM 与耗时"),
-                ("matting run", "本地抠图：生成带 alpha 的新产物；可链式做贴纸或虚化"),
+                ("matting run", "选择本地、API 或远端抠图；远端须指定 worker，文件默认不入库"),
                 ("matting models", "列出抠图模型、许可、下载与安装状态"),
                 ("matting doctor", "用 64×64 图跑一次推理，证明请求的 backend 真的生效"),
                 ("matting install", "装运行时与所选抠图模型；需 --accept"),
@@ -138,7 +138,7 @@ COMMANDS = {
                 ("remote job retry-interrupted", "仅对 interrupted job 以同一 digest 重新入队"),
                 ("remote job cancel", "尽力取消远程 job；结果如实记录"),
                 ("deploy status", "只读检查 Salad/Modal worker 的镜像、就绪与登记漂移"),
-                ("deploy update", "按已发布镜像更新 worker 或改名重建 Salad 组；需 --accept"),
+                ("deploy update", "更新 worker 需 --accept，Salad 改名并删除旧组另需 --yes"),
                 ("deploy build", "显式构建 worker 或 Salad 队列镜像；需 --accept"),
                 ("deploy remove", "删除 Salad 容器组或停止 Modal 应用；需 --accept --yes"),
                 ("deploy secret set", "把部署密钥写入私有存储并只返回 private: 引用"),
@@ -198,8 +198,8 @@ _SUMMARY_EN = {
     "and keep a heartbeat",
     "worker recover": "Take over expired leases for observation/recovery only; "
     "never resends creation",
-    "batch submit": "Validate every child request offline, then execute up to the concurrency "
-    "limit; each child is an independent job",
+    "batch submit": "Require distinct sessions and validate every child offline before executing "
+    "up to the concurrency limit",
     "batch get": "Show the batch summary and every child job's facts; does not change children",
     "batch wait": "Wait for the batch summary with a bound; does not retry children",
     "asset gc": "Dry-run lists unreferenced managed artifacts; --plan --yes confirms only "
@@ -222,8 +222,8 @@ _SUMMARY_EN = {
     "models add": "Declare a model manually with evidence=manual",
     "models use": "Set a model as the profile default; registers it as manual when undeclared",
     "models list": "List the profile's declared models",
-    "transform": "Apply a deterministic transform and create a new artifact; "
-    "never overwrites the source",
+    "transform": "Apply a deterministic transform to a new file or artifact; "
+    "files are not stored by default and the source is never overwritten",
     "compare": "Compute PSNR and SSIM for two artifacts; read-only, creates no artifact",
     "sheet": "Compose artifacts into a contact sheet as a new artifact",
     "ops": "List available deterministic transform operations",
@@ -232,13 +232,13 @@ _SUMMARY_EN = {
     "is really in use; no artifact, no weight download",
     "superres install": "Install the inference runtime and any named models; "
     "without --model it installs only the runtime; requires --accept",
-    "superres run": "Run local model restoration or upscaling; save a new artifact, "
-    "asking for approval when resource budgets are exceeded",
+    "superres run": "Run local restoration or upscaling to a new file or artifact; "
+    "files are not stored by default and exceeding the budget requires approval",
     "superres fetch": "Download upscaling weights pinned to a digest; requires --accept",
     "superres benchmark": "Compare upscaling models by downsampling self-consistency, "
     "PSNR/SSIM and time",
-    "matting run": "Predict an alpha matte locally, on your worker, or through a gated "
-    "Replicate API model; save a new RGBA artifact",
+    "matting run": "Predict an alpha matte locally, on a named worker, or through a gated "
+    "Replicate API model; file outputs are not stored by default",
     "matting models": "List local and hosted matting models with backend and readiness",
     "matting doctor": "Run one inference on a 64x64 image to prove the requested backend "
     "is really in use; no weight download",
@@ -287,8 +287,8 @@ _SUMMARY_EN = {
     "remote job cancel": "Best-effort cancel; the recorded result is reported as-is",
     "deploy status": "Read-only check of the Salad/Modal worker image, readiness and "
     "registration drift",
-    "deploy update": "Update a worker from a published image, or recreate a Salad group "
-    "under a new name; requires --accept",
+    "deploy update": "Update a worker with --accept; Salad rename deletes the old group "
+    "and also requires --yes",
     "deploy build": "Build the worker image, or the Salad queue image on top of it; "
     "explicit only; requires --accept",
     "deploy remove": "Delete a Salad container group or stop the Modal app; "
@@ -575,7 +575,9 @@ def _input_schema(name: str) -> dict[str, Any]:
             "op": text,
             "preset": text,
             "session": text,
-            "timeout": {"type": "number", "minimum": 0},
+            "timeout": {
+                "type": "number", "minimum": 0, "maximum": OPTION_METADATA["timeout"]["maximum"],
+            },
             "budget_approval": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         }
         required = ()
@@ -610,7 +612,10 @@ def _input_schema(name: str) -> dict[str, Any]:
             "overlap": {"type": "integer", "minimum": 0, "default": 16},
             "accept": {"type": "boolean", "default": False},
             "budget_approval": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-            "timeout": {"type": "number", "minimum": 0, "default": 900},
+            "timeout": {
+                "type": "number", "minimum": 0, "maximum": OPTION_METADATA["timeout"]["maximum"],
+                "default": 900,
+            },
         }
         required = ("model",)
     elif name == "superres models":
@@ -659,7 +664,10 @@ def _input_schema(name: str) -> dict[str, Any]:
             "accept_remote": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
             "max_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "default": 900},
             "budget_approval": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-            "timeout": {"type": "number", "minimum": 0, "default": 900},
+            "timeout": {
+                "type": "number", "minimum": 0, "maximum": OPTION_METADATA["timeout"]["maximum"],
+                "default": 900,
+            },
             # Hosted API models: the digest gate plus the vendor's own knobs.
             "accept_api": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
             "resolution": {"type": "integer", "minimum": 512, "maximum": 2048},

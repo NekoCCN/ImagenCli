@@ -244,7 +244,16 @@ class Container:
                 )
             from imagen_cli.application.planning_service import PlanningService
             from imagen_cli.application.preflight import plan_creation
+            from imagen_cli.application.session_service import SessionService
+            from imagen_cli.cli.commands.session import show as show_session
             from imagen_cli.domain.contracts import CreationInput
+
+            def resolve_session(identity: str) -> str | None:
+                # Use the same ID-first lookup as creation preflight.
+                status, snapshot = show_session(
+                    SessionService(self.repositories, self.artifact_store), identity,
+                )
+                return str(snapshot["session"]["id"]) if status == "succeeded" else None
 
             def prepare(creation: CreationInput) -> dict[str, Any]:
                 status, data = plan_creation(
@@ -278,7 +287,9 @@ class Container:
                 return identity
 
             return batch.submit(
-                BatchService(self.repositories, prepare=prepare, run=run),
+                BatchService(
+                    self.repositories, prepare=prepare, run=run, resolve_session=resolve_session,
+                ),
                 args["requests"],
                 args.get("concurrency", 2),
             )
@@ -898,8 +909,18 @@ class Container:
                     "api" if "/" in model else "remote" if args.get("remote") else "local"
                 ))
                 api_model = provider == "api"
-                remote_name = args.get("remote") if provider == "remote" else None
-                if provider == "local" and args.get("remote"):
+                remote_name = args.get("remote")
+                if provider == "remote" and not remote_name:
+                    return "validation_error", {
+                        "error": {
+                            "type": "validation_error",
+                            "detail": i18n.t(
+                                "--provider remote requires --remote NAME.",
+                                "--provider remote 必须指定 --remote NAME。",
+                            ),
+                        }
+                    }
+                if provider == "local" and remote_name:
                     return "validation_error", {
                         "error": {
                             "type": "validation_error",

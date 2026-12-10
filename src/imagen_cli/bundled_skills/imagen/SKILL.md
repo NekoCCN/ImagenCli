@@ -1,6 +1,6 @@
 ---
 name: imagen
-version: 1.5.0
+version: 1.5.1
 description: Use when configuring image endpoints or models, generating or editing images, managing image tasks, or maintaining the bundled Imagen skills with the Imagen CLI.
 ---
 
@@ -42,7 +42,7 @@ imagen plan show PLAN_ID --agent
 
 5. Read real artifact IDs/paths from the result and open the output (`asset open`) to verify it.
 
-`--async` and `batch submit` queue or execute paid requests; they need authorization for that scope, not just permission to plan.
+`--async` and `batch submit` queue or execute paid requests; they need authorization for that scope, not just permission to plan. In the TUI command palette, `batch submit` opens a dispatch confirmation dialog (defaulting to No) before running; CLI `batch submit` approves and executes directly.
 
 Geometry comes from the selected profile's `provider`/`family`, never the model's display name:
 
@@ -82,7 +82,7 @@ Keep the same explicit target and scope throughout; `--scope global` is the user
 
 ## Related skills
 
-- `imagen-assets`: sessions, artifacts, transforms, exports, upscaling, watermarks (image/video, single or directory batch), remote GPU workers (Modal/Salad deploy assets), disk reclamation. Post-processing is experimental and creates new artifacts; never overwrite originals. Weight downloads, dependency installs, deletion, and forced overwrites need explicit approval. Local processing controls match between agents and users (`--timeout`, `IMAGEN_POSTPROCESS_TIMEOUT`, `IMAGEN_POSTPROCESS_MEMORY_MB`).
+- `imagen-assets`: sessions, artifacts, transforms, exports, upscaling, watermarks (image/video, single or directory batch), remote GPU workers (Modal/Salad deploy assets), disk reclamation. Post-processing is experimental and file-first (`--file` writes a new file without storing unless `--store --session` is added; stored sources write a new artifact); never overwrite originals. Weight downloads, dependency installs, deletion, and forced overwrites need explicit approval. Local processing controls match between agents and users (`--timeout`, including fractional seconds and `0`, `IMAGEN_POSTPROCESS_TIMEOUT`, `IMAGEN_POSTPROCESS_MEMORY_MB`).
 - `imagen-batch`: multiple paid provider requests with per-child parameters and partial-failure handling.
 - Updating an installed copy: `skills update` reinstalls only managed copies whose bundled content changed. It has two phases: **preflight** conflicts (unmanaged/unsafe paths, drifted copies without `--force`) abort the whole batch — the result carries `data.conflicts[]`/`data.current[]` and no `data.missing[]`/`data.installed[]` keys; **application** failures after preflight can be partial — inspect whichever of `data.installed[]`/`data.missing[]`/`data.failed[]`/`data.conflicts[]` are present and verify per target with `skills list` before retrying (an identical unmanaged copy counts as `current`, not as a new managed copy). Absent copies report in `data.missing[]` (use `install`). `skills uninstall` removes only managed copies: a clean managed copy needs no `--yes` (but still needs user authorization), while a drifted copy needs `--force --yes` — `--yes` alone does not override drift. The TUI always confirms first; do not infer CLI gates from TUI behavior. Success shapes: install `data.installed[]`, update `data.updated[]` (deduplicated skill names; per-target paths live in `data.installed[]`), uninstall `data.removed[]`. `updated`/`current` are skill-name summaries — verify each target via `installed`/`missing`/`failed`/`conflicts` and `skills list`, not the exit code alone; `missing` only appears once the application phase is reached.
 

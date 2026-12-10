@@ -1,6 +1,6 @@
 ---
 name: imagen-assets
-version: 1.15.0
+version: 1.15.1
 description: Use when browsing or resuming Imagen sessions, importing or saving artifacts, applying local transforms, comparing images, upscaling, removing watermarks from images or video in single runs or directory batches, using a remote GPU endpoint, or reclaiming workspace disk space.
 ---
 
@@ -42,6 +42,7 @@ imagen asset save art_... ./copy.png --agent
 imagen ops --agent
 imagen ops --op pixelate --agent
 imagen transform --file photo.png --op pixelate:scale=4 --agent
+imagen transform --file photo.png --op invert --timeout 1.5 --agent
 imagen transform --file photo.png --preset RECIPES_KEY --to out.png --agent
 imagen transform art_... --pipeline pipeline.json --agent
 imagen compare --file a.png --second-file b.png --agent
@@ -76,9 +77,9 @@ imagen superres run --file photo.png --model USER_SELECTED_MODEL --backend cpu -
 
 Run matting first in an alpha-dependent chain: `matte` **creates** the alpha channel (the input needs none); `sticker_outline` and `background_blur` consume it. One selector names where work runs: `--provider local|api|remote`, and the three paths compose differently (inferred when omitted: `owner/name` model → `api`, `--remote NAME` → `remote`, otherwise `local`):
 
-- **local**: `--provider local` (or default) with `--file` or an artifact. Never combine with `--remote`.
-- **api** (hosted): `--provider api --model OWNER/NAME` with **no** `--remote` and no local `--backend`. An `owner/name` model implies `api` even when `--remote` is also present — the run goes to the vendor, not your worker.
-- **remote** (your worker): `--provider remote --remote NAME` with a stored artifact; files cannot go remote. `--provider remote` without `--remote NAME` falls back to the local path — always name the worker.
+- **local**: `--provider local` (or default) with `--file` or a stored artifact; combining with `--remote` returns `validation_error`.
+- **api** (hosted): `--provider api --model OWNER/NAME` (or an `owner/name` model, which implies `api`) with `--file` or a stored artifact; combining with `--remote` or an explicit local `--backend` (other than `auto`) returns `validation_error` and dispatches nothing.
+- **remote** (your worker): `--provider remote --remote NAME` (or `--remote NAME` with a non-API model) with a stored artifact; files cannot go remote, and `--provider remote` without `--remote NAME` returns `validation_error` (never falls back to local).
 
 Stop immediately if the approval preview names the wrong destination (`data.api` / `uploads_to`) or a route you did not ask for.
 
@@ -218,11 +219,11 @@ imagen deploy remove --vendor modal --modal-token-id-ref env:MODAL_TOKEN_ID \
 - Salad `deploy update` sends a JSON merge patch (a `PUT` answers 405), starts a stopped group before waiting, and waits on `/readyz`. Renaming is create-then-delete **within one invocation, and both `--accept` and `--yes` must be present before it starts** (there is no second step where you approve the delete after readiness): get separate consent for the create/start and for deleting the old group before adding the flags; the old group is deleted once the new one answers `/readyz`. A failure mid-rename leaves the new group running (billable) — check both names afterwards, do not rerun blindly or auto-delete either. Modal app names are fixed, so `--name`/`--rename` are Salad-only.
 - `deploy status` reports image, state, `/readyz`, `/healthz`, worker metadata, the matching registered remote, and drift warnings (`healthz_not_ok_readyz_ok`, `shared_volume_on_salad`, `version_drift`). Salad 503 on `/healthz` with `/readyz` 200 is a gateway/readiness symptom, not proof the worker is down. Probes send `Salad-Api-Key` when gateway auth is enabled; without it every probe is 403 and the wait can only time out.
 - `deploy build` runs Docker from a repository checkout and requires `--accept`; it is never part of `deploy update`, and it installs the checkout, not the PyPI release. `--image-target worker` builds the base image; `--image-target salad-queue` builds the queue image on top and needs `--salad-queue-worker-url-ref` because the vendor binary is not redistributable. `--matting-runtime gpu` adds CUDA plus pip CUDA/cuDNN wheels; the default `cpu` keeps the image small and still serves a GPU host. A push needs both registry refs; the password reaches `docker login` on stdin and is redacted from errors. Pushed images get their manifest rewritten to the OCI layer media type — Docker's legacy builder mixes Docker/OCI labels and Modal refuses that mixture with `unsupported mediatype`, so a successful push can still fail to deploy without the rewrite.
-- `deploy remove` is the only command that deletes cloud state and needs both `--accept` and `--yes`. Salad delete fails on a mistyped name instead of reporting success; Modal runs the verified `modal app stop` (containers end, app stays deployable). A registered remote pointing at a removed group keeps failing until re-registered (`remote add`) or removed (`remote remove NAME`).
+- `deploy remove` is the dedicated cloud-state deletion command (Salad `deploy update --rename` also deletes the old group once the new one answers `/readyz`; see above). Both deletion paths require `--accept` and `--yes`. Salad delete fails on a mistyped name instead of reporting success; Modal runs the verified `modal app stop` (containers end, app stays deployable). A registered remote pointing at a removed group keeps failing until re-registered (`remote add`) or removed (`remote remove NAME`).
 
 ## Local jobs: progress, cancellation, recovery
 
-`transform`/`superres run` block by default; `--wait` makes that explicit, and `--wait`/`--async` are mutually exclusive. Deadlines scale with image size and operators (longer for model pipelines); `--timeout 0` disables. Same controls for agents: `--timeout`, `--budget-approval DIGEST`, `IMAGEN_POSTPROCESS_TIMEOUT`, `IMAGEN_POSTPROCESS_MEMORY_MB` (MiB, `0` removes the cap), or `config.json` `postprocess_timeout_seconds` / `postprocess_memory_mb`. Over the memory cap the run returns `approval_required` with `data.budget.digest`; rerun identical with `--budget-approval DIGEST` (interactive users answer `y`).
+`transform`, `superres run`, and `matting run` block by default; `--wait` makes that explicit, and `--wait`/`--async` are mutually exclusive (`--async` requires a stored artifact). Deadlines scale with image size and operators (longer for model pipelines); local `--timeout` accepts finite numbers from `0` to `86400` seconds, including fractional seconds (for example `--timeout 1.5`; `0` disables the deadline), whereas `job wait`, `batch wait`, and `plan execute` require a positive integer. Same controls for agents: `--timeout`, `--budget-approval DIGEST`, `IMAGEN_POSTPROCESS_TIMEOUT`, `IMAGEN_POSTPROCESS_MEMORY_MB` (MiB, `0` removes the cap), or `config.json` `postprocess_timeout_seconds` / `postprocess_memory_mb`. Over the memory cap the run returns `approval_required` with `data.budget.digest`; rerun identical with `--budget-approval DIGEST` (interactive users answer `y`).
 
 ```bash
 imagen superres run ARTIFACT_ID --model USER_SELECTED_MODEL --async --agent
@@ -236,7 +237,7 @@ imagen session show SESSION_ID --agent
 - `--async` needs a running worker (check `worker status` first); the accepted result's `data.job.id` is a queued job, not completed inference. `worker start` also dispatches queued paid generation, so it needs explicit authorization for that queue — never start a worker just to make a local command work.
 - Human output shows a progress bar on stderr; `--output json` returns one result, `--output jsonl` streams `started`/`progress`/`terminal`. `job wait` timeout stops waiting, not processing. Local cancellation stops queued/running work and publishes no partial image.
 - After a publication failure or crashed executor, `job reconcile` recovers already-staged bytes; it never recomputes. A live executor must finish or stop first. Canceled tasks stay canceled; a crash before staging has nothing to recover. If a worker died holding leases, `worker recover` takes over the expired leases for observation/recovery only — it never re-sends creation requests.
-- TUI: `u` opens the model workbench, `s` manages runtimes/weights. Downloads and per-run license confirmations are separate actions; closing the page during a download does not cancel it. Agents use the CLI, not simulated TUI keys.
+- TUI: `u` opens the model workbench for the active artifact, or opens a file picker for an external file when no image is open (even in an empty workspace); **More → Process external file** is also available anytime. External-file runs default to **File only** (sibling file, not stored), with **File + store** opt-in when a session is active, and run synchronously via `superres run --file` (same license/budget confirmations; no mid-run cancel). `s` manages runtimes/weights; downloads and per-run license confirmations are separate actions, and closing the page during a download does not cancel it. Agents use the CLI, not simulated TUI keys.
 
 ## Reclaim disk space
 

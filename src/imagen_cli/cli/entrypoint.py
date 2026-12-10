@@ -1,6 +1,7 @@
 """Standalone entrypoint. Never display raw parser/provider exceptions or locals."""
 
 import difflib
+import math
 import sys
 from typing import Any, TextIO
 
@@ -430,7 +431,6 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                     value = argv[index]
                 if name in {
                     "limit",
-                    "timeout",
                     "count",
                     "concurrency",
                     "revision",
@@ -491,7 +491,6 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
         else:
             positional.append(token)
         index += 1
-    options = SharedOptions(**controls)
     if not positional:
         command, words = "help", []
     elif positional[0] in {"help", "schema"}:
@@ -557,7 +556,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                 "imagen help",
             )
         args = ([target_command] if target_command else []) + (["--agent"] if agent else [])
-        return command, args, options
+        return command, args, SharedOptions(**controls)
     extra_controls = COMMAND_CONTROLS.get(command, set())
     unexpected = sorted(set(controls) - common - extra_controls)
     if unexpected:
@@ -569,8 +568,37 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             ),
             f"imagen help {command}",
         )
-    if ("timeout" in controls and options.timeout < 1
-            and command not in LOCAL_TIMEOUT_COMMANDS):
+    schema = discover(command)["input_schema"]
+    if "timeout" in controls:
+        raw_timeout = controls["timeout"]
+        if (command in LOCAL_TIMEOUT_COMMANDS
+                and schema["properties"]["timeout"]["type"] == "number"):
+            # Local processing consumes the command argument, not SharedOptions.timeout.
+            try:
+                local_timeout = float(raw_timeout)
+            except ValueError:
+                raise UsageError(i18n.t(
+                    f"--timeout must be a number, got '{raw_timeout}'.",
+                    f"--timeout 必须是数字，当前为 '{raw_timeout}'。",
+                )) from None
+            maximum = OPTION_METADATA["timeout"]["maximum"]
+            if not math.isfinite(local_timeout) or local_timeout > maximum:
+                raise UsageError(i18n.t(
+                    f"--timeout must be finite and at most {maximum}.",
+                    f"--timeout 必须是有限数字，且不大于 {maximum}。",
+                ))
+            parameters["timeout"] = local_timeout
+            del controls["timeout"]
+        else:
+            try:
+                controls["timeout"] = int(raw_timeout)
+            except ValueError:
+                raise UsageError(i18n.t(
+                    f"--timeout must be a whole number, got '{raw_timeout}'.",
+                    f"--timeout 必须是整数，当前为 '{raw_timeout}'。",
+                )) from None
+    options = SharedOptions(**controls)
+    if "timeout" in controls and options.timeout < 1 and command not in LOCAL_TIMEOUT_COMMANDS:
         raise UsageError(
             i18n.t(
                 f"{command} needs a positive --timeout; only local processing accepts 0.",
@@ -578,7 +606,6 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             ),
             f"imagen help {command}",
         )
-    schema = discover(command)["input_schema"]
     if command == "update":
         if words:
             raise _no_positional(command, words)
@@ -702,8 +729,6 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             if len(words) != 1:
                 raise _need(command, words, 1, "one artifact id", "一个产物标识")
             parameters["artifact"] = words[0]
-        if "timeout" in controls:
-            parameters["timeout"] = options.timeout
         if "pipeline" not in parameters and "op" not in parameters and "preset" not in parameters:
             raise UsageError(
                 i18n.t(
@@ -782,8 +807,6 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             if len(words) != 1 or "artifact" in parameters or "file" in parameters:
                 raise _need(command, words, 1, "one artifact id", "一个产物标识")
             parameters["artifact"] = words[0]
-        if "timeout" in controls:
-            parameters["timeout"] = options.timeout
         validate(parameters, schema)
         return command, parameters, options
     if command in {"matting fetch", "matting install"} and words:
@@ -843,8 +866,6 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             if len(words) != 1 or "artifact" in parameters or "file" in parameters:
                 raise _need(command, words, 1, "one artifact id", "一个产物标识")
             parameters["artifact"] = words[0]
-        if "timeout" in controls:
-            parameters["timeout"] = options.timeout
         validate(parameters, schema)
         return command, parameters, options
     if command == "superres fetch" and words:

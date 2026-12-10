@@ -1,6 +1,7 @@
 """TUI pilot: read-only browsing, confirmation dialogs, no writes before consent."""
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -1239,6 +1240,70 @@ def test_command_palette_filters_by_name(deps):
     assert calls == ["ops"]
 
 
+@pytest.mark.parametrize("size", [(80, 24), (140, 40)])
+def test_palette_batch_run_requires_dispatch_confirmation(deps, monkeypatch, size):
+    from textual.widgets import Button
+
+    from imagen_cli.cli.tui.app import ConfirmScreen, ResultScreen
+
+    monkeypatch.setenv("IMAGEN_LANG", "en")
+    deps_value, _ = deps
+    calls = []
+
+    def execute(command, arguments):
+        calls.append((command, arguments))
+        return "succeeded", {}
+
+    deps_value.execute = execute
+    requests = [
+        {"schema_version": 1, "operation": "generate", "session": session, "prompt": "test"}
+        for session in ("first", "second")
+    ]
+
+    async def open_form(pilot, app):
+        await pilot.press("colon")
+        await pilot.pause()
+        app.screen.query_one("#palette-filter", Input).value = "batch submit"
+        await pilot.pause()
+        await pilot.press("enter")
+        await until(pilot, lambda: bool(app.screen.query("#requests")))
+        return app.screen
+
+    async def run():
+        app = WorkbenchApp(deps_value)
+        async with app.run_test(size=size) as pilot:
+            form = await open_form(pilot, app)
+            form.query_one("#requests", Input).value = "[]"
+            await pilot.click("#submit")
+            await pilot.pause()
+            assert app.screen is form
+            assert calls == []
+            form.query_one("#requests", Input).value = json.dumps(requests)
+            await pilot.press("ctrl+enter")
+            await until(pilot, lambda: app.screen is not form)
+            assert isinstance(app.screen, ConfirmScreen)
+            assert "2 requests" in app.screen.prompt
+            assert "dispatch" in app.screen.prompt.lower()
+            assert "charges" in app.screen.prompt.lower()
+            assert app.screen.focused is app.screen.query_one("#confirm-no", Button)
+            assert calls == []
+            await pilot.press("enter")
+            await pilot.pause()
+            assert not isinstance(app.screen, ConfirmScreen)
+            assert calls == []
+
+            form = await open_form(pilot, app)
+            form.query_one("#requests", Input).value = json.dumps(requests)
+            await pilot.click("#submit")
+            await until(pilot, lambda: isinstance(app.screen, ConfirmScreen))
+            assert calls == []
+            await pilot.press("right", "enter")
+            await until(pilot, lambda: isinstance(app.screen, ResultScreen))
+            assert calls == [("batch submit", {"requests": requests, "concurrency": 2})]
+
+    asyncio.run(run())
+
+
 def test_plan_execution_is_async_and_cannot_be_dismissed(deps):
     import threading
 
@@ -2187,6 +2252,7 @@ def test_transform_panel_asks_before_running_a_local_model(deps, tmp_path, monke
 
     deps_value.transform = transform
     monkeypatch.setenv("IMAGEN_MODEL_DIR", str(tmp_path / "models"))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
     weights = superres.weights_path("realesr-animevideov3")
     weights.parent.mkdir(parents=True, exist_ok=True)
     weights.write_bytes(b"weights")
@@ -2226,8 +2292,107 @@ def test_transform_panel_asks_before_running_a_local_model(deps, tmp_path, monke
             assert calls[0][1] == [{"op": "superres", "params": {
                 "model": "realesr-animevideov3", "accept": True, "tile": 256, "overlap": 16,
             }}]
+            deps_value.execute = lambda _command, _arguments: ("succeeded", {})
+            await pilot.click("#action-more")
+            await until(pilot, lambda: bool(app.screen.query("#more-actions")))
+            await pilot.click("#more-model_process_file")
+            await until(pilot, lambda: bool(app.screen.query("#picker-path")))
+            assert app.current == session
+            assert len(calls) == 1
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("size, store_result", [((80, 24), False), ((140, 40), True)])
+def test_model_shortcut_processes_external_file(tmp_path, monkeypatch, size, store_result):
+    from textual.widgets import DataTable
+
+    from imagen_cli.application import superres
+    from imagen_cli.cli.tui.app import ConfirmScreen, FilePickerScreen, ResultScreen
+    from imagen_cli.cli.tui.model_process import ModelProcessScreen
+
+    monkeypatch.setenv("IMAGEN_LANG", "en")
+    monkeypatch.setenv("IMAGEN_MODEL_DIR", str(tmp_path / "models"))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    model = "realesr-animevideov3"
+    weights = superres.weights_path(model)
+    weights.parent.mkdir(parents=True)
+    weights.write_bytes(b"mock weights")
+    source = tmp_path / "external.png"
+    Image.new("RGB", (16, 16), "red").save(source)
+    original = source.read_bytes()
+    repositories = Repositories(connect(tmp_path / "state.sqlite3"))
+    store = ArtifactStore(tmp_path / "artifacts", repositories)
+    session = "ses_" + "a" * 32
+    if store_result:
+        repositories.insert("sessions", {
+            "id": session, "name": "destination", "version": 0,
+            "created_at": "2026-10-24T00:00:00Z",
+        })
+    calls = []
+    output = tmp_path / "external.imagen.png"
+    digest = "a" * 64
+
+    def execute(command, arguments):
+        calls.append((command, arguments))
+        if not store_result and "budget_approval" not in arguments:
+            return "approval_required", {
+                "budget": {"digest": digest},
+                "error": {"type": "approval_required", "detail": "Test pixel budget exceeded"},
+            }
+        return "succeeded", {"mode": "file", "path": str(output), "stored": store_result}
+
+    async def run():
+        app = WorkbenchApp(Deps(repositories, store, execute=execute))
+        async with app.run_test(size=size) as pilot:
+            await pilot.press("u")
+            await pilot.pause()
+            assert isinstance(app.screen, FilePickerScreen)
+            picker = app.screen
+            table = picker.query_one("#picker-list", DataTable)
+            table.move_cursor(row=picker.entries().index(source))
+            await pilot.press("enter")
+            await until(pilot, lambda: isinstance(app.screen, ModelProcessScreen))
+            screen = app.screen
+            assert isinstance(screen, ModelProcessScreen)
+            screen.table.move_cursor(row=next(i for i, row in enumerate(screen.rows)
+                                              if row["model"] == model))
+            destination = screen.query_one("#model-destination", Select)
+            assert destination.value == "file"
+            if store_result:
+                destination.value = "store"
+            await pilot.pause()
+            await pilot.click("#model-run")
+            await until(pilot, lambda: isinstance(app.screen, ConfirmScreen))
+            assert calls == []
+            await pilot.press("y")
+            if not store_result:
+                await until(pilot, lambda: isinstance(app.screen, ConfirmScreen) and bool(calls))
+                assert isinstance(app.screen, ConfirmScreen)
+                assert "Test pixel budget exceeded" in app.screen.prompt
+                assert len(calls) == 1
+                await pilot.press("y")
+            await until(pilot, lambda: isinstance(app.screen, ResultScreen))
+            assert isinstance(app.screen, ResultScreen)
+            assert str(output) in str(app.screen.body.content)
+            assert ("Stored in the session" if store_result else "Not stored") in str(
+                app.screen.body.content
+            )
+
+    try:
+        asyncio.run(run())
+        expected = {"file": str(source), "model": model, "tile": 256, "overlap": 16,
+                    "timeout": 900.0, "accept": True}
+        if store_result:
+            expected.update(store=True, session=session)
+        expected_calls = [("superres run", expected)]
+        if not store_result:
+            expected_calls.append(("superres run", {**expected, "budget_approval": digest}))
+        assert calls == expected_calls
+        assert repositories.list("artifacts") == []
+        assert source.read_bytes() == original
+    finally:
+        repositories.connection.close()
 
 
 def test_local_model_chooser_offers_to_download_a_missing_model(deps, monkeypatch, tmp_path):

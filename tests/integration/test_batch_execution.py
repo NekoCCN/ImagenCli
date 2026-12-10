@@ -246,3 +246,38 @@ def test_cli_batch_submit_rejects_before_any_child_and_get_is_read_only(tmp_path
     assert code == 4
     assert json.loads(out.getvalue())["status"] == "not_found"
 
+
+def test_cli_batch_submit_rejects_session_id_and_name_before_planning(tmp_path, monkeypatch):
+    import io
+    import json
+    from unittest.mock import Mock
+
+    from imagen_cli.application import preflight
+    from imagen_cli.application.container import Container
+    from imagen_cli.application.session_service import SessionService
+    from imagen_cli.cli.entrypoint import main
+
+    workspace = tmp_path / "ws"
+    with Container(workspace=str(workspace)) as container:
+        sessions = SessionService(container.repositories, container.artifact_store)
+        session = sessions.create_session("alias")
+
+    source = tmp_path / "requests.json"
+    source.write_text(json.dumps({"requests": [
+        {"schema_version": 1, "operation": "generate", "session": ref, "prompt": "poster"}
+        for ref in (session.id, session.name)
+    ]}), encoding="utf-8")
+    plan = Mock(side_effect=AssertionError("duplicate sessions must not reach planning"))
+    monkeypatch.setattr(preflight, "plan_creation", plan)
+
+    out = io.StringIO()
+    code = main([
+        "--workspace", str(workspace), "--output", "json", "--no-interactive",
+        "batch", "submit", "--input-json", str(source),
+    ], stdout=out, stderr=io.StringIO())
+    plan.assert_not_called()
+    assert code == 2
+    result = json.loads(out.getvalue())
+    assert result["status"] == "validation_error"
+    assert "distinct sessions" in result["error"]["message"]
+
