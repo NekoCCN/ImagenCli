@@ -123,8 +123,7 @@ TUI exposes separate preparation plan, execute and status commands and the same 
 Vibe encoding defaults to the official JSON contract (base64 `image`, `model`,
 `information_extracted`; binary response, including HTTP 201). For a gateway
 that documents multipart encoding, explicitly set
-`novelai_options.vibe_encoding_transport: "multipart"` in profile set JSON (or the profile add TOML config)
-or choose it in the TUI profile editor. This sends one validated image file under
+`novelai_options.vibe_encoding_transport = "multipart"` in the TOML config file — there is no `profile set` JSON flag for it: use `profile add --config-file` for a new profile, or for an existing one take its current revision from `profile show` and run `profile update --config-file` with that revision (update bumps the revision again). You can also choose it in the TUI profile editor. Note the cache key includes profile revision, credential-ref, auth and transport — a revision change invalidates prepared encodings, so replan with a fresh approved digest after switching; never assume a previous preparation survives. This sends one validated image file under
 `image` with its detected MIME type, plus ordinary `model` and
 `information_extracted` form fields. Generation remains JSON. No hostname
 inference, automatic fallback, or retry occurs. Gateway compatibility is tested

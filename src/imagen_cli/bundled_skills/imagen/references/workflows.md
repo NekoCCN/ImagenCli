@@ -31,11 +31,13 @@ Custom Gemini HTTPS generation URLs must end in `/v1beta`. A gateway may use `/v
 After authorization to contact the endpoint:
 
 ```bash
-imagen models refresh local --send-credential --agent
+imagen models refresh local --agent
 imagen models list local --agent
 imagen models use local --id USER_SELECTED_MODEL --agent
 imagen models add local --id MANUAL_MODEL_ID --agent
 ```
+
+`--send-credential` is a separate, stronger disclosure: it sends the stored credential to the selected origin. Add it only with explicit approval for that disclosure (reviewed origin/path), never as part of ordinary discovery consent, and never retry with it automatically.
 
 Gemini discovery prefers `models`; it accepts `data[].id` only when that field is absent, without additional requests. Discovery does not prove generation availability. Gemini native supports generation, image editing, and private continuation context, but not masks. Gateway compatibility is not guaranteed.
 
@@ -45,7 +47,9 @@ Updating with `profile set` requires `--revision CURRENT_REVISION`; query `profi
 
 These are this build's local acceptance rules, not proof that a gateway serves the model or returns the requested dimensions. Consult installed `schema generate` / `schema edit`; the offline plan validates the selected route and model.
 
-- Only `openai/images` and `gemini/generate_content` dispatch. Other profiles fail with `unsupported_capability` before a plan exists. Keep the user's endpoint/model; report the limit instead of switching silently.
+- This geometry table covers `openai/images` and `gemini/generate_content` (the routes below). `novelai`/`generate_image` also dispatches — follow [novelai.md](novelai.md) for it, do not apply this table. Any other profile fails with `unsupported_capability` before a plan exists. Keep the user's endpoint/model; report the limit instead of switching silently.
+
+Model resolution is `request.model` → session default → profile default, resolved independently of an explicitly chosen profile: a reused session can silently supply another profile's model. Always set `profile` **and** `model` explicitly, then verify `data.plan.model` together with `target_snapshot` and `normalized_parameters` before approving.
 - OpenAI `size` accepts `auto`, `1024x1024`, `1536x1024`, and `1024x1536`. The `gpt-image-2*` family also accepts `WIDTHxHEIGHT`: both edges divisible by 16, ratio 1:3–3:1, each edge at most 3840, total pixels 655,360–8,294,400. `count` is 1–10.
 - OpenAI `provider_params.quality` accepts `auto`, `low`, `medium`, `high`; `gpt-image-2.5*` also accepts `xhigh`, `max`. `input_fidelity` is edit-only. Never duplicate `count` or geometry in `provider_params`.
 - Namespaced model IDs such as `A6N/gpt-image-2.5-sunburst` retain the full ID in requests; local model-family checks use its last slash-delimited segment. This does not establish gateway compatibility.
@@ -84,7 +88,7 @@ For the user's Gemini `gemini-3.1-flash-image` request, use their Gemini profile
 imagen generate --input-json request.json --dry-run --agent
 ```
 
-Expect `planned` with `data.plan.normalized_parameters`; no creation request is sent. Without `--dry-run` (and without `--async`), expect `approval_required`. A valid plan is not a generated artifact or proof of remote availability. `validation_error` / `unsupported_capability` exit with 2; retain the error's reason and do not approve a refused request.
+Expect `planned` with `data.plan.normalized_parameters`; no creation request is sent — but it is **not read-only**: the plan is persisted and `file:` inputs are staged into the workspace, so run previews in an isolated workspace when they must not write. Without `--dry-run` (and without `--async`), expect `approval_required`. A valid plan is not a generated artifact or proof of remote availability. `validation_error` / `unsupported_capability` exit with 2; retain the error's reason and do not approve a refused request.
 
 ## Create and execute
 

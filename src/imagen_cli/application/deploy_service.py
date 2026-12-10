@@ -327,8 +327,9 @@ def _salad_update(
     if not yes:
         raise DeployError(
             "validation_error",
-            "renaming creates a new group and deletes the old one; add --yes "
-            "to authorize the delete after the new group is ready",
+            "renaming creates a new group and deletes the old one in a single "
+            "run; rerun with --yes together with --accept to authorize both "
+            "before it starts (there is no second confirmation step)",
         )
     try:
         salad_get(key, org, project, rename)

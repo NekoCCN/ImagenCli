@@ -34,7 +34,7 @@
 
 ## 新更新
 
-当前版本为 [v0.1.33](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.33)。
+当前版本为 [v0.1.34](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.34)。
 
 - **交互式入口：**运行 `imagen`，选择图片工作区、打开工作台或进入 Skills 管理。
 - **一致的 Skills 维护：**安装、状态、更新和卸载共用范围、Agent 和技能子集选择，执行前可审阅，保护本地修改。
@@ -453,7 +453,7 @@ imagen batch wait bat_... --timeout 600
     {
       "schema_version": 1,
       "operation": "generate",
-      "session": "ses_...",
+      "session": "ses_first",
       "profile": "local",
       "prompt": "first prompt",
       "size": "1024x1024"
@@ -461,7 +461,7 @@ imagen batch wait bat_... --timeout 600
     {
       "schema_version": 1,
       "operation": "generate",
-      "session": "ses_...",
+      "session": "ses_second",
       "profile": "local",
       "prompt": "second prompt",
       "size": "1024x1024"
@@ -470,7 +470,7 @@ imagen batch wait bat_... --timeout 600
 }
 ```
 
-子任务独立成功或失败。部分失败时不重跑整批；只对确定失败的子项重新规划。子项结果未知时，先核对该任务再决定。
+每个子项使用独立 session —— 共用同一 session 规划的子项可能在首项发布后失败（派发前快照过期拒绝，或保存后发布冲突）。子任务独立成功或失败。部分失败时不重跑整批；只对确定失败的子项重新规划。子项结果未知时，先核对该任务再决定。判断子项结果的顺序：`data.summary.state` → `job get` → `session show`（`data.turns[].publication_state`）——已保存的任务不证明 session 已发布它。 若提交报错且没有批次 ID，不要假设整批未提交：先从原 session 的 turns/jobs 恢复（`session show`、`job get`），再决定下一步。
 
 批量提交会发送真实请求。提交前应取得对整批请求的明确授权。
 
@@ -753,7 +753,7 @@ imagen remote status worker
 imagen watermark invisible ARTIFACT_ID --remote worker --pipeline sdxl-zimage --accept-license
 ```
 
-`remote add` 先探测 `/v1/meta`，探测失败不会写入登记。第一次上传图片的提交会返回 `approval_required` 与请求摘要；确认目标端点后，用完全相同的命令加 `--accept-remote DIGEST` 重跑。凭据只以 `env:`、`keyring:` 或 `private:` 引用保存，不会打印。
+`remote add` 先探测 `/v1/meta`，探测失败不会写入登记。上传发生之前，审批门按顺序处理 —— 对 `invisible`/`all`：许可（`data.license` → `--accept-license`），设上限且超限时预算（`data.budget.digest` → `--budget-approval DIGEST`），然后才是上传本身（`data.job_digest` → `--accept-remote DIGEST`）。确认目标端点后，用完全相同的命令重跑，并保留已加的每个旗标。凭据只以 `env:`、`keyring:` 或 `private:` 引用保存，不会打印。
 
 用 `remote jobs list`、`remote job get`、`remote job resume`、`remote job retry-interrupted` 和 `remote job cancel` 查看与恢复已记录的 job。`resume` 重新读取 queued、running 或 succeeded 的任务；`retry-interrupted` 只对 interrupted 任务复用同一摘要。`unknown` 结果会被记录，但不会自动重试。`--max-seconds` 限制队列与共享卷端点的轮询时长；sync 端点在其自身的较短上限内直接返回。
 
@@ -769,26 +769,26 @@ imagen remote add salad --endpoint https://GROUP.salad.cloud --credential-ref en
 
 Salad 的 Container Gateway 还需要额外的 `--gateway-credential-ref env:SALAD_API_KEY`；worker 自己的 bearer token 仍放在 `--credential-ref`。推送镜像或创建云资源属于对外动作，只有获得明确授权后才执行。
 
-`imagen deploy` 在仓库检出中管理两套控制面。`deploy status` 只读，报告就绪状态、已登记 remote 与漂移警告；`deploy update` 先打印计划并要求 `--accept`。Salad 改名是先建后删：新组必须 `/readyz` 通过，`--yes` 才会删除旧组。凭据接受 `env:NAME` 或 `private:NAME`；`imagen deploy secret set --name NAME --key-file PATH` 把密钥写入私有存储，只回显引用。每条 Salad 命令都需要 `--salad-org` 与 `--salad-project`，可以写在命令行上，也可以写成 `config.json` 里的 `deploy.salad.organization` 和 `deploy.salad.project`。
+`imagen deploy` 在仓库检出中管理两套控制面。`deploy status` 只读，报告就绪状态、已登记 remote 与漂移警告；`deploy update` 先打印计划并要求 `--accept`。Salad 改名是同一次调用内先建后删：先预览，分别取得新建与删除旧组的同意，然后一次同时传 `--accept --yes` —— 两个旗标必须在开始前就给出，ready 之后没有第二次确认，新组 `/readyz` 通过即删旧组。凭据接受 `env:NAME` 或 `private:NAME`；`imagen deploy secret set --name NAME --key-file PATH` 把密钥写入私有存储，只回显引用。每条 Salad 命令都需要 `--salad-org` 与 `--salad-project`，可以写在命令行上，也可以写成 `config.json` 里的 `deploy.salad.organization` 和 `deploy.salad.project`。
 
 ```bash
 imagen deploy status --vendor salad --name imagen-worker-3090 --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN --salad-org ORGANIZATION --salad-project PROJECT
-imagen deploy update --vendor salad --name imagen-worker-3090 --image ghcr.io/nekoccn/imagen-worker:TAG --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN --salad-org ORGANIZATION --salad-project PROJECT --accept
+imagen deploy update --vendor salad --name imagen-worker-3090 --image ghcr.io/nekoccn/imagen-worker:0.1.34 --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN --salad-org ORGANIZATION --salad-project PROJECT --accept
 ```
 
 两套镜像需要显式构建；私有包推送时还要先登录 registry：
 
 ```bash
-imagen deploy build --tag TAG --image ghcr.io/nekoccn/imagen-worker:TAG --accept
-imagen deploy build --tag TAG --image ghcr.io/nekoccn/imagen-worker-queue:TAG --image-target salad-queue --base-image ghcr.io/nekoccn/imagen-worker:TAG --salad-queue-worker-url-ref env:SALAD_QUEUE_WORKER_URL --accept
-imagen deploy build --tag TAG --image ghcr.io/PRIVATE/worker:TAG --push --registry-user-ref env:REGISTRY_USER --registry-password-ref private:registry-password --accept
+imagen deploy build --tag 0.1.34 --image ghcr.io/nekoccn/imagen-worker:0.1.34 --accept
+imagen deploy build --tag 0.1.34 --image ghcr.io/nekoccn/imagen-worker-queue:0.1.34 --image-target salad-queue --base-image ghcr.io/nekoccn/imagen-worker:0.1.34 --salad-queue-worker-url-ref env:SALAD_QUEUE_WORKER_URL --accept
+imagen deploy build --tag 0.1.34 --image ghcr.io/PRIVATE/worker:0.1.34 --push --registry-user-ref env:REGISTRY_USER --registry-password-ref private:registry-password --accept
 ```
 
 `--image-target worker` 构建基础 worker；`--image-target salad-queue` 在其之上构建 Salad 队列镜像，需要厂商 Queue Worker 下载地址，该二进制不会用公开 URL 直接固化进镜像。registry 密码只通过 stdin 交给 `docker login`，错误输出中会被脱敏。`--matting-runtime gpu` 装 CUDA 版运行时和 pip 的 CUDA/cuDNN wheel，而不是仅 CPU 版。
 
 带 `--push` 时还会把 manifest 的每一层改写成 OCI media type。Docker legacy builder 会在 OCI 基础镜像之上用 Docker 类型标记自己产生的层，Modal 的解包器会以 `unsupported mediatype` 拒绝这种混合；改写只改标签，不动层的字节。
 
-`deploy remove` 删除 Salad 容器组或停止 Modal 应用。它是唯一会销毁云端状态的命令，因此需要同时给 `--accept` 与 `--yes`；Salad 侧会先读取该组，所以名字打错会直接报错，而不是静默返回成功：
+`deploy remove` 删除 Salad 容器组或停止 Modal 应用。它是专用删除命令（Salad 改名同样会删除旧组，见上），因此需要同时给 `--accept` 与 `--yes`；Salad 侧会先读取该组，所以名字打错会直接报错，而不是静默返回成功：
 
 ```bash
 imagen deploy remove --vendor salad --name imagen-worker-3090 --salad-key-ref env:SALAD_API_KEY --salad-org ORGANIZATION --salad-project PROJECT --accept --yes

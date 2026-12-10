@@ -21,9 +21,17 @@ def repo(tmp_path: Path):
     connection.close()
 
 
+_request_counter = 0
+
+
 def request(prompt: str = "poster") -> CreationInput:
+    # Each child needs its own session (the service refuses repeats); give
+    # every request a distinct one unless a test pins it explicitly.
+    global _request_counter
+    _request_counter += 1
     return CreationInput(
-        schema_version=1, operation="generate", session="ses_batch", prompt=prompt,
+        schema_version=1, operation="generate",
+        session=f"ses_batch_{_request_counter}", prompt=prompt,
     )
 
 

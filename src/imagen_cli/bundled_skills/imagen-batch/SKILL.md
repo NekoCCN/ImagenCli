@@ -48,7 +48,7 @@ imagen batch submit --input-json requests.json --agent
 
 Read the returned `data.batch.id`, `data.summary`, and `data.children[]` (each child has `job_id`/`state`/`remote_state`/`local_save_state`/`actual_count`/`requested_count`/`saved_artifact_count` — there is no per-child `data` and no artifact IDs here; use `job get JOB_ID` for `data.artifacts[]`). `--input-json -` reads the same requests JSON from stdin. Set concurrency in exactly one place: either the JSON `concurrency` field or `--concurrency` — both together are rejected. Range 1–8, default 2, at most 100 requests per batch; the CLI does not auto-clamp to unknown endpoint limits, so stay conservative when limits are unclear. A `null` cost is unknown, not free.
 
-Give every child its **own session**. All children are frozen and approved up front, and each plan binds the session version; publishing the first child advances that version, so a second child planned against the same session can conflict at publish time (possibly after earlier children already dispatched, with no batch id returned). Lowering concurrency does not re-freeze later children. For one continuous conversation, plan/approve/execute children sequentially instead of batching them. If submission errors without a batch id, look up existing turns/jobs in the original sessions before deciding anything; never resubmit the whole batch.
+Give every child its **own session** (the CLI refuses a batch that repeats a session, offline, before anything is frozen). All children are frozen and approved up front, and each plan binds the session version; publishing the first child advances it, so a second child against the same session fails in one of two timings: a stale-snapshot refusal **before dispatch**, or a publication conflict **after the job already saved**. Lowering concurrency does not re-freeze later children. For one continuous conversation, plan/approve/execute children sequentially instead of batching them. If submission errors without a batch id, earlier children may already be dispatched or saved — recover from the original sessions' turns/jobs (`session show`, `job get`); never resubmit the whole batch.
 
 For a cost preview only, create individual unapproved `generate`/`edit` plans per the `imagen` workflow; do not call `batch submit`, approve, or execute them. Available costs may remain unknown.
 
@@ -73,7 +73,13 @@ imagen batch get bat_... --agent
 imagen batch wait bat_... --timeout 600 --agent
 ```
 
-`batch wait` observes only; it does not retry, and a finished `wait` timeout returns `wait_timeout` with the current `data` still attached — a timeout is not a failure. `partial_success` exits non-zero but keeps saved results, and it can include an `unknown` child, so never treat the aggregate as a clean bill of health. Judge each child via `data.children[].job_id` and `job get` (`data.artifacts[]`): a child counts only when its request succeeded *and* its artifacts are saved. Replan only definitely-failed children (failed, not unknown, nothing recoverable already returned) with fresh authorization. For `unknown`, `outcome_unknown`, or `accepted_maybe=true`, stop creation and inspect the corresponding job's local facts before asking the user.
+`batch wait` observes only; it does not retry, and a finished `wait` timeout returns `wait_timeout` with the current `data` still attached — a timeout is not a failure. `partial_success` exits non-zero but keeps saved results, and it can include an `unknown` child, so never treat the aggregate as a clean bill of health. Three different facts, checked in order:
+
+1. **Query** — `batch get` returning outer `succeeded` only means the batch record was found; `data.summary.state` can still be `running`. Never stop waiting on `batch get`'s exit code alone.
+2. **Execution/save** — per child via `data.children[].job_id` and `job get` (`data.artifacts[]`): succeeded *and* saved is required.
+3. **Session publication** — `session show` / `data.turns[].publication_state`: a saved job whose turn is in `conflict` is **not** in the session yet. Keep the existing output; resolve or fork the existing turn instead of regenerating. Do not resubmit a saved-but-unpublished child.
+
+Replan only definitely-failed children (failed, not unknown, nothing recoverable already returned) with fresh authorization. For `unknown`, `outcome_unknown`, or `accepted_maybe=true`, stop creation and inspect the corresponding job's local facts before asking the user.
 
 ## NovelAI-compatible requests
 

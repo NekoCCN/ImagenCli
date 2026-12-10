@@ -76,6 +76,16 @@ class BatchService:
             else CreationInput.model_validate(request)
             for request in requests
         ]
+        # Children planned against one session race its version: the first
+        # publication invalidates later snapshots (stale refusal before
+        # dispatch, or a conflict after saving). Refuse here, offline,
+        # before anything is frozen or dispatched.
+        sessions = [str(creation.session) for creation in creations]
+        if len(set(sessions)) != len(sessions):
+            duplicated = next(name for name in sessions if sessions.count(name) > 1)
+            raise ValueError(
+                f"batch children must use distinct sessions; {duplicated!r} is repeated"
+            )
         # Every child is validated and planned offline before any provider call.
         prepared = [self.prepare(creation) for creation in creations]
         limits = [

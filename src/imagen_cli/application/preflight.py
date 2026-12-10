@@ -54,9 +54,11 @@ def plan_creation(
                 "type": "unsupported_capability",
                 "detail": t(
                     f"this build cannot dispatch {profile.provider} {profile.family}; "
-                    "supported routes are gemini generate_content and openai images",
+                    "supported routes are openai images, gemini generate_content "
+                    "and novelai generate_image",
                     f"当前版本无法派发 {profile.provider} {profile.family}；"
-                    "可派发的路线是 gemini generate_content 与 openai images",
+                    "可派发的路线是 openai images、gemini generate_content "
+                    "与 novelai generate_image",
                 ),
             }
         }

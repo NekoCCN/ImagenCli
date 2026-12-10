@@ -34,7 +34,7 @@ Help, errors, and TUI text support English and Simplified Chinese. JSON keys, st
 
 ## What's new
 
-The current release is [v0.1.33](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.33).
+The current release is [v0.1.34](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.34).
 
 - **Interactive setup:** start with `imagen`, choose an image workspace or open the workbench and Skills manager.
 - **Consistent Skills maintenance:** install, status, update, and uninstall share scope, agent, and subset choices, with review and protected local edits.
@@ -463,7 +463,7 @@ imagen batch wait bat_... --timeout 600
     {
       "schema_version": 1,
       "operation": "generate",
-      "session": "ses_...",
+      "session": "ses_first",
       "profile": "local",
       "prompt": "first prompt",
       "size": "1024x1024"
@@ -471,7 +471,7 @@ imagen batch wait bat_... --timeout 600
     {
       "schema_version": 1,
       "operation": "generate",
-      "session": "ses_...",
+      "session": "ses_second",
       "profile": "local",
       "prompt": "second prompt",
       "size": "1024x1024"
@@ -480,7 +480,7 @@ imagen batch wait bat_... --timeout 600
 }
 ```
 
-Children succeed or fail independently. A partial failure does not re-run the whole batch; plan a new request only for the children that definitively failed. If a child's outcome is unknown, inspect that job before deciding.
+Give every child its own session — children planned against one session can fail after the first one publishes (stale-session refusal before dispatch, or a publication conflict after the job saved). Children succeed or fail independently. A partial failure does not re-run the whole batch; plan a new request only for the children that definitively failed. If a child's outcome is unknown, inspect that job before deciding. Judge a child by `data.summary.state`, then `job get`, then `session show` (`data.turns[].publication_state`) — a saved job is not proof the session published it.
 
 Batch submission sends real requests. Obtain explicit authorization for the whole batch first.
 
@@ -785,7 +785,7 @@ imagen remote status worker
 imagen watermark invisible ARTIFACT_ID --remote worker --pipeline sdxl-zimage --accept-license
 ```
 
-`remote add` probes `/v1/meta` and stores nothing if the probe fails. The first submission that uploads an image returns `approval_required` with a request digest; review the destination, then rerun the identical command with `--accept-remote DIGEST`. Credentials stay as `env:`, `keyring:`, or `private:` references and are never printed.
+`remote add` probes `/v1/meta` and stores nothing if the probe fails. Before anything is uploaded, gates resolve in order — for `invisible`/`all`: license (`data.license` → `--accept-license`), then budget when capped (`data.budget.digest` → `--budget-approval DIGEST`), then the upload itself (`data.job_digest` → `--accept-remote DIGEST`). Review the destination and rerun the identical command, retaining every flag already added. Credentials stay as `env:`, `keyring:`, or `private:` references and are never printed.
 
 Inspect and recover recorded jobs with `remote jobs list`, `remote job get`, `remote job resume`, `remote job retry-interrupted`, and `remote job cancel`. `resume` re-reads a queued, running, or succeeded job; `retry-interrupted` reuses the same digest only for an interrupted job. An `unknown` outcome is recorded, not retried automatically. `--max-seconds` bounds polling for queue and shared-volume endpoints; a sync endpoint answers within its own short limit.
 
@@ -801,26 +801,26 @@ imagen remote add salad --endpoint https://GROUP.salad.cloud --credential-ref en
 
 Salad's Container Gateway requires the extra `--gateway-credential-ref env:SALAD_API_KEY`; the worker's own bearer token stays in `--credential-ref`. Publishing an image or creating cloud resources is outward-facing, so do it only after explicit authorization.
 
-`imagen deploy` manages both control planes from the checkout. `deploy status` is read-only and reports readiness, the registered remote, and drift warnings; `deploy update` prints a plan and needs `--accept`. Renaming a Salad group is create-then-delete: the new group must answer `/readyz` before `--yes` allows removing the old one. Credentials accept `env:NAME` or `private:NAME`; `imagen deploy secret set --name NAME --key-file PATH` stores one privately and prints only its reference. Every Salad command needs `--salad-org` and `--salad-project`, either on the command line or as `deploy.salad.organization` and `deploy.salad.project` in `config.json`.
+`imagen deploy` manages both control planes from the checkout. `deploy status` is read-only and reports readiness, the registered remote, and drift warnings; `deploy update` prints a plan and needs `--accept`. Renaming a Salad group is create-then-delete in a single invocation: preview first, get separate consent for creating the new group and for deleting the old one, then pass `--accept --yes` together — both flags must be present before it starts, there is no second confirmation after readiness, and the old group is deleted once the new one answers `/readyz`. Credentials accept `env:NAME` or `private:NAME`; `imagen deploy secret set --name NAME --key-file PATH` stores one privately and prints only its reference. Every Salad command needs `--salad-org` and `--salad-project`, either on the command line or as `deploy.salad.organization` and `deploy.salad.project` in `config.json`.
 
 ```bash
 imagen deploy status --vendor salad --name imagen-worker-3090 --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN --salad-org ORGANIZATION --salad-project PROJECT
-imagen deploy update --vendor salad --name imagen-worker-3090 --image ghcr.io/nekoccn/imagen-worker:TAG --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN --salad-org ORGANIZATION --salad-project PROJECT --accept
+imagen deploy update --vendor salad --name imagen-worker-3090 --image ghcr.io/nekoccn/imagen-worker:0.1.34 --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN --salad-org ORGANIZATION --salad-project PROJECT --accept
 ```
 
 Build the two images explicitly, and push with a registry login when the package is private:
 
 ```bash
-imagen deploy build --tag TAG --image ghcr.io/nekoccn/imagen-worker:TAG --accept
-imagen deploy build --tag TAG --image ghcr.io/nekoccn/imagen-worker-queue:TAG --image-target salad-queue --base-image ghcr.io/nekoccn/imagen-worker:TAG --salad-queue-worker-url-ref env:SALAD_QUEUE_WORKER_URL --accept
-imagen deploy build --tag TAG --image ghcr.io/PRIVATE/worker:TAG --push --registry-user-ref env:REGISTRY_USER --registry-password-ref private:registry-password --accept
+imagen deploy build --tag 0.1.34 --image ghcr.io/nekoccn/imagen-worker:0.1.34 --accept
+imagen deploy build --tag 0.1.34 --image ghcr.io/nekoccn/imagen-worker-queue:0.1.34 --image-target salad-queue --base-image ghcr.io/nekoccn/imagen-worker:0.1.34 --salad-queue-worker-url-ref env:SALAD_QUEUE_WORKER_URL --accept
+imagen deploy build --tag 0.1.34 --image ghcr.io/PRIVATE/worker:0.1.34 --push --registry-user-ref env:REGISTRY_USER --registry-password-ref private:registry-password --accept
 ```
 
 `--image-target worker` builds the base worker; `--image-target salad-queue` builds the Salad queue image on top of it and needs the vendor Queue Worker URL, which is never baked in from a public URL. The registry password reaches `docker login` on stdin and is redacted from error output. `--matting-runtime gpu` installs the CUDA build plus the pip CUDA/cuDNN wheels instead of the CPU-only runtime.
 
 A push also rewrites the manifest so every layer carries the OCI media type. Docker's legacy builder labels its own layers with the Docker type on top of an OCI base image, and Modal's unpacker rejects that mixture with `unsupported mediatype`; the rewrite changes only the label, not the layer bytes.
 
-`deploy remove` deletes a Salad container group or stops the Modal app. It is the only command that destroys cloud state, so it needs both `--accept` and `--yes`; on Salad it reads the group first, so a mistyped name fails instead of silently reporting success:
+`deploy remove` deletes a Salad container group or stops the Modal app. It is the dedicated deletion command (a Salad rename also deletes the old group, see above), so it needs both `--accept` and `--yes`; on Salad it reads the group first, so a mistyped name fails instead of silently reporting success:
 
 ```bash
 imagen deploy remove --vendor salad --name imagen-worker-3090 --salad-key-ref env:SALAD_API_KEY --salad-org ORGANIZATION --salad-project PROJECT --accept --yes

@@ -144,9 +144,32 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
     watermark_invocation = "watermark" in argv
     # `resample` takes an integer --tile; the diffusion watermark commands take
     # a boolean --tile flag. Only the latter may swallow no value.
-    tile_is_boolean = watermark_invocation and not (
-        "resample" in argv and argv.index("resample") > argv.index("watermark")
-    )
+    # The command is argv's first two non-option words ("watermark invisible",
+    # "watermark resample", ...); a *value* spelled like a subcommand (e.g.
+    # --vendor resample) must not flip --tile's meaning.
+    # Option values that are separate tokens ("--output json") must be skipped
+    # with their option; only `--flag=value` forms and bare flags are single
+    # tokens. Positionals (command words, ids, paths) are kept.
+    _cmd_words: list[str] = []
+    _skip_value = False
+    for _token in argv:
+        if _skip_value:
+            _skip_value = False
+            continue
+        if _token.startswith("--"):
+            if "=" not in _token and _token not in {
+                "--agent", "--no-interactive", "--dry-run", "--wait", "--async",
+                "--yes", "--force", "--help", "--zh", "--en", "--version",
+            }:
+                _skip_value = True
+            continue
+        if _token.startswith("-"):
+            continue
+        _cmd_words.append(_token)
+        if len(_cmd_words) == 2:
+            break
+    _is_resample = _cmd_words == ["watermark", "resample"]
+    tile_is_boolean = watermark_invocation and not _is_resample
     index = 0
     while index < len(argv):
         token = argv[index]
@@ -234,6 +257,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                 "remove",
                 "mark",
                 "region",
+                "regions",
                 "sensitivity",
                 "inpaint-method",
                 "dilate",
@@ -260,6 +284,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                 "device",
                 "cpu-offload",
                 "endpoint",
+                "directory",
                 "gateway-credential-ref",
                 "image",
                 "tag",
@@ -335,12 +360,13 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             if name not in OPTION_METADATA and not local_option:
                 raise UsageError(i18n.t(f"Unknown option --{name}.", f"未知选项 --{name}。"))
             field = {"input": "inputs", "reference": "references", "region": "regions",
+                     "regions": "regions",
                      "controlnet-scale": "controlnet_conditioning_scale"}.get(
                 name,
                 name.replace("-", "_") if name != "async" else "async_",
             )
             target = parameters if local_option else controls
-            repeated = name in {"input", "reference", "skill", "target", "region",
+            repeated = name in {"input", "reference", "skill", "target", "region", "regions",
                                 "set-env", "files"}
             if field in target and not repeated:
                 raise UsageError(
@@ -798,9 +824,13 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             if words:
                 raise _no_positional(command, words)
         elif command in {"watermark batch", "watermark video batch"}:
-            if len(words) != 1 or "directory" in parameters:
+            if "directory" in parameters:
+                if words:
+                    raise _no_positional(command, words)
+            elif len(words) == 1:
+                parameters["directory"] = words[0]
+            else:
                 raise _need(command, words, 1, "one directory", "一个目录")
-            parameters["directory"] = words[0]
         else:
             if words:
                 if len(words) != 1 or "artifact" in parameters:
