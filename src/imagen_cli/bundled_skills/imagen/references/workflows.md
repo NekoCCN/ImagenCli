@@ -34,6 +34,7 @@ After authorization to contact the endpoint:
 imagen models refresh local --send-credential --agent
 imagen models list local --agent
 imagen models use local --id USER_SELECTED_MODEL --agent
+imagen models add local --id MANUAL_MODEL_ID --agent
 ```
 
 Gemini discovery prefers `models`; it accepts `data[].id` only when that field is absent, without additional requests. Discovery does not prove generation availability. Gemini native supports generation, image editing, and private continuation context, but not masks. Gateway compatibility is not guaranteed.

@@ -34,7 +34,7 @@
 
 ## 新更新
 
-当前版本为 [v0.1.32](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.32)。
+当前版本为 [v0.1.33](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.33)。
 
 - **交互式入口：**运行 `imagen`，选择图片工作区、打开工作台或进入 Skills 管理。
 - **一致的 Skills 维护：**安装、状态、更新和卸载共用范围、Agent 和技能子集选择，执行前可审阅，保护本地修改。

@@ -31,7 +31,8 @@ imagen asset open art_... --agent
 imagen asset save art_... ./copy.png --agent
 ```
 
-- `session show` returns `data.artifacts` (generated, transformed, model, and sheet outputs). Check each `available` and `path`; unavailable files keep their records. Session deletion is logical and frees the name. Import remaps IDs and resolves duplicate names. Exports omit credentials and private storage.
+- `session show` returns `data.artifacts` (generated, transformed, model, and sheet outputs). Check each `available` and `path`; unavailable files keep their records. Import remaps IDs and resolves duplicate names. Exports omit credentials and private storage.
+- Deletion is explicit and needs user approval first: `session delete SES --yes` logically deletes a session and frees its name; `session remove-artifact SES ART` / `session remove-image SES ART` unlink one artifact from a session (add `--purge` only when the user explicitly wants the bytes gone too); `asset delete ART` / `asset remove ART` permanently removes a stored artifact record. Never delete to "clean up" without the user naming the exact session/artifact.
 - `session import-image` copies an external file in as a new artifact without changing the source. Prefer `--file` mode for one-off work.
 - `asset save` writes a verified copy to a new path and refuses existing files; pick another name.
 
@@ -209,7 +210,7 @@ imagen deploy remove --vendor modal --modal-token-id-ref env:MODAL_TOKEN_ID \
 - Salad `deploy update` sends a JSON merge patch (a `PUT` answers 405), starts a stopped group before waiting, and waits on `/readyz`. Renaming is create-then-delete: the new group must answer `/readyz` before `--yes` authorizes deleting the old one; any failure keeps the old group. Modal app names are fixed, so `--name`/`--rename` are Salad-only.
 - `deploy status` reports image, state, `/readyz`, `/healthz`, worker metadata, the matching registered remote, and drift warnings (`healthz_not_ok_readyz_ok`, `shared_volume_on_salad`, `version_drift`). Salad 503 on `/healthz` with `/readyz` 200 is a gateway/readiness symptom, not proof the worker is down. Probes send `Salad-Api-Key` when gateway auth is enabled; without it every probe is 403 and the wait can only time out.
 - `deploy build` runs Docker from a repository checkout and requires `--accept`; it is never part of `deploy update`, and it installs the checkout, not the PyPI release. `--image-target worker` builds the base image; `--image-target salad-queue` builds the queue image on top and needs `--salad-queue-worker-url-ref` because the vendor binary is not redistributable. `--matting-runtime gpu` adds CUDA plus pip CUDA/cuDNN wheels; the default `cpu` keeps the image small and still serves a GPU host. A push needs both registry refs; the password reaches `docker login` on stdin and is redacted from errors. Pushed images get their manifest rewritten to the OCI layer media type — Docker's legacy builder mixes Docker/OCI labels and Modal refuses that mixture with `unsupported mediatype`, so a successful push can still fail to deploy without the rewrite.
-- `deploy remove` is the only command that deletes cloud state and needs both `--accept` and `--yes`. Salad delete fails on a mistyped name instead of reporting success; Modal runs the verified `modal app stop` (containers end, app stays deployable). A registered remote pointing at a removed group keeps failing until re-registered or removed.
+- `deploy remove` is the only command that deletes cloud state and needs both `--accept` and `--yes`. Salad delete fails on a mistyped name instead of reporting success; Modal runs the verified `modal app stop` (containers end, app stays deployable). A registered remote pointing at a removed group keeps failing until re-registered (`remote add`) or removed (`remote remove NAME`).
 
 ## Local jobs: progress, cancellation, recovery
 
@@ -226,7 +227,7 @@ imagen session show SESSION_ID --agent
 
 - `--async` needs a running worker (check `worker status` first); the accepted result's `data.job.id` is a queued job, not completed inference. `worker start` also dispatches queued paid generation, so it needs explicit authorization for that queue — never start a worker just to make a local command work.
 - Human output shows a progress bar on stderr; `--output json` returns one result, `--output jsonl` streams `started`/`progress`/`terminal`. `job wait` timeout stops waiting, not processing. Local cancellation stops queued/running work and publishes no partial image.
-- After a publication failure or crashed executor, `job reconcile` recovers already-staged bytes; it never recomputes. A live executor must finish or stop first. Canceled tasks stay canceled; a crash before staging has nothing to recover.
+- After a publication failure or crashed executor, `job reconcile` recovers already-staged bytes; it never recomputes. A live executor must finish or stop first. Canceled tasks stay canceled; a crash before staging has nothing to recover. If a worker died holding leases, `worker recover` takes over the expired leases for observation/recovery only — it never re-sends creation requests.
 - TUI: `u` opens the model workbench, `s` manages runtimes/weights. Downloads and per-run license confirmations are separate actions; closing the page during a download does not cancel it. Agents use the CLI, not simulated TUI keys.
 
 ## Reclaim disk space

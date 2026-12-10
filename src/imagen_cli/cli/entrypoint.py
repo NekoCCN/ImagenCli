@@ -144,7 +144,9 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
     watermark_invocation = "watermark" in argv
     # `resample` takes an integer --tile; the diffusion watermark commands take
     # a boolean --tile flag. Only the latter may swallow no value.
-    tile_is_boolean = watermark_invocation and "resample" not in argv[:3]
+    tile_is_boolean = watermark_invocation and not (
+        "resample" in argv and argv.index("resample") > argv.index("watermark")
+    )
     index = 0
     while index < len(argv):
         token = argv[index]
@@ -364,6 +366,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                 "include-invisible",
                 "push",
                 "store",
+                "refine-fg",
             }
             if name == "tile" and tile_is_boolean:
                 boolean = True
@@ -379,8 +382,17 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             else:
                 if not separator:
                     index += 1
+                    # A following "-1"/"-0.5" is this option's (signed numeric) value,
+                    # not the next flag; "--name" forms still need their own value.
+                    follows_signed_number = (
+                        index < len(argv)
+                        and argv[index][:1] == "-"
+                        and len(argv[index]) > 1
+                        and (argv[index][1].isdigit() or argv[index][1] == ".")
+                    )
                     if index == len(argv) or (
                         argv[index].startswith("-")
+                        and not follows_signed_number
                         and not (name == "input-json" and argv[index] == "-")
                     ):
                         raise UsageError(
@@ -411,6 +423,9 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                     "long-side",
                     "batch-size",
                     "feather",
+                    "resolution",
+                    "mask-blur",
+                    "mask-offset",
                 } and not (name == "tile" and tile_is_boolean):
                     try:
                         value = int(value)
