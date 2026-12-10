@@ -1,16 +1,22 @@
 ---
 name: imagen-assets
-version: 1.14.0
+version: 1.15.0
 description: Use when browsing or resuming Imagen sessions, importing or saving artifacts, applying local transforms, comparing images, upscaling, removing watermarks from images or video in single runs or directory batches, using a remote GPU endpoint, or reclaiming workspace disk space.
 ---
 
-# Imagen sessions and artifacts
+# Imagen sessions, local image work, and remote GPU workers
 
-Explain choices, confirmations, and results in the user's language. Keep commands, flags, IDs, and JSON keys unchanged. Use CLI help from the installed version before unfamiliar operations.
+Explain choices, confirmations, and results in the user's language. Keep commands, flags, IDs, and JSON keys unchanged. Check installed `imagen help`/`schema` before using an unfamiliar command.
 
-Artifacts are managed files inside the workspace database. Local processing is file-first by default: `transform`, `matting run`, `superres run`, `compare`, and `sheet` accept `--file` (or `--files` / `--second-file`) and write a brand-new output file without touching the database. Only `--store --session SES` files the result into the workspace. Stored sources still create new artifacts; nothing ever overwrites its input.
+## Ground rules (apply everywhere)
 
-## Session history
+- Prefer keeping work on plain files. `transform`, `superres run`, `matting run`, `compare`, and `sheet` take `--file` (compare: `--file` + `--second-file`; sheet: `--files` repeated). File mode writes a new file only and stores nothing. Default output is the sibling `<stem>.imagen<ext>`; `--to PATH` overrides. It never overwrites the source or an existing file.
+- Store a result in the database only when the user asks: add `--store --session SES` (session name or id), or import explicitly with `session import-image`. Stored sources still produce new artifacts; nothing overwrites an input. Use the user's exact session/artifact, never a similar-looking one.
+- Before any paid dispatch, download, dependency install, deletion, or forced overwrite: get explicit authorization for that specific action, show the destination and cost facts available, and treat `null` cost as unknown, not free. Never print credentials or read secret files to find a key.
+- Output must be seen to count: open the actual result file/artifact and report its real path. Success of the command alone is not visual verification.
+- `unknown`, `outcome_unknown`, or `accepted_maybe=true` means stop creating and inspect the recorded job (`job get`, `job reconcile`, `batch get`, `remote job get`). Never resubmit, regenerate, or open a new session to bypass uncertainty.
+
+## Sessions and artifacts
 
 ```bash
 imagen session list --agent
@@ -25,17 +31,17 @@ imagen asset open art_... --agent
 imagen asset save art_... ./copy.png --agent
 ```
 
-`session import-image` copies an external image into the session as a new artifact without changing the source file, so transforms, edits, and model runs can use it. It is the explicit opt-in for database storage; for one-off local work prefer `--file` so nothing is stored. `asset save` writes a verified copy to a new path and refuses to replace an existing file; choose another name instead.
+- `session show` returns `data.artifacts` (generated, transformed, model, and sheet outputs). Check each `available` and `path`; unavailable files keep their records. Session deletion is logical and frees the name. Import remaps IDs and resolves duplicate names. Exports omit credentials and private storage.
+- `session import-image` copies an external file in as a new artifact without changing the source. Prefer `--file` mode for one-off work.
+- `asset save` writes a verified copy to a new path and refuses existing files; pick another name.
 
-Choose the user's session and artifact, not a similar-looking one. `session show` returns `data.artifacts` for generated images, local transforms, model results, and contact sheets, including historical outputs. Check each artifact's `available` and `path`; unavailable files retain their records. `data.references` lists turn references and `data.links` lists legacy session ownership. Import remaps IDs and resolves duplicate session names. Session deletion is logical and frees its name. Exports omit credentials and private storage. Open the actual output for the user; a successful command alone does not display it.
-
-## Deterministic postprocessing
+## Deterministic local post-processing (file-first)
 
 ```bash
 imagen ops --agent
+imagen ops --op pixelate --agent
 imagen transform --file photo.png --op pixelate:scale=4 --agent
-imagen transform --file photo.png --op pixelate:scale=4 --to out.png --agent
-imagen transform art_... --op pixelate:scale=4 --agent
+imagen transform --file photo.png --preset RECIPES_KEY --to out.png --agent
 imagen transform art_... --pipeline pipeline.json --agent
 imagen compare --file a.png --second-file b.png --agent
 imagen compare --first art_a --second art_b --agent
@@ -43,30 +49,29 @@ imagen sheet --files a.png --files b.png --to sheet.png --agent
 imagen sheet --artifacts art_a,art_b,art_c --columns 3 --agent
 ```
 
-`transform` requires `--op`, `--pipeline`, or `--preset`, plus exactly one source: an artifact id or `--file PATH`. File mode runs in the foreground, writes a new file (default sibling `<stem>.imagen<ext>`, or `--to PATH`), and stores nothing unless `--store --session SES` is also given. `--to` never replaces the source or any existing file. `--op` names one operator with inline parameters (`pixelate:scale=4`); `--preset` names a catalog recipe. Confirm the exact name and its parameters with `imagen ops --agent` and `imagen ops --op NAME --agent` instead of guessing. `compare` works on two artifact ids or two files and stores nothing. A stored contact sheet infers a common source session; use `--session` for inputs from different sessions. Postprocessing is experimental: metric changes do not establish better perceptual quality.
+- `transform` needs exactly one of `--op`, `--pipeline`, `--preset`, and exactly one source (artifact id or `--file`). Look up operator/preset keys with `imagen ops`; never guess names or parameters. `--op` is one operator with inline parameters (`pixelate:scale=4`).
+- Artifact inputs create a new artifact; `--file` inputs write a new file and store nothing unless `--store --session SES` is added. `compare` accepts two artifacts or two files and stores nothing.
+- Post-processing is experimental: do not claim better perceptual quality from metric changes.
 
-## Model restoration and runtime installation
+## Super-resolution and restoration
 
-`superres` also runs same-size restoration: `film-degrainer` denoises and `dejpg-srformer-light` reduces JPEG artifacts. Neither enlarges the image. Inspect the catalog task, source, and license rather than inferring capabilities from the command name.
-
-Preview runtime installation with `imagen superres install --backend cpu --agent` (no `--model` installs the runtime alone). After the user authorizes installing dependencies, add `--accept`. Available installation backends are `cpu`, `cuda`, and `openvino`. The command targets the current virtual environment, refuses system Python and conflicting ONNX packages, and does not install GPU drivers. Restart Imagen after installation. Dependency installation does not authorize weight downloads or paid provider calls.
-
-Inspect the catalog and let the user select a model and review its source/license. Only download after explicit approval; this example does not select a model for the user:
+`superres run` upscales; catalog peers `film-degrainer` and `dejpg-srformer-light` restore at the same size instead. Read the catalog task/source/license; do not infer capability from the command name.
 
 ```bash
 imagen superres models --agent
 imagen superres doctor --backend cuda --agent
+imagen superres install --backend cpu --agent
 imagen superres fetch --model realesrgan-x4plus --accept --agent
 imagen superres run --file photo.png --model USER_SELECTED_MODEL --backend cpu --tile 256 --overlap 16 --timeout 900 --wait --agent
 ```
 
-`superres doctor` runs one tile on a 32×32 sample and reports which provider actually ran; use it before trusting a `--backend` choice. It proves the backend, not output quality.
+- Installs are two approvals: preview first (no `--accept`), then add `--accept` only after authorization. Backends: `cpu`, `cuda`, `openvino`. Install targets the current venv, refuses system Python and conflicting ONNX packages, and never installs drivers. Restart Imagen afterwards. Installing dependencies does not authorize weight downloads or paid calls.
+- `--accept` on `fetch`/`run` authorizes downloading missing weights; already-downloaded weights need no flag. Legacy `transform --op 'superres:model=NAME,...'` still works. Report permission/dependency errors; never pass off resizing as model upscaling.
+- `superres doctor` runs one tile on a 32×32 sample and prints which provider actually ran. It proves the backend, not output quality; use it before trusting a `--backend` choice.
 
-Do not download weights or install inference dependencies automatically. `superres run` needs `--model` and one source (artifact id or `--file`); `--accept` authorizes downloading missing weights, so append it only after explicit authorization. Already downloaded weights do not require that flag in the CLI. The older `transform --op 'superres:model=NAME,...'` syntax remains compatible. Report permission/dependency errors. Never substitute ordinary resizing and claim successful model-based upscaling.
+## Matting (local alpha cutouts)
 
-## Local matting (alpha cutouts)
-
-Matting predicts an alpha channel with a pinned local ONNX model and always writes a new RGBA image; the source stays untouched. It is the operator that unlocks everything alpha-dependent, so run it first in a chain. One `--provider local|api|remote` selector names where the work runs; `--provider remote` needs a stored artifact, so files use `--provider local` (or `api`). Without it, a vendor `owner/name` model implies `api`, `--remote` implies `remote`, and everything else is `local`.
+Run matting first in an alpha-dependent chain: `matte`, `sticker_outline`, and `background_blur` need an alpha channel. One selector names where work runs: `--provider local|api|remote`. A vendor `owner/name` model implies `api`; `--remote` implies `remote`; otherwise `local`. `--provider remote` needs a stored artifact — files use `local` or `api`, never remote.
 
 ```bash
 imagen matting models --agent
@@ -74,46 +79,48 @@ imagen matting doctor --agent
 imagen matting run --file photo.png --provider local --agent
 imagen matting run --file photo.png --model birefnet-lite --feather 2 --agent
 imagen matting run ARTIFACT_ID --agent
+imagen matting run ARTIFACT_ID --remote worker --agent
 imagen transform --file photo.png --op 'matte:model=birefnet-lite' --agent
 ```
 
-Two ready-made recipes chain matting with an alpha-only operator: one adds the sticker outline, one blurs the background. Their names are localized, so read them from `imagen ops --agent` and pass the exact key to `--preset` instead of guessing.
-
-`matting run` needs the `ai-onnx` runtime and downloaded weights. `matting models` reports local and hosted backends; `matting install --model NAME --accept` installs the local runtime and weights; `matting fetch NAME --accept` downloads local weights only; `matting doctor` proves a local backend with one real inference and never downloads anything. Do not download weights or install dependencies without explicit authorization.
-
-Hosted models use `--provider api` (inferred from a vendor `owner/name` model): `imagen matting run --file photo.png --model owner/name --accept-api DIGEST`. Read `REPLICATE_API_TOKEN` from the environment; never print it. First run without `--accept-api` to obtain the digest and upload/cost disclosure. Show the destination (`api.replicate.com`), model and billing note, then ask for approval before repeating with the exact digest. This uploads the image to Replicate and incurs vendor charges. Do not combine API models with `--remote` or an explicit local `--backend`; do not treat hosted models as downloadable local weights. File results stay on disk unless `--store --session` is given.
-
-The shipped default is `birefnet-lite` (MIT, BiRefNet_lite ONNX export, 1024x1024 input). It keeps soft edges on hair and fur for both illustrations and photographs. Non-commercial weights are deliberately not in the catalog: do not add one, and do not describe a CC BY-NC model as a drop-in default. `--tile` splits large images (`0` means one pass), `--overlap` keeps tile seams out of hair edges, `--feather` blurs the alpha and `--edge-shift` moves the apparent boundary; leave both at `0` unless the user asks for a softer or tighter edge.
-
-`sticker_outline` and `background_blur` require an alpha channel, so they fail on an ordinary RGB artifact. That is what `matte` fixes. Never present a matte as a quality guarantee: thin strands, glass and semi-transparent material can be judged wrong, and a bad matte leaves background colour on the edge.
+- Local runs need the `ai-onnx` runtime and weights: preview/explicitly authorize with `matting install --model NAME --accept` (runtime + weights) or `matting fetch NAME --accept` (weights only). `matting doctor` proves a local backend with one real inference and downloads nothing.
+- Hosted models: first run without `--accept-api` to get the digest and upload/cost disclosure (destination `api.replicate.com`, charges apply); show it, ask, then repeat the identical command with `--accept-api DIGEST`. Token comes from `REPLICATE_API_TOKEN`; never print it. Do not mix API models with `--remote` or an explicit local `--backend`. File results stay files unless `--store --session` is given.
+- The shipped default is `birefnet-lite` (MIT, BiRefNet_lite export, 1024×1024): soft edges on hair/fur for photos and illustration. Non-commercial weights are deliberately absent from the catalog; never present them as drop-in defaults. `--tile 0` = one pass, `--overlap` hides seams, `--feather`/`--edge-shift` soften/tighten the edge — leave at 0 unless asked.
+- Remote matting follows the same digest flow as remote watermark work below (first submission returns `approval_required` with `data.job_digest`; rerun identical with `--accept-remote DIGEST`). The worker image must report `capabilities.matte` true in `/v1/meta`; otherwise rebuild with `IMAGEN_MATTING=1` / `deploy build --matting-runtime gpu`.
+- GPU is not automatically faster: weights cross the PCIe bus per tile, so small images on small cards can lose to CPU. Measure with `matting doctor` before claiming a speedup. Under ~8 GB VRAM, BiRefNet-lite at 1024×1024 fails as a backend memory error, not a crash.
+- Never guarantee a matte: thin strands, glass, and translucency can be judged wrong and leave background colour on the edge.
 
 ## Watermark inspection and removal
 
-Watermark work reads a published artifact and always writes a new artifact; the source stays untouched. Start with the read-only checks and report what they actually found instead of assuming a mark exists.
+Watermark work reads a published artifact and writes a new artifact (or, for directory batches, new plain files). Start read-only and report what checks actually found; never assume a mark exists.
 
 ```bash
 imagen watermark status --agent
 imagen watermark identify ARTIFACT_ID --agent
 imagen watermark metadata ARTIFACT_ID --agent
+imagen watermark metadata ARTIFACT_ID --remove --agent
 imagen watermark classify ARTIFACT_ID --agent
 imagen watermark classify ARTIFACT_ID --source --agent
-imagen watermark metadata ARTIFACT_ID --remove --agent
-imagen watermark visible ARTIFACT_ID --agent
+imagen watermark visible ARTIFACT_ID --remote worker --agent
 imagen watermark visible ARTIFACT_ID --backend lama --mark NAME --agent
 imagen watermark erase ARTIFACT_ID --region 1640,1930,400,100 --agent
 imagen watermark invisible ARTIFACT_ID --pipeline sdxl-zimage --agent
 imagen watermark all ARTIFACT_ID --pipeline sdxl-zimage --agent
+imagen watermark resample ARTIFACT_ID --agent
 ```
 
-`identify` and `metadata` without `--remove` publish nothing. `classify` is also read-only: by default it classifies a photo from pixels; with `--source` it classifies the likely source pipeline. Neither is provenance and neither detects SynthID. `metadata --remove` strips AI metadata (C2PA, EXIF, XMP, IPTC, PNG text) into a copy. `visible` removes registered visible marks with a CPU backend (`cv2`, `migan`, `lama`); `--mark NAME` targets one registered mark and `--sensitivity strict` keeps the high-precision gate. `erase` inpaints every `--region x,y,width,height` box, for marks the registry does not cover; boxes must lie inside the image. `invisible` regenerates pixels through an image model to disrupt invisible watermarks such as SynthID-class marks. `all` runs visible, invisible, and metadata removal in order and skips the invisible stage when there is no signal or no GPU. No local SynthID pixel detector exists, so never claim a hidden mark was verified as gone. Regeneration changes detail and lowers fidelity; never describe it as lossless, guaranteed, or a quality improvement. Metadata removal is not pixel-level watermark removal.
+- `identify`, `metadata` (without `--remove`), and `classify` publish nothing. `classify` judges pixels by default; `--source` judges the likely source pipeline. Neither is provenance; neither detects SynthID.
+- `metadata --remove` strips AI metadata (C2PA, EXIF, XMP, IPTC, PNG text) into a copy — that is not pixel-level removal.
+- `visible` removes registered marks on CPU backends (`cv2`, `migan`, `lama`); `--mark NAME` targets one mark; `--sensitivity strict` keeps the high-precision gate. It also accepts `--remote worker` with the same digest flow as other remote watermark work. `erase` inpaints the `--region` boxes for marks the registry does not cover; each region is repeatable (`--region x,y,width,height`, boxes must lie inside the image), backends are `cv2`/`migan`/`lama`, and `--inpaint-method telea|ns` plus `--dilate N` tune the fill.
+- `invisible` regenerates pixels through an image model to disrupt invisible marks such as SynthID-class marks. There is no local SynthID pixel detector, so never claim a hidden mark is verified gone. Regeneration changes detail and lowers fidelity; never call it lossless or an improvement.
+- `all` runs visible → invisible → metadata in order, skipping the invisible stage when there is no signal or no GPU.
+- `resample` downsamples and reconstructs with a super-resolution model. Local-only, no `--remote`, no raiw environment, always reports `verified: false`. Fetch weights explicitly first; never substitute resizing.
 
-`watermark resample` downsamples and reconstructs pixels with a super-resolution model. It is local-only, accepts no `--remote`, needs no isolated raiw environment, and always reports `verified: false`. It does not prove watermark removal. Fetch the chosen weights explicitly with `imagen superres fetch --model NAME --accept`; do not substitute resizing for model inference.
-
-`invisible` and `all` need a GPU and the isolated `remove-ai-watermarks` environment. `watermark status` reports readiness, version, capabilities, and the memory cap; `watermark setup` previews and `--accept` creates the environment. Add the extras the task needs: `--extras visible` for registered visible marks, `--extras visible,qwen-zimage` for invisible or `all`, `--extras visible,classify,source-classify` for classification, and `--extras visible,video,diffusion` for video. `watermark update --accept` builds and probes a new environment before switching, keeping the old one on failure. Each pipeline carries its own license: state it, then pass `--accept-license` only after the user confirms that pipeline. The default is `sdxl-zimage`, the smallest stack; the shared Z-Image face stage loads only when a face is detected. A run estimated above the memory cap returns `approval_required` with `data.budget.digest`; repeat the identical command with `--budget-approval DIGEST`. Use `--tile`, `--tile-size`, `--tile-overlap`, `--cpu-offload`, `--force`, `--strength`, `--seed`, `--humanize`, `--unsharp`, `--controlnet-conditioning-scale`, `--adaptive-polish`, `--text-manifest`, `--fidelity-anchor`, and `--max-resolution` only when the source or hardware needs them, and `--max-seconds` to bound the run.
+GPU pipelines (`invisible`, `all`) need the isolated `remove-ai-watermarks` environment: `watermark status` reports readiness/version/capabilities/memory cap; `watermark setup` previews, `--accept` creates it. Choose extras by need — `--extras visible`; `visible,qwen-zimage` for `invisible`/`all`; `visible,classify,source-classify` for classification; `visible,video,diffusion` for video. `watermark update --accept` builds and probes a new environment before switching. Each pipeline has its own license: state it, then pass `--accept-license` only after the user confirms that pipeline. Default pipeline `sdxl-zimage` is the smallest stack; the shared Z-Image face stage loads only when a face is detected. Over the memory cap, the run returns `approval_required` with `data.budget.digest` — rerun identical with `--budget-approval DIGEST`. Use `--tile`, `--tile-size`, `--tile-overlap`, `--cpu-offload`, `--force`, `--strength`, `--seed`, `--humanize`, `--unsharp`, `--controlnet-conditioning-scale`, `--adaptive-polish`, `--text-manifest`, `--fidelity-anchor`, `--max-resolution`, `--max-seconds` only when the task needs them.
 
 ## Video watermarks
 
-Videos are imported with `session import-image`; `ffmpeg` and `ffprobe` must be on `PATH`. Video operations always publish a new artifact except `video visible`, which writes nothing when no stable mark matches.
+`ffmpeg`/`ffprobe` must be on PATH. Videos enter the workspace with `session import-image`.
 
 ```bash
 imagen session import-image SESSION_ID clip.mp4 --agent
@@ -125,7 +132,9 @@ imagen watermark video all ARTIFACT_ID --agent
 imagen watermark video invisible ARTIFACT_ID --noise-std 0.15 --agent
 ```
 
-`video identify` is read-only. `video metadata --remove` remuxes with stream copy and does not transcode. `video visible` requires a mark that repeats at a stable position across adjacent frames; a miss publishes nothing, so do not claim cleanup. `video all` always writes an output and can add lossy VAE regeneration with `--include-invisible`. `video invisible` shares one noise field across frames, changes resolution, frame rate, and detail, and cannot certify SynthID removal; the audio watermark stays unverified.
+- `video identify` is read-only. `video metadata --remove` remuxes with stream copy (no transcode).
+- `video visible` needs a mark repeating at a stable position across adjacent frames; a miss publishes nothing — do not claim cleanup.
+- `video all` always writes an output and may add lossy VAE regeneration with `--include-invisible`. `video invisible` shares one noise field across frames and changes resolution/frame rate/detail; it cannot certify SynthID removal, and the audio watermark stays unverified.
 
 ## Directory batches
 
@@ -135,114 +144,89 @@ imagen watermark batch ./images --mode all --accept-license --to ./images_clean 
 imagen watermark video batch ./videos --mode all --to ./videos_clean --agent
 ```
 
-Image modes are `visible`, `metadata`, `all`, `invisible`; video modes are `all`, `visible`, `metadata`. The output directory must be outside the source and empty; existing files are never replaced. A per-file failure appears in `data.report.errors` and does not stop the batch. Batches write plain files, not managed artifacts, so they create no session or artifact records and no per-run budget digest; image `all` and `invisible` still require `--accept-license`. Report the counts and every error from the report rather than claiming a clean directory.
+Image modes: `visible`, `metadata`, `all`, `invisible`. Video modes: `all`, `visible`, `metadata`. Output directory must be outside the source and empty; existing files are never replaced. Batches write plain files: no session/artifact records and no budget digest per run; image `all`/`invisible` still need `--accept-license`. Report counts and every error in `data.report.errors`; a per-file failure does not stop the batch.
 
-## Remote GPU endpoints
+## Remote GPU endpoints (Modal / Salad workers)
 
-Watermark work can run on a registered remote worker instead of the local GPU. Register an endpoint only when the user authorized that endpoint and supplied a credential reference; never read, print, or embed the credential itself.
-
-The repository ships one worker image with two deployment targets: `deploy/modal_app.py` for Modal and `deploy/salad/` for SaladCloud. They are not packaged in the wheel, so deploy from a clone and follow `deploy/README.md` (Modal secret, GPU sizing, verification) and `deploy/salad/README.md` (queue mode). Salad's Container Gateway additionally requires `--gateway-credential-ref env:SALAD_API_KEY`; the worker's own bearer token stays in `--credential-ref`. Publishing an image or creating cloud resources is outward-facing: do it only after explicit authorization.
+Register an endpoint only with user authorization and a credential reference (`env:NAME`); never read, print, or embed the credential. The worker ships in the repo but not in the wheel — deploy from a clone following `deploy/README.md` (Modal) and `deploy/salad/README.md` (Salad queue mode). Salad Container Gateway also needs `--gateway-credential-ref env:SALAD_API_KEY`; the worker bearer stays in `--credential-ref`.
 
 ```bash
 .venv/bin/modal deploy deploy/modal_app.py
 imagen remote add modal --endpoint https://WORKSPACE--imagen-worker-web.modal.run --credential-ref env:IMAGEN_WORKER_TOKEN --agent
 imagen remote add salad --endpoint https://GROUP.salad.cloud --credential-ref env:IMAGEN_WORKER_TOKEN --gateway-credential-ref env:SALAD_API_KEY --agent
-```
-
-```bash
-imagen remote add worker --endpoint https://worker.example --credential-ref env:WORKER_TOKEN --agent
 imagen remote list --agent
 imagen remote status worker --agent
 imagen remote jobs list --agent
-imagen remote job get REMOTE_JOB_ID --agent
+imagen remote job get rmt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --agent
 ```
 
-`remote add` probes `/v1/meta` and stores nothing if the probe fails. The first `watermark ... --remote worker` submission returns `approval_required` with `data.job_digest` because it uploads the image; show the digest and the destination, ask for authorization, then rerun the identical command with `--accept-remote DIGEST`. The returned artifact records the provider, GPU, worker digest, and remote status in its origin manifest.
+- `remote add` probes `/v1/meta` and stores nothing if the probe fails.
+- First remote submission of a job that uploads the image (watermark or matting) returns `approval_required` with `data.job_digest`. Show the digest and destination, ask for authorization, then rerun the identical command with `--accept-remote DIGEST`.
 
 ```bash
 imagen watermark invisible ARTIFACT_ID --remote worker --pipeline sdxl-zimage --accept-license --agent
-imagen remote job resume REMOTE_JOB_ID --agent
-imagen remote job retry-interrupted REMOTE_JOB_ID --agent
-imagen remote job cancel REMOTE_JOB_ID --agent
+imagen remote job resume rmt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --agent
+imagen remote job retry-interrupted rmt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --agent
+imagen remote job cancel rmt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --agent
 ```
 
-`remote job resume` re-reads a queued, running, or succeeded job and fetches its output; `remote job retry-interrupted` reuses the same digest only for an interrupted job; `remote job cancel` records the worker's answer. On `unknown` or `accepted_maybe`, stop and inspect the recorded job; do not resubmit, and do not open a new session to route around uncertainty. A sync endpoint answers inline within its own short limit; a queue or shared-volume endpoint is polled for up to `--max-seconds`. Create signing or gateway credentials outside Imagen and reference them only as `env:`, `keyring:`, or `private:`.
+- `resume` re-reads a queued/running/succeeded job and fetches its output; `retry-interrupted` reuses the same digest for an interrupted job only; `cancel` records the worker's answer. A sync endpoint must answer inline within its short limit; a queue/shared-volume endpoint is polled up to `--max-seconds`.
+- The returned artifact records provider, GPU, worker digest, and remote status in its origin manifest.
+- Publishing an image or creating cloud resources is outward-facing: only after explicit authorization.
 
 ## Deploying and updating the worker
 
-These commands manage the cloud side only; they never run a paid generation request. `deploy status` is read-only. `deploy update` and `deploy build` print a plan and return `approval_required` until the same command is rerun with `--accept`. Credentials accept `env:NAME` or `private:NAME`; values are never printed.
+These commands manage cloud state only; they never run a paid generation request. `deploy status` is read-only. `deploy update`/`build` print a plan and return `approval_required` until rerun identical with `--accept` (plus `--yes` where the example shows it). Credentials accept `env:NAME` or `private:NAME`; values are never printed. Replace each `TAG` with the actual worker image version (for example `0.1.20`) that you built and pushed.
 
 ```bash
 imagen deploy secret set --name salad-api-key --key-file PATH --agent
 imagen deploy status --vendor salad --name imagen-worker-3090 \
-  --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN --salad-org ORGANIZATION --salad-project PROJECT --agent
+  --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN \
+  --salad-org ORGANIZATION --salad-project PROJECT --agent
 imagen deploy update --vendor salad --name imagen-worker-3090 \
   --image ghcr.io/nekoccn/imagen-worker:0.1.20 \
-  --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN --salad-org ORGANIZATION --salad-project PROJECT \
-  --accept --agent
-imagen deploy update --vendor salad --name imagen-qwen-3090-low \
-  --rename imagen-worker-3090 --image ghcr.io/nekoccn/imagen-worker:0.1.20 \
-  --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN --salad-org ORGANIZATION --salad-project PROJECT \
-  --accept --yes --agent
+  --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN \
+  --salad-org ORGANIZATION --salad-project PROJECT --accept --agent
+imagen deploy update --vendor salad --name imagen-qwen-3090-low --rename imagen-worker-3090 \
+  --image ghcr.io/nekoccn/imagen-worker:0.1.20 \
+  --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN \
+  --salad-org ORGANIZATION --salad-project PROJECT --accept --yes --agent
 imagen deploy update --vendor modal --image ghcr.io/nekoccn/imagen-worker:0.1.20 \
-  --modal-token-id-ref env:MODAL_TOKEN_ID \
-  --modal-token-secret-ref env:MODAL_TOKEN_SECRET --accept --agent
-imagen deploy build --tag 0.1.20 --image ghcr.io/nekoccn/imagen-worker:0.1.20 \
-  --accept --agent
+  --modal-token-id-ref env:MODAL_TOKEN_ID --modal-token-secret-ref env:MODAL_TOKEN_SECRET --accept --agent
+imagen deploy build --tag 0.1.20 --image ghcr.io/nekoccn/imagen-worker:0.1.20 --accept --agent
 imagen deploy build --tag 0.1.20 --image ghcr.io/nekoccn/imagen-worker-queue:0.1.20 \
   --image-target salad-queue --base-image ghcr.io/nekoccn/imagen-worker:0.1.20 \
   --salad-queue-worker-url-ref env:SALAD_QUEUE_WORKER_URL --accept --agent
 imagen deploy build --tag 0.1.20 --image ghcr.io/priv/worker:0.1.20 --push \
-  --registry-user-ref env:REGISTRY_USER --registry-password-ref private:registry-password \
-  --accept --agent
+  --registry-user-ref env:REGISTRY_USER --registry-password-ref private:registry-password --accept --agent
 imagen deploy remove --vendor salad --name imagen-worker-3090 \
   --salad-key-ref env:SALAD_API_KEY --salad-org ORGANIZATION --salad-project PROJECT --accept --yes --agent
 imagen deploy remove --vendor modal --modal-token-id-ref env:MODAL_TOKEN_ID \
   --modal-token-secret-ref env:MODAL_TOKEN_SECRET --accept --yes --agent
 ```
 
-`deploy update` on Salad replaces the image in place and waits for `/readyz`. Renaming is create-then-delete: the new group must answer `/readyz` before `--yes` authorizes deleting the old one; any failure keeps the old group. Modal app names are fixed, so `--name` and `--rename` apply to Salad only. `deploy status` reports image, state, `/readyz`, `/healthz`, worker metadata, the matching registered remote, and drift warnings such as `healthz_not_ok_readyz_ok`, `shared_volume_on_salad`, and `version_drift`. A Salad 503 on `/healthz` while `/readyz` is 200 is a gateway or readiness symptom, not proof the worker is down.
+- Salad `deploy update` sends a JSON merge patch (a `PUT` answers 405), starts a stopped group before waiting, and waits on `/readyz`. Renaming is create-then-delete: the new group must answer `/readyz` before `--yes` authorizes deleting the old one; any failure keeps the old group. Modal app names are fixed, so `--name`/`--rename` are Salad-only.
+- `deploy status` reports image, state, `/readyz`, `/healthz`, worker metadata, the matching registered remote, and drift warnings (`healthz_not_ok_readyz_ok`, `shared_volume_on_salad`, `version_drift`). Salad 503 on `/healthz` with `/readyz` 200 is a gateway/readiness symptom, not proof the worker is down. Probes send `Salad-Api-Key` when gateway auth is enabled; without it every probe is 403 and the wait can only time out.
+- `deploy build` runs Docker from a repository checkout and requires `--accept`; it is never part of `deploy update`, and it installs the checkout, not the PyPI release. `--image-target worker` builds the base image; `--image-target salad-queue` builds the queue image on top and needs `--salad-queue-worker-url-ref` because the vendor binary is not redistributable. `--matting-runtime gpu` adds CUDA plus pip CUDA/cuDNN wheels; the default `cpu` keeps the image small and still serves a GPU host. A push needs both registry refs; the password reaches `docker login` on stdin and is redacted from errors. Pushed images get their manifest rewritten to the OCI layer media type — Docker's legacy builder mixes Docker/OCI labels and Modal refuses that mixture with `unsupported mediatype`, so a successful push can still fail to deploy without the rewrite.
+- `deploy remove` is the only command that deletes cloud state and needs both `--accept` and `--yes`. Salad delete fails on a mistyped name instead of reporting success; Modal runs the verified `modal app stop` (containers end, app stays deployable). A registered remote pointing at a removed group keeps failing until re-registered or removed.
 
-`deploy build` runs Docker from a repository checkout and requires `--accept`; it is never part of `deploy update`. It installs the checkout, not the PyPI release, so an unreleased operation is present in the image. `--image-target worker` builds the base image and `--image-target salad-queue` builds the Salad queue image on top of it; the queue image needs `--salad-queue-worker-url-ref` because the vendor binary is not redistributable, so it is never baked in from a public URL. `--matting-runtime gpu` installs the CUDA build plus the pip CUDA/cuDNN wheels; the default `cpu` keeps the image small and still serves a GPU host. Pushing a private image needs both `--registry-user-ref` and `--registry-password-ref`; the password reaches `docker login` on stdin and is redacted from any error output. A push also rewrites the manifest to the OCI layer media type, because Docker's legacy builder mixes Docker and OCI labels and Modal refuses that mixture with `unsupported mediatype`.
+## Local jobs: progress, cancellation, recovery
 
-`deploy update` on Salad sends a JSON merge patch, not a `PUT`; `PUT` answers 405 on that path. A merge patch never resumes a stopped group, so the command starts it first and only then waits for readiness. `deploy status` and the readiness wait send `Salad-Api-Key` when the group has gateway auth enabled; without it every probe returns 403 and the wait can only time out.
-
-A pushed image has its manifest rewritten to the OCI layer media type. Docker's legacy builder mixes Docker and OCI labels, and Modal refuses that mixture with `unsupported mediatype`, so a build that pushes successfully can still fail to deploy without this rewrite.
-
-`deploy remove` is the only command that deletes cloud state and it needs both `--accept` and `--yes`. On Salad it checks the group exists, then issues the delete; a mistyped name fails instead of reporting success. On Modal it runs the verified `modal app stop`, which terminates running containers and leaves the app deployable again. A registered remote pointing at a removed group keeps failing until you re-register or remove it.
-
-## Remote matting
-
-Matting runs on a registered worker exactly like the watermark operations, including the digest approval. The worker image must have been built with matting enabled; `matting doctor` proves the local runtime, and `/v1/meta` reports `capabilities.matte` for a worker.
-
-```bash
-imagen matting run ARTIFACT_ID --remote worker --agent
-imagen matting run ARTIFACT_ID --remote worker --accept-remote DIGEST --agent
-```
-
-A worker whose `capabilities.matte` is false cannot run the job; rebuild the image with `IMAGEN_MATTING=1` rather than retrying. Build a GPU image with `deploy build --matting-runtime gpu`; the default `cpu` runtime keeps the image small.
-
-A GPU worker is not automatically faster. Weights and activations cross the PCIe bus per tile, so a small image on a small card can be slower than the CPU; measure with `matting doctor` before claiming a speedup, and never present a GPU result as faster without a measurement. A card with less than roughly 8 GB also cannot hold BiRefNet-lite at 1024x1024 and fails with an out-of-memory error, which the CLI reports as a backend memory failure rather than a crash.
-
-## Local jobs, progress, and cancellation
-
-`transform` and `superres run` block by default; `--wait` makes that choice explicit. The processing deadline scales with image size and the selected operators, and model pipelines get a longer one; `--timeout` fixes it for that run and `--timeout 0` disables it. Agents have the same controls as users: `--timeout`, `--budget-approval DIGEST`, `IMAGEN_POSTPROCESS_TIMEOUT`, and `IMAGEN_POSTPROCESS_MEMORY_MB` (MiB, `0` removes the cap), with the same values storable in `config.json` as `postprocess_timeout_seconds` and `postprocess_memory_mb`. A run estimated above the memory cap returns `approval_required` with `data.budget.digest`; rerun the same command with `--budget-approval DIGEST`, or answer `y` to the interactive prompt. Choose the user's model and artifact before using the command below.
+`transform`/`superres run` block by default; `--wait` makes that explicit, and `--wait`/`--async` are mutually exclusive. Deadlines scale with image size and operators (longer for model pipelines); `--timeout 0` disables. Same controls for agents: `--timeout`, `--budget-approval DIGEST`, `IMAGEN_POSTPROCESS_TIMEOUT`, `IMAGEN_POSTPROCESS_MEMORY_MB` (MiB, `0` removes the cap), or `config.json` `postprocess_timeout_seconds` / `postprocess_memory_mb`. Over the memory cap the run returns `approval_required` with `data.budget.digest`; rerun identical with `--budget-approval DIGEST` (interactive users answer `y`).
 
 ```bash
 imagen superres run ARTIFACT_ID --model USER_SELECTED_MODEL --async --agent
 imagen job get JOB_ID --agent
 imagen job wait JOB_ID --timeout 900 --agent
 imagen job cancel JOB_ID --scope local --agent
+imagen job reconcile JOB_ID --agent
 imagen session show SESSION_ID --agent
 ```
 
-For `--async`, a running worker is required and the accepted result contains `data.job.id`; it is not completed inference. Inspect `worker status` first. Starting a worker also dispatches queued paid generation requests, so `worker start` needs explicit authorization for that queue. Do not start one automatically to make a local command work. `--wait` and `--async` are mutually exclusive.
-
-Human terminal output shows a progress bar on stderr. `--output json` returns one result; `--output jsonl` streams `started`, `progress`, and one `terminal` event. Ordinary pipelines count steps and models count completed tiles; loading, encoding, and saving may have no percentage. `job get` exposes the latest progress in `data.job.progress`; `job wait` observes updates. Its timeout stops waiting, not processing. Local cancellation stops a queued/running local job and does not publish partial images.
-
-After a disk-publication failure or a crashed executor, inspect `job get`, then use `job reconcile JOB_ID --agent` to recover existing staging bytes. It does not recompute or retry inference. Canceled tasks remain canceled. A live executor must finish or stop before reconciliation; a crash before any result was staged has no recoverable output.
-
-The human TUI uses `u` for the model workbench and `s` for runtime/weight management. The model workbench lists real catalog entries, previews only the original, and provides backend, tile, overlap, timeout (0 disables the deadline), and foreground/background controls. Downloads and per-run license confirmation are separate user actions. Closing the model page during a download does not cancel it; local processing has its own cancellation action. Agents use the CLI, not simulated TUI keys.
+- `--async` needs a running worker (check `worker status` first); the accepted result's `data.job.id` is a queued job, not completed inference. `worker start` also dispatches queued paid generation, so it needs explicit authorization for that queue — never start a worker just to make a local command work.
+- Human output shows a progress bar on stderr; `--output json` returns one result, `--output jsonl` streams `started`/`progress`/`terminal`. `job wait` timeout stops waiting, not processing. Local cancellation stops queued/running work and publishes no partial image.
+- After a publication failure or crashed executor, `job reconcile` recovers already-staged bytes; it never recomputes. A live executor must finish or stop first. Canceled tasks stay canceled; a crash before staging has nothing to recover.
+- TUI: `u` opens the model workbench, `s` manages runtimes/weights. Downloads and per-run license confirmations are separate actions; closing the page during a download does not cancel it. Agents use the CLI, not simulated TUI keys.
 
 ## Reclaim disk space
 
@@ -253,4 +237,4 @@ imagen asset gc --dry-run --agent
 imagen asset gc --plan DIGEST --yes --agent
 ```
 
-Present the candidate list and obtain approval before deleting. Use the digest returned by the current dry run; never invent it. Exported ZIPs are unaffected. Artifacts referenced by undeleted sessions are not garbage-collected. Never broaden cleanup to unrelated files.
+Present the candidate list and get approval before deleting. Use the digest from the current dry run; never invent one. Exported ZIPs are unaffected; artifacts referenced by undeleted sessions are not collected. Never broaden cleanup to unrelated files.

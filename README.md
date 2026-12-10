@@ -34,7 +34,7 @@ Help, errors, and TUI text support English and Simplified Chinese. JSON keys, st
 
 ## What's new
 
-The current release is [v0.1.30](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.30).
+The current release is [v0.1.31](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.31).
 
 - **Interactive setup:** start with `imagen`, choose an image workspace or open the workbench and Skills manager.
 - **Consistent Skills maintenance:** install, status, update, and uninstall share scope, agent, and subset choices, with review and protected local edits.

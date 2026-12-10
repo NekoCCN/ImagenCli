@@ -1,18 +1,14 @@
 ---
 name: imagen
-version: 1.4.2
-description: Use when configuring image endpoints or models, generating or editing images, or managing image tasks with the Imagen CLI.
+version: 1.5.0
+description: Use when configuring image endpoints or models, generating or editing images, managing image tasks, or maintaining the bundled Imagen skills with the Imagen CLI.
 ---
 
-# Imagen CLI
+# Imagen CLI: generate and edit with configured providers
 
-Use Imagen's CLI to work with configured image providers and a persistent local workspace. Local storage does not mean generation runs locally.
+Use Imagen's CLI with configured image providers and a persistent local workspace. Local storage does not mean generation runs locally. Explain choices, approvals, errors, and results in the user's language; keep commands, flags, JSON keys, status values, profile/model IDs, and the user's prompt language unchanged.
 
-## Communication
-
-Explain choices, approvals, errors, and results in the user's language. Keep commands, flags, JSON keys, status values, profile IDs, and model IDs unchanged. Preserve the user's prompt language unless they request translation. This English guide does not require English user-facing replies.
-
-## Discover first
+## Discover before acting
 
 ```bash
 imagen help --agent
@@ -20,58 +16,76 @@ imagen schema generate
 imagen profile list --agent
 ```
 
-Use the installed version's help and schema; do not guess flags. For machine calls, use `--agent` or `--output json` and check the exit code plus `ok/status/data/error`. Ask the user to choose when profiles or models are missing or ambiguous. Never print credentials or inspect secret files to discover a key.
+Use the installed version's help and schema; never guess flags. For machine calls use `--agent` or `--output json` and check exit code plus `ok/status/data/error`. Ask the user when profiles or models are missing or ambiguous. Never print credentials or inspect secret files to find a key.
 
-## Skill maintenance
+## Generate and edit (approval flow)
 
-Humans can run `imagen skills` (or a bare Skills subcommand) for scope, agent and skill selection, review, and explicit override confirmation. Agents and scripts must name a subcommand and use `--agent` or `--no-interactive` with explicit scope and targets; do not drive the human wizard.
+1. Confirm prompt, inputs, profile, model, and count. Say where inputs will be sent.
+2. Create or reuse the session (`session create` / `session list`). `generate`/`edit` freezes a plan from a JSON file; it sends no creation request. Required fields: `schema_version` (1), `operation` (`generate` or `edit`; use `edit` when `inputs` or `mask` is set), `session`, `prompt`. Optional: `profile`, `model`, `inputs`, `mask`, `count`, `size`, `aspect_ratio`, `image_size`, `provider_params`, `references`, `reference_options`. Reference inputs are strings: `file:<path>` for a local file or `artifact:art_<32 hex>` for a stored artifact; `mask` follows the same pattern.
 
-Use the same explicit target and scope throughout: `imagen skills install imagen --target codex --scope project --agent`, then `imagen skills list imagen --target codex --scope project --agent` and `imagen skills update imagen --target codex --scope project --agent`. Use `--scope global` for user-wide copies. Update reads bundled content from the installed CLI; upgrade the CLI separately to obtain newer skills. A missing copy needs install. Inspect conflicts before considering `--force`; never overwrite local edits without authorization. Unmanaged directories are never taken over.
+```bash
+imagen generate --input-json request.json --agent
+imagen edit --input-json request.json --agent
+imagen generate --input-json child.json --dry-run --agent
+```
 
-## Providers and models
+`--dry-run` prints the normalized plan without freezing or sending anything. A normal call returns plan details including `data.plan.id` (`pln_<32 hex>`) and `data.plan.digest`.
 
-- OpenAI-compatible Images (`openai` / `images`) is the primary setup. Gemini native (`gemini` / `generate_content`) is optional. A model name or catalog schema does not select the generation protocol.
-- Prefer the user's selected profile and catalog model. If discovery fails, accept a user-supplied ID; do not silently switch provider, endpoint, or model.
-- `profile set PROFILE --models-path PATH` configures a same-origin catalog path independently of the generation URL. New profiles default to `/v1/models`; Google's native catalog needs `/v1beta/models`. Omitting the option when updating preserves the existing setting.
-- Every `models refresh` contacts the endpoint and requires network authorization. Adding `--send-credential` also sends the configured credential and requires approval for that disclosure. Without the flag, discovery sends no credential. A catalog entry is not capability or availability evidence. Do not probe alternate paths automatically.
-- Agents use the CLI. The human TUI uses selectors with custom text fallbacks; both share validation and execution logic.
+3. Present the plan's scope, destination, and any cost information. `approval_required` is pending approval — not failure, not success. A `null` cost is unknown, not free.
+4. Only after explicit authorization for this request, approve then execute. `plan approve` takes the plan id as its only positional argument; the digest is a flag, repeated verbatim:
 
-See [workflows](references/workflows.md) for configuration and request examples.
+```bash
+imagen plan approve PLAN_ID --digest DIGEST --agent
+imagen plan execute PLAN_ID --agent
+imagen plan show PLAN_ID --agent
+```
 
-## Request geometry
+5. Read real artifact IDs/paths from the result and open the output (`asset open`) to verify it.
 
-Choose fields from the selected profile's `provider` / `family`, not the model's display name:
+`--async` and `batch submit` queue or execute paid requests; they need authorization for that scope, not just permission to plan.
+
+Geometry comes from the selected profile's `provider`/`family`, never the model's display name:
 
 | Route | Top-level fields | Count per request |
 |---|---|---|
 | `openai` / `images` | `size`: pixels (`WIDTHxHEIGHT`) or `auto` | 1–10 |
-| `gemini` / `generate_content` | `aspect_ratio`: e.g. `16:9`; `image_size`: model-supported tier with uppercase `K` | 1 |
+| `gemini` / `generate_content` | `aspect_ratio` (e.g. `16:9`); `image_size` (model tier, uppercase `K`) | 1 |
 
-These are the only routes this build dispatches; other configured routes are refused with `unsupported_capability` before approval. OpenAI rejects `aspect_ratio` / `image_size`; Gemini rejects `size`. Omit unspecified geometry fields rather than sending empty strings, `null`, or a universal `1024x1024` default.
+These are the only routes this build dispatches; others are refused with `unsupported_capability` before approval. OpenAI rejects `aspect_ratio`/`image_size`; Gemini rejects `size`. Omit unspecified fields — no empty strings, `null`, or universal `1024x1024`. Keep `count`/geometry at top level; OpenAI options such as `quality` go in `provider_params`. The generic schema count maximum is not the route limit. Model-specific limits and an offline example: [workflows](references/workflows.md#geometry-and-model-limits).
 
-Keep `count`, `size`, `aspect_ratio`, and `image_size` at the request's top level. OpenAI options such as `quality` belong in `provider_params`. Model-specific limits and an offline JSON example are in [workflows](references/workflows.md#geometry-and-model-limits). The generic schema's count maximum is not the route's limit.
+For `unknown`, `outcome_unknown`, or `accepted_maybe=true`: stop creating, inspect `job get`/`job reconcile` facts, and never regenerate or open a new session to bypass uncertainty.
 
-## Generate and edit
+## Providers and models
 
-1. Confirm prompt, inputs, profile, model, and count. Explain where inputs will be sent.
-2. Create or reuse the selected session. `generate` or `edit` freezes a plan without sending a creation request.
-3. Present the plan's scope, destination, and available cost information. `approval_required` is pending approval, not failure or generation success.
-4. Only after explicit authorization for this request, call `plan approve` and `plan execute`.
-5. Read actual artifact IDs and paths from the result. Open the output with `asset open`. A `null` cost is unknown, not free.
+- OpenAI-compatible Images (`openai`/`images`) is the primary setup; Gemini native (`gemini`/`generate_content`) is optional. A model name or catalog schema does not select the protocol.
+- Prefer the user's selected profile and catalog model. If discovery fails, accept a user-supplied ID; never silently switch provider, endpoint, or model.
+- `profile set PROFILE --models-path PATH` configures an independent same-origin catalog path. New profiles default to `/v1/models`; Google's native catalog needs `/v1beta/models`. Omitting it on update preserves the setting.
+- `models refresh` contacts the endpoint and needs network authorization. `--send-credential` additionally discloses the configured credential and needs its own approval. A catalog entry is not capability or availability evidence; do not probe alternate paths automatically.
+- Agents use the CLI. The TUI uses selectors with text fallbacks; both share validation and execution.
 
-`--async` and `batch submit` can queue or execute paid requests; they require authorization for that scope, not just permission to plan.
+Configuration examples: [workflows](references/workflows.md). NovelAI-compatible work: read [novelai](references/novelai.md) first.
 
-## Unknown outcomes
+## Maintaining these skills
 
-For `unknown`, `outcome_unknown`, or `accepted_maybe=true`, stop creation and inspect local `job get` / `job reconcile` facts. Do not regenerate or create a new session to bypass uncertainty.
+Humans run `imagen skills` (or a bare subcommand) for interactive scope/agent/skill selection with review and explicit override confirmation. Agents and scripts must name a subcommand and pass `--agent` or `--no-interactive` with explicit scope and targets; do not drive the human wizard.
 
-## Related tasks
+```bash
+imagen skills install imagen --target codex --scope project --agent
+imagen skills list --target codex --scope project --agent
+imagen skills update imagen --target codex --scope project --agent
+imagen skills uninstall imagen --target codex --scope project --agent
+```
 
-Use `imagen-assets` for sessions, artifacts, transforms, exports, upscaling, watermarks on images or video, remote GPU workers (including the shipped Modal and Salad deploy assets), and local directory batches; use `imagen-batch` for multiple paid provider requests. Postprocessing is experimental and creates new artifacts. Never overwrite originals. Weight downloads, inference dependency installs, deletion, and forced overwrites require explicit approval. Local processing exposes the same controls to agents and users (`--timeout`, `IMAGEN_POSTPROCESS_TIMEOUT`, `IMAGEN_POSTPROCESS_MEMORY_MB`); use them when a run needs more time or memory.
+`--target` is repeatable; use `all` for every agent supporting the scope. Without `--target`, non-interactive calls default to `universal` only. With no `--scope`, `list` reports both `project` and `global`; the mutating commands default to `project`. `list` data is `data.skills[]` with `name`, `version` (bundled), and per-scope maps `installed`/`installed_version`/`update_available` — keyed by scope name, or by agent name when `--target` is given. `install` returns `conflict` with `data.existing[]` (`name`/`path`/`agent`/`reason`: `exists` = a managed copy is present, `unmanaged` = a directory Imagen did not write, `unsafe` = symlinked path) and changes nothing; `--force` overwrites only managed copies and never takes over unmanaged directories.
+
+Keep the same explicit target and scope throughout; `--scope global` is the user-wide copy. `update` reads bundled content from the installed CLI — upgrade the CLI separately for newer skills. A missing copy needs `install`, not `update`. Inspect conflicts before considering `--force`; never overwrite local edits without authorization. Unmanaged directories are never taken over.
+
+## Related skills
+
+- `imagen-assets`: sessions, artifacts, transforms, exports, upscaling, watermarks (image/video, single or directory batch), remote GPU workers (Modal/Salad deploy assets), disk reclamation. Post-processing is experimental and creates new artifacts; never overwrite originals. Weight downloads, dependency installs, deletion, and forced overwrites need explicit approval. Local processing controls match between agents and users (`--timeout`, `IMAGEN_POSTPROCESS_TIMEOUT`, `IMAGEN_POSTPROCESS_MEMORY_MB`).
+- `imagen-batch`: multiple paid provider requests with per-child parameters and partial-failure handling.
+- Updating an installed copy: `skills update` reinstalls only managed copies whose bundled content changed, reports `data.missing[]` for absent copies (use `install`), `data.conflicts[]` for unmanaged/unsafe paths, and refuses drifted copies without `--force`. `skills uninstall` removes only managed copies; a drifted copy needs `--force --yes` — `--yes` alone does not override drift. Success shapes: install `data.installed[]`, update `data.updated[]`, uninstall `data.removed[]`.
 
 ## NovelAI-compatible requests
 
-Read [references/novelai.md](references/novelai.md) before configuring or dispatching NovelAI-compatible work.
-Keep encoding approval separate from generation approval, including batches; no hidden retries
-or preparation. Unknown outcomes may already be charged. Preserve explicit image roles and
-private-cache provenance. Offline tests do not establish live service compatibility.
+Read [references/novelai.md](references/novelai.md) before configuring or dispatching NovelAI-compatible work. Keep encoding approval separate from generation approval, including batches; no hidden retries or preparation. Unknown outcomes may already be charged. Preserve explicit image roles and private-cache provenance. Offline tests do not establish live service compatibility.
