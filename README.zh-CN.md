@@ -34,7 +34,7 @@
 
 ## 新更新
 
-当前版本为 [v0.1.31](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.31)。
+当前版本为 [v0.1.32](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.32)。
 
 - **交互式入口：**运行 `imagen`，选择图片工作区、打开工作台或进入 Skills 管理。
 - **一致的 Skills 维护：**安装、状态、更新和卸载共用范围、Agent 和技能子集选择，执行前可审阅，保护本地修改。
@@ -439,7 +439,7 @@ imagen job cancel job_...
 `batch submit` 先离线校验全部子请求，然后批准并执行整批，每个子项创建独立任务。
 
 ```bash
-imagen batch submit --input-json requests.json --concurrency 2
+imagen batch submit --input-json requests.json
 imagen batch get bat_...
 imagen batch wait bat_... --timeout 600
 ```

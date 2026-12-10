@@ -50,7 +50,7 @@ imagen sheet --artifacts art_a,art_b,art_c --columns 3 --agent
 ```
 
 - `transform` needs exactly one of `--op`, `--pipeline`, `--preset`, and exactly one source (artifact id or `--file`). Look up operator/preset keys with `imagen ops`; never guess names or parameters. `--op` is one operator with inline parameters (`pixelate:scale=4`).
-- Artifact inputs create a new artifact; `--file` inputs write a new file and store nothing unless `--store --session SES` is added. `compare` accepts two artifacts or two files and stores nothing.
+- Artifact inputs create a new artifact; `--file` inputs write a new file and store nothing unless `--store --session SES` is added. `compare` accepts two artifacts or two files and stores nothing. File mode always runs in the foreground — `--async` with `--file` is refused (`--async` needs a stored job); `--store` does not change that.
 - Post-processing is experimental: do not claim better perceptual quality from metric changes.
 
 ## Super-resolution and restoration
@@ -67,11 +67,11 @@ imagen superres run --file photo.png --model USER_SELECTED_MODEL --backend cpu -
 
 - Installs are two approvals: preview first (no `--accept`), then add `--accept` only after authorization. Backends: `cpu`, `cuda`, `openvino`. Install targets the current venv, refuses system Python and conflicting ONNX packages, and never installs drivers. Restart Imagen afterwards. Installing dependencies does not authorize weight downloads or paid calls.
 - `--accept` on `fetch`/`run` authorizes downloading missing weights; already-downloaded weights need no flag. Legacy `transform --op 'superres:model=NAME,...'` still works. Report permission/dependency errors; never pass off resizing as model upscaling.
-- `superres doctor` runs one tile on a 32×32 sample and prints which provider actually ran. It proves the backend, not output quality; use it before trusting a `--backend` choice.
+- `superres doctor` runs one tile on a 32×32 sample. The command exits `succeeded` whenever a runtime provider exists, even with no weights downloaded (`data.inference: false`, `data.status: ready`) — that is **not** proof your model runs. Require `data.inference: true` (and read `data.provider_used`/`data.model`) before trusting a `--backend` choice for a specific model; it proves the backend, not output quality. Same rule for `matting doctor`.
 
 ## Matting (local alpha cutouts)
 
-Run matting first in an alpha-dependent chain: `matte`, `sticker_outline`, and `background_blur` need an alpha channel. One selector names where work runs: `--provider local|api|remote`. A vendor `owner/name` model implies `api`; `--remote` implies `remote`; otherwise `local`. `--provider remote` needs a stored artifact — files use `local` or `api`, never remote.
+Run matting first in an alpha-dependent chain: `matte` **creates** the alpha channel (the input needs none); `sticker_outline` and `background_blur` consume it. One selector names where work runs: `--provider local|api|remote`. A vendor `owner/name` model implies `api`; `--remote` implies `remote`; otherwise `local`. `--provider remote` needs a stored artifact — files use `local` or `api`, never remote.
 
 ```bash
 imagen matting models --agent
@@ -84,7 +84,7 @@ imagen transform --file photo.png --op 'matte:model=birefnet-lite' --agent
 ```
 
 - Local runs need the `ai-onnx` runtime and weights: preview/explicitly authorize with `matting install --model NAME --accept` (runtime + weights) or `matting fetch NAME --accept` (weights only). `matting doctor` proves a local backend with one real inference and downloads nothing.
-- Hosted models: first run without `--accept-api` to get the digest and upload/cost disclosure (destination `api.replicate.com`, charges apply); show it, ask, then repeat the identical command with `--accept-api DIGEST`. Token comes from `REPLICATE_API_TOKEN`; never print it. Do not mix API models with `--remote` or an explicit local `--backend`. File results stay files unless `--store --session` is given.
+- Hosted models: first run without `--accept-api` to get `data.api_digest` plus the `data.api` upload/cost disclosure (destination `api.replicate.com`, charges apply); show it, ask, then repeat the identical command with `--accept-api DIGEST`. Token comes from `REPLICATE_API_TOKEN`; never print it. Do not mix API models with `--remote` or an explicit local `--backend`. File results stay files unless `--store --session` is given.
 - The shipped default is `birefnet-lite` (MIT, BiRefNet_lite export, 1024×1024): soft edges on hair/fur for photos and illustration. Non-commercial weights are deliberately absent from the catalog; never present them as drop-in defaults. `--tile 0` = one pass, `--overlap` hides seams, `--feather`/`--edge-shift` soften/tighten the edge — leave at 0 unless asked.
 - Remote matting follows the same digest flow as remote watermark work below (first submission returns `approval_required` with `data.job_digest`; rerun identical with `--accept-remote DIGEST`). The worker image must report `capabilities.matte` true in `/v1/meta`; otherwise rebuild with `IMAGEN_MATTING=1` / `deploy build --matting-runtime gpu`.
 - GPU is not automatically faster: weights cross the PCIe bus per tile, so small images on small cards can lose to CPU. Measure with `matting doctor` before claiming a speedup. Under ~8 GB VRAM, BiRefNet-lite at 1024×1024 fails as a backend memory error, not a crash.
@@ -92,7 +92,7 @@ imagen transform --file photo.png --op 'matte:model=birefnet-lite' --agent
 
 ## Watermark inspection and removal
 
-Watermark work reads a published artifact and writes a new artifact (or, for directory batches, new plain files). Start read-only and report what checks actually found; never assume a mark exists.
+Watermark work reads a published artifact and writes a new artifact (or, for directory batches, new plain files). All local watermark commands — including read-only `identify`/`classify`/`metadata` — need the isolated raiw environment: check `watermark status` first (`data.ready`), and if the interpreter is missing, an `identify` failure means "environment not installed", never "no watermark found". Start read-only and report what checks actually found; never assume a mark exists.
 
 ```bash
 imagen watermark status --agent
@@ -107,6 +107,7 @@ imagen watermark erase ARTIFACT_ID --region 1640,1930,400,100 --agent
 imagen watermark invisible ARTIFACT_ID --pipeline sdxl-zimage --agent
 imagen watermark all ARTIFACT_ID --pipeline sdxl-zimage --agent
 imagen watermark resample ARTIFACT_ID --agent
+imagen watermark resample ARTIFACT_ID --model realesrgan-x4plus --factor 0.25 --backend cuda --tile 512 --overlap 32 --agent
 ```
 
 - `identify`, `metadata` (without `--remove`), and `classify` publish nothing. `classify` judges pixels by default; `--source` judges the likely source pipeline. Neither is provenance; neither detects SynthID.
@@ -114,7 +115,7 @@ imagen watermark resample ARTIFACT_ID --agent
 - `visible` removes registered marks on CPU backends (`cv2`, `migan`, `lama`); `--mark NAME` targets one mark; `--sensitivity strict` keeps the high-precision gate. It also accepts `--remote worker` with the same digest flow as other remote watermark work. `erase` inpaints the `--region` boxes for marks the registry does not cover; each region is repeatable (`--region x,y,width,height`, boxes must lie inside the image), backends are `cv2`/`migan`/`lama`, and `--inpaint-method telea|ns` plus `--dilate N` tune the fill.
 - `invisible` regenerates pixels through an image model to disrupt invisible marks such as SynthID-class marks. There is no local SynthID pixel detector, so never claim a hidden mark is verified gone. Regeneration changes detail and lowers fidelity; never call it lossless or an improvement.
 - `all` runs visible → invisible → metadata in order, skipping the invisible stage when there is no signal or no GPU.
-- `resample` downsamples and reconstructs with a super-resolution model. Local-only, no `--remote`, no raiw environment, always reports `verified: false`. Fetch weights explicitly first; never substitute resizing.
+- `resample` downsamples (by `--factor`, default `1/scale` of the chosen `--model`, so the output size equals the input) and reconstructs with a super-resolution model; `--backend`, `--tile`, `--overlap` choose the execution. Local-only, no `--remote`, no raiw environment, always reports `verified: false`. A smaller factor also shrinks the output. Fetch weights explicitly first; never substitute resizing.
 
 GPU pipelines (`invisible`, `all`) need the isolated `remove-ai-watermarks` environment: `watermark status` reports readiness/version/capabilities/memory cap; `watermark setup` previews, `--accept` creates it. Choose extras by need — `--extras visible`; `visible,qwen-zimage` for `invisible`/`all`; `visible,classify,source-classify` for classification; `visible,video,diffusion` for video. `watermark update --accept` builds and probes a new environment before switching. Each pipeline has its own license: state it, then pass `--accept-license` only after the user confirms that pipeline. Default pipeline `sdxl-zimage` is the smallest stack; the shared Z-Image face stage loads only when a face is detected. Over the memory cap, the run returns `approval_required` with `data.budget.digest` — rerun identical with `--budget-approval DIGEST`. Use `--tile`, `--tile-size`, `--tile-overlap`, `--cpu-offload`, `--force`, `--strength`, `--seed`, `--humanize`, `--unsharp`, `--controlnet-conditioning-scale`, `--adaptive-polish`, `--text-manifest`, `--fidelity-anchor`, `--max-resolution`, `--max-seconds` only when the task needs them.
 
@@ -148,7 +149,7 @@ Image modes: `visible`, `metadata`, `all`, `invisible`. Video modes: `all`, `vis
 
 ## Remote GPU endpoints (Modal / Salad workers)
 
-Register an endpoint only with user authorization and a credential reference (`env:NAME`); never read, print, or embed the credential. The worker ships in the repo but not in the wheel — deploy from a clone following `deploy/README.md` (Modal) and `deploy/salad/README.md` (Salad queue mode). Salad Container Gateway also needs `--gateway-credential-ref env:SALAD_API_KEY`; the worker bearer stays in `--credential-ref`.
+Register an endpoint only with user authorization and a credential reference (`env:NAME`); never read, print, or embed the credential. Name registrations `worker` (or record the name you used) — later `--remote worker` examples assume that name; a registration named `modal`/`salad` must be referenced by that name instead. The worker ships in the repo but not in the wheel — deploy from a clone following `deploy/README.md` (Modal) and `deploy/salad/README.md` (Salad queue mode). Salad Container Gateway also needs `--gateway-credential-ref env:SALAD_API_KEY`; the worker bearer stays in `--credential-ref`.
 
 ```bash
 .venv/bin/modal deploy deploy/modal_app.py
@@ -161,7 +162,7 @@ imagen remote job get rmt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --agent
 ```
 
 - `remote add` probes `/v1/meta` and stores nothing if the probe fails.
-- First remote submission of a job that uploads the image (watermark or matting) returns `approval_required` with `data.job_digest`. Show the digest and destination, ask for authorization, then rerun the identical command with `--accept-remote DIGEST`.
+- Remote gates resolve in order: for `invisible`/`all`, a missing `--accept-license` returns `approval_required` with `data.license` **before** any remote digest exists — confirm the license first, then the next submission returns `data.job_digest`. Show the digest and destination, ask for authorization, then rerun the identical command adding `--accept-remote DIGEST` (keep `--accept-license` if you added it). Matting remote has no license gate and goes straight to the digest.
 
 ```bash
 imagen watermark invisible ARTIFACT_ID --remote worker --pipeline sdxl-zimage --accept-license --agent
@@ -186,17 +187,17 @@ imagen deploy status --vendor salad --name imagen-worker-3090 \
 imagen deploy update --vendor salad --name imagen-worker-3090 \
   --image ghcr.io/nekoccn/imagen-worker:0.1.20 \
   --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN \
-  --salad-org ORGANIZATION --salad-project PROJECT --accept --agent
+  --salad-org ORGANIZATION --salad-project PROJECT --agent
 imagen deploy update --vendor salad --name imagen-qwen-3090-low --rename imagen-worker-3090 \
   --image ghcr.io/nekoccn/imagen-worker:0.1.20 \
   --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN \
   --salad-org ORGANIZATION --salad-project PROJECT --accept --yes --agent
 imagen deploy update --vendor modal --image ghcr.io/nekoccn/imagen-worker:0.1.20 \
-  --modal-token-id-ref env:MODAL_TOKEN_ID --modal-token-secret-ref env:MODAL_TOKEN_SECRET --accept --agent
-imagen deploy build --tag 0.1.20 --image ghcr.io/nekoccn/imagen-worker:0.1.20 --accept --agent
+  --modal-token-id-ref env:MODAL_TOKEN_ID --modal-token-secret-ref env:MODAL_TOKEN_SECRET --agent
+imagen deploy build --tag 0.1.20 --image ghcr.io/nekoccn/imagen-worker:0.1.20 --agent
 imagen deploy build --tag 0.1.20 --image ghcr.io/nekoccn/imagen-worker-queue:0.1.20 \
   --image-target salad-queue --base-image ghcr.io/nekoccn/imagen-worker:0.1.20 \
-  --salad-queue-worker-url-ref env:SALAD_QUEUE_WORKER_URL --accept --agent
+  --salad-queue-worker-url-ref env:SALAD_QUEUE_WORKER_URL --agent
 imagen deploy build --tag 0.1.20 --image ghcr.io/priv/worker:0.1.20 --push \
   --registry-user-ref env:REGISTRY_USER --registry-password-ref private:registry-password --accept --agent
 imagen deploy remove --vendor salad --name imagen-worker-3090 \
@@ -237,4 +238,4 @@ imagen asset gc --dry-run --agent
 imagen asset gc --plan DIGEST --yes --agent
 ```
 
-Present the candidate list and get approval before deleting. Use the digest from the current dry run; never invent one. Exported ZIPs are unaffected; artifacts referenced by undeleted sessions are not collected. Never broaden cleanup to unrelated files.
+Present the candidate list and get approval before deleting. Use the digest from the current dry run; never invent one — note the field differs: `cache purge` takes `data.plan_digest` from `cache audit`, while `asset gc` takes `data.plan`. Exported ZIPs are unaffected; artifacts referenced by undeleted sessions are not collected. Never broaden cleanup to unrelated files.

@@ -93,7 +93,10 @@ imagen vibe status PREPARATION_ID --agent
 imagen vibe execute PREPARATION_ID --digest DIGEST --agent
 ```
 
-Replace PREPARATION_ID and DIGEST with the returned values. Review destination, source hash,
+Take `PREPARATION_ID` from `data.preparation.id` and `DIGEST` from `data.preparation.digest`
+of the `vibe plan` result. `vibe status` returning outer `succeeded` only means the query worked —
+the preparation's real state is `data.preparation.state` (`planned` until executed); encode is
+done only after `vibe execute` with the reviewed digest succeeds. Review destination, source hash,
 model, extraction setting and separate-charge disclosure before approving `vibe execute`.
 That command is the encoding approval and may send a paid request; do not run it merely to plan.
 Status only observes. Successful encoded bytes are private local cache data, not exported assets.

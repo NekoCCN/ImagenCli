@@ -21,7 +21,7 @@ Use the installed version's help and schema; never guess flags. For machine call
 ## Generate and edit (approval flow)
 
 1. Confirm prompt, inputs, profile, model, and count. Say where inputs will be sent.
-2. Create or reuse the session (`session create` / `session list`). `generate`/`edit` freezes a plan from a JSON file; it sends no creation request. Required fields: `schema_version` (1), `operation` (`generate` or `edit`; use `edit` when `inputs` or `mask` is set), `session`, `prompt`. Optional: `profile`, `model`, `inputs`, `mask`, `count`, `size`, `aspect_ratio`, `image_size`, `provider_params`, `references`, `reference_options`. Reference inputs are strings: `file:<path>` for a local file or `artifact:art_<32 hex>` for a stored artifact; `mask` follows the same pattern.
+2. Create or reuse the session (`session create` / `session list`). `generate`/`edit` freezes a plan from a JSON file; it sends no creation request. Required fields: `schema_version` (1), `operation` (`generate` or `edit`; use `edit` when `inputs` is set), `session`, `prompt`. Optional: `profile`, `model`, `inputs`, `count`, `size`, `aspect_ratio`, `image_size`, `provider_params`, `references`, `reference_options`. Reference inputs are strings: `file:<path>` for a local file or `artifact:art_<32 hex>` for a stored artifact. `mask` and `retry_of_job_id` exist in the generic schema but the planning entrypoint refuses them with `unsupported_capability` — do not send them; masked editing is not available through this CLI.
 
 ```bash
 imagen generate --input-json request.json --agent
@@ -29,7 +29,7 @@ imagen edit --input-json request.json --agent
 imagen generate --input-json child.json --dry-run --agent
 ```
 
-`--dry-run` prints the normalized plan without freezing or sending anything. A normal call returns plan details including `data.plan.id` (`pln_<32 hex>`) and `data.plan.digest`.
+`--dry-run` is offline (it sends no creation request) but it is **not read-only**: it still freezes the plan and stages any `file:` inputs into the workspace. A normal call returns `approval_required` (exit code 6, `ok: false`) carrying `data.plan.id` (`pln_<32 hex>`) and `data.plan.plan_digest` — scripts that only accept exit 0 will miss a pending plan. With no valid plan or no user authorization, stop.
 
 3. Present the plan's scope, destination, and any cost information. `approval_required` is pending approval — not failure, not success. A `null` cost is unknown, not free.
 4. Only after explicit authorization for this request, approve then execute. `plan approve` takes the plan id as its only positional argument; the digest is a flag, repeated verbatim:
@@ -51,7 +51,7 @@ Geometry comes from the selected profile's `provider`/`family`, never the model'
 | `openai` / `images` | `size`: pixels (`WIDTHxHEIGHT`) or `auto` | 1–10 |
 | `gemini` / `generate_content` | `aspect_ratio` (e.g. `16:9`); `image_size` (model tier, uppercase `K`) | 1 |
 
-These are the only routes this build dispatches; others are refused with `unsupported_capability` before approval. OpenAI rejects `aspect_ratio`/`image_size`; Gemini rejects `size`. Omit unspecified fields — no empty strings, `null`, or universal `1024x1024`. Keep `count`/geometry at top level; OpenAI options such as `quality` go in `provider_params`. The generic schema count maximum is not the route limit. Model-specific limits and an offline example: [workflows](references/workflows.md#geometry-and-model-limits).
+`openai`/`images` and `gemini`/`generate_content` are the two routes this table covers; `novelai`/`generate_image` also dispatches but follows [references/novelai.md](references/novelai.md) instead of this geometry table. Any other route is refused with `unsupported_capability` before approval. OpenAI rejects `aspect_ratio`/`image_size`; Gemini rejects `size`. Omit unspecified fields — no empty strings, `null`, or universal `1024x1024`. Keep `count`/geometry at top level; OpenAI options such as `quality` go in `provider_params`. The generic schema count maximum is not the route limit. Model-specific limits and an offline example: [workflows](references/workflows.md#geometry-and-model-limits).
 
 For `unknown`, `outcome_unknown`, or `accepted_maybe=true`: stop creating, inspect `job get`/`job reconcile` facts, and never regenerate or open a new session to bypass uncertainty.
 
@@ -76,7 +76,7 @@ imagen skills update imagen --target codex --scope project --agent
 imagen skills uninstall imagen --target codex --scope project --agent
 ```
 
-`--target` is repeatable; use `all` for every agent supporting the scope. Without `--target`, non-interactive calls default to `universal` only. With no `--scope`, `list` reports both `project` and `global`; the mutating commands default to `project`. `list` data is `data.skills[]` with `name`, `version` (bundled), and per-scope maps `installed`/`installed_version`/`update_available` — keyed by scope name, or by agent name when `--target` is given. `install` returns `conflict` with `data.existing[]` (`name`/`path`/`agent`/`reason`: `exists` = a managed copy is present, `unmanaged` = a directory Imagen did not write, `unsafe` = symlinked path) and changes nothing; `--force` overwrites only managed copies and never takes over unmanaged directories.
+`--target` is repeatable; use `all` for every agent supporting the scope. Defaults differ by subcommand: mutating commands default to `scope=project` and `target=universal`; `list` without `--scope` reports both `project` and `global`, and without `--target` it aggregates across every supported agent (so `installed.project=true` does not prove a specific agent has the skill). `list` data is `data.skills[]` with `name`, `version` (bundled), and maps `installed`/`installed_version`/`update_available` keyed `scope -> agent` when `--target` is given (aggregate booleans/versions when it is not). `install` returns `conflict` with `data.existing[]` (`name`/`path`/`agent`/`reason`: `exists` = a managed copy is present, `unmanaged` = a directory Imagen did not write, `unsafe` = symlinked path) and changes nothing; `--force` overwrites only managed copies and never takes over unmanaged directories.
 
 Keep the same explicit target and scope throughout; `--scope global` is the user-wide copy. `update` reads bundled content from the installed CLI — upgrade the CLI separately for newer skills. A missing copy needs `install`, not `update`. Inspect conflicts before considering `--force`; never overwrite local edits without authorization. Unmanaged directories are never taken over.
 
@@ -84,7 +84,7 @@ Keep the same explicit target and scope throughout; `--scope global` is the user
 
 - `imagen-assets`: sessions, artifacts, transforms, exports, upscaling, watermarks (image/video, single or directory batch), remote GPU workers (Modal/Salad deploy assets), disk reclamation. Post-processing is experimental and creates new artifacts; never overwrite originals. Weight downloads, dependency installs, deletion, and forced overwrites need explicit approval. Local processing controls match between agents and users (`--timeout`, `IMAGEN_POSTPROCESS_TIMEOUT`, `IMAGEN_POSTPROCESS_MEMORY_MB`).
 - `imagen-batch`: multiple paid provider requests with per-child parameters and partial-failure handling.
-- Updating an installed copy: `skills update` reinstalls only managed copies whose bundled content changed, reports `data.missing[]` for absent copies (use `install`), `data.conflicts[]` for unmanaged/unsafe paths, and refuses drifted copies without `--force`. `skills uninstall` removes only managed copies; a drifted copy needs `--force --yes` — `--yes` alone does not override drift. Success shapes: install `data.installed[]`, update `data.updated[]`, uninstall `data.removed[]`.
+- Updating an installed copy: `skills update` reinstalls only managed copies whose bundled content changed, reports `data.missing[]` for absent copies (use `install`), `data.conflicts[]` for unmanaged/unsafe paths, and refuses drifted copies without `--force`; on conflict it returns the whole batch unchanged (`data.updated[]` stays empty, paths live in `data.installed[]`/`data.conflicts[]`). `skills uninstall` removes only managed copies: a clean managed copy needs no `--yes` (but still needs user authorization), while a drifted copy needs `--force --yes` — `--yes` alone does not override drift. The TUI always confirms first; do not infer CLI gates from TUI behavior. Success shapes: install `data.installed[]`, update `data.updated[]`, uninstall `data.removed[]`.
 
 ## NovelAI-compatible requests
 

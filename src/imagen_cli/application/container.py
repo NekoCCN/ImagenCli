@@ -673,6 +673,9 @@ class Container:
                                 "seed": args.get("seed"),
                                 "humanize": args.get("humanize"),
                                 "unsharp": args.get("unsharp"),
+                                "controlnet_conditioning_scale": args.get(
+                                    "controlnet_conditioning_scale"
+                                ),
                                 "tile": args.get("tile") is True,
                                 "tile_size": args.get("tile_size", 1024),
                                 "tile_overlap": args.get("tile_overlap"),

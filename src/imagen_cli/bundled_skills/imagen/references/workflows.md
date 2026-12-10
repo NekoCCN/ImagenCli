@@ -147,10 +147,10 @@ For a user-selected downloaded model, use `imagen superres run ARTIFACT_ID --mod
 ## Install or update these guides
 
 ```bash
-imagen skills install --target codex --target claude-code --agent
-imagen skills list --target codex --agent
-imagen skills update --target codex --agent
-imagen skills uninstall --target codex --agent
+imagen skills install imagen --target codex --scope project --agent
+imagen skills list imagen --target codex --scope project --agent
+imagen skills update imagen --target codex --scope project --agent
+imagen skills uninstall imagen --target codex --scope project --agent
 ```
 
 The default scope is project; `--scope global` affects other projects. `--target all` may create many agent directories: explain the scope first. Report conflicts or modified installed guides rather than adding `--force` or `--yes` without approval.

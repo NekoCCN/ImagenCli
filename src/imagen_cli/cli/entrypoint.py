@@ -142,6 +142,9 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
     language_seen = False
     help_flag = False
     watermark_invocation = "watermark" in argv
+    # `resample` takes an integer --tile; the diffusion watermark commands take
+    # a boolean --tile flag. Only the latter may swallow no value.
+    tile_is_boolean = watermark_invocation and "resample" not in argv[:3]
     index = 0
     while index < len(argv):
         token = argv[index]
@@ -237,6 +240,8 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                 "humanize",
                 "unsharp",
                 "controlnet-scale",
+                "controlnet-conditioning-scale",
+                "factor",
                 "tile-overlap",
                 "adaptive-polish",
                 "text-manifest",
@@ -327,7 +332,8 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             }
             if name not in OPTION_METADATA and not local_option:
                 raise UsageError(i18n.t(f"Unknown option --{name}.", f"未知选项 --{name}。"))
-            field = {"input": "inputs", "reference": "references", "region": "regions"}.get(
+            field = {"input": "inputs", "reference": "references", "region": "regions",
+                     "controlnet-scale": "controlnet_conditioning_scale"}.get(
                 name,
                 name.replace("-", "_") if name != "async" else "async_",
             )
@@ -359,7 +365,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                 "push",
                 "store",
             }
-            if name == "tile" and watermark_invocation:
+            if name == "tile" and tile_is_boolean:
                 boolean = True
             if name == "prompt-stdin" or boolean:
                 if separator:
@@ -405,7 +411,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                     "long-side",
                     "batch-size",
                     "feather",
-                } and not (name == "tile" and watermark_invocation):
+                } and not (name == "tile" and tile_is_boolean):
                     try:
                         value = int(value)
                     except ValueError:
@@ -416,6 +422,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                             )
                         ) from None
                 elif name in {"strength", "humanize", "unsharp", "controlnet-scale",
+                              "controlnet-conditioning-scale", "factor",
                               "noise-std", "fps", "modal-cpu", "edge-shift",
                               "information-extracted"}:
                     try:

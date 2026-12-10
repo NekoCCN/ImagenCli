@@ -772,6 +772,7 @@ def _input_schema(name: str) -> dict[str, Any]:
             "seed": {"type": "integer", "minimum": 0},
             "humanize": {"type": "number", "minimum": 0, "maximum": 1},
             "unsharp": {"type": "number", "minimum": 0},
+            "controlnet_conditioning_scale": {"type": "number", "minimum": 0},
             "adaptive_polish": {"type": "boolean"},
             "text_manifest": text,
             "fidelity_anchor": {"type": "boolean", "default": False},
