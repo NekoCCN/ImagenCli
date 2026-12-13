@@ -14,10 +14,7 @@ EXAMPLES = json.loads((CONTRACTS / "examples.json").read_text(encoding="utf-8"))
 
 
 def validator(name):
-    schemas = [
-        json.loads(p.read_text(encoding="utf-8"))
-        for p in CONTRACTS.glob("*.schema.json")
-    ]
+    schemas = [json.loads(p.read_text(encoding="utf-8")) for p in CONTRACTS.glob("*.schema.json")]
     registry = Registry().with_resources((s["$id"], Resource.from_contents(s)) for s in schemas)
     schema = json.loads((CONTRACTS / name).read_text(encoding="utf-8"))
     return jsonschema.Draft202012Validator(
@@ -129,6 +126,7 @@ def test_redaction_and_terminal_rules():
     value = redact(
         {
             "prompt": "secret-prompt",
+            "promptscript": "secret-text",
             "api_key": "secret-key",
             "nested": {"url": "https://example.org/image?sig=secret"},
             "message": "Bearer secret-token",

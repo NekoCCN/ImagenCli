@@ -14,9 +14,28 @@ _PRIVATE = re.compile(
 _PUBLIC_FIELDS = {"source", "source_url", "homepage", "license_url", "note"}
 # Usage counts are billing evidence, not credentials, even when named *Token*.
 _USAGE = {
-    "input_tokens", "output_tokens", "total_tokens",
-    "promptTokenCount", "candidatesTokenCount", "totalTokenCount", "images",
+    "input_tokens",
+    "output_tokens",
+    "total_tokens",
+    "promptTokenCount",
+    "candidatesTokenCount",
+    "totalTokenCount",
+    "images",
 }
+
+
+def _private_field(key: str, value: object) -> bool:
+    if key in _USAGE or key in _PUBLIC_FIELDS:
+        return False
+    # The promptscript agent ID indexes skill status. Keep free text private.
+    if key == "promptscript":
+        return not (
+            value is None
+            or isinstance(value, bool)
+            or isinstance(value, str)
+            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value)
+        )
+    return bool(_PRIVATE.search(key))
 
 
 def redact(value: Any) -> Any:
@@ -26,9 +45,7 @@ def redact(value: Any) -> Any:
                 {name: redact(schema) for name, schema in item.items()}
                 if key == "properties" and isinstance(item, Mapping)
                 else "[redacted]"
-                if str(key) not in _USAGE
-                and str(key) not in _PUBLIC_FIELDS
-                and _PRIVATE.search(str(key))
+                if _private_field(str(key), item)
                 else redact(item)
             )
             for key, item in value.items()
