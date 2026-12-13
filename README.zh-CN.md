@@ -2,102 +2,28 @@
 
 <p align="center"><img src="assets/imagen-title-catgirl.png" alt="Imagen 项目插画" width="240"></p>
 
-**面向人和 coding agent 的终端图像工作台：共享 CLI/TUI 会话，可审阅的生成计划，本地后处理。**
+**在终端离线处理图片，或审阅生图计划。你和编程助手可以通过 CLI 和 TUI 接续同一个会话。**
 
 <!-- README-I18N:START -->
 [English](README.md) · **中文**
 <!-- README-I18N:END -->
 
-在终端中浏览和处理图片，也可以让 coding agent 通过结构化 JSON 命令操作同一工作区。两种界面使用相同的会话、计划、任务和已保存产物，你和 agent 可以查看并接续彼此的工作。
+[安装](#安装) · [快速开始](#快速开始) · [TUI 与 CLI](#tui-与-cli-对照) · [常见问题](#常见问题) · [版本更新](#新更新)
 
-连接 OpenAI-compatible Images、Gemini 原生 `generateContent` 或 NovelAI 兼容 `generate_image` 端点，完成生成与编辑。请求先在本地形成计划，再由你批准并执行。本地后处理默认走文件：变换、模型恢复、超分、抠图、比较与联系表可用 `--file` 处理库外图片并写入新文件，不触碰工作区数据库；只有加 `--store` 才入库。任何模式都不覆盖输入图片。
-
-<p align="center"><img src="assets/screenshots-0.1.10/imagen-tui-zh-CN.png" alt="Imagen TUI 工作区：已保存的会话与图片预览" width="960"></p>
-
-*本地示例图来自项目插画。截图于 2026-10-28 从实际 CLI 与无头 TUI 导出（v0.1.10），未调用生成端点。*
+| 想做什么 | 从这里开始 |
+| --- | --- |
+| 处理已有文件 | [本地处理](#本地后处理) · [超分与修复](#可选超分) · [抠图](#本地抠图) · [水印移除](#水印移除) |
+| 创建图片 | [配置端点](#配置端点) · [生成与编辑](#生成与编辑) · [批量请求](#批量请求) |
+| 接着上次的工作 | [会话与已保存图片](#会话轮次与产物) · [查看任务](#任务) |
+| 自动化处理 | [Agent skills](#agent-skills) · [Agent 接口](#机器接口) |
+| 使用远程 GPU | [连接 worker](#远程-gpu-端点) · [部署到 Modal 或 Salad](#部署-workermodal-或-salad) |
 
 > [!NOTE]
-> Imagen 在本机完成图像工作流程。生成与编辑会把提示词和必要图片发送到你配置的端点，费用由该端点决定。本地后处理为 experimental；模型运行时与权重是独立的可选下载。
-
-[安装](#安装) · [快速开始](#快速开始) · [TUI 与 CLI](#tui-与-cli-对照) · [本地处理](#本地后处理) · [Agent 接口](#机器接口)
-
-## 可以做什么
-
-- **人和 agent 接续工作**：在 TUI 中审阅，通过 CLI/JSON 自动化，从任一界面恢复同一会话。
-- **生成前先审阅**：检查冻结请求与摘要，再分别批准和执行。结果未知时不会自动重试。
-- **集中管理图像工作**：浏览、分支、导出、比较已保存产物，生成联系表，并保留来源信息。
-- **本地处理图片**：普通变换与模型处理使用独立页面；模型页用于恢复和超分，大图超预算先询问。本地处理默认走文件（`--file`），入库是显式选项（`--store`）。
-- **按明确边界移除水印**：先检查，保留原图，并在运行前确认管线许可与任何图片上传。
-- **按明确边界自动化**：用 JSON Schema 发现命令，使用随包 agent skills，执行已授权的批量请求或本地后台任务。
-
-帮助、错误和 TUI 支持英文与简体中文；JSON 键、状态名和命令标识不随语言变化。
-
-## 新更新
-
-当前版本为 [v0.1.35](https://pypi.org/project/imagen-cli/0.1.35/)。
-
-- **交互式入口：**运行 `imagen`，选择图片工作区、打开工作台或进入 Skills 管理。
-- **一致的 Skills 维护：**安装、状态、更新和卸载共用范围、Agent 和技能子集选择，执行前可审阅，保护本地修改。
-- **可恢复的表单：**TUI 校验失败保留输入，覆盖技能修改需要单独确认。
-
-- **NovelAI 兼容生成**：CLI 与 TUI 支持文生图、单图 img2img、Vibe 灵感参考和精确角色参考。
-- **独立 Vibe 准备流程**：执行前审阅编码上传与潜在费用，完全匹配的编码可从本地私有缓存复用。
-- **显式网关传输方式**：Vibe 编码默认采用官方 JSON，按网关文档可选择 multipart；生成请求仍用 JSON。
-- **更新随包 Skills**：补充 NovelAI 工作流与批量任务检查指引。
-
-兼容性仅经离线测试，未经实际或付费服务验证。托管抠图、本地水印重采样和远程任务清理仍可使用。
-
-水印工作台还包括：
-
-- **图片**：`watermark identify`、`metadata`、`visible`、`erase`、`invisible`、`all`、`classify`，并保留许可证与内存预算确认。
-- **视频**：`watermark video identify`、`metadata`、`visible`、`all`、`invisible`，包括流复制元数据移除与稳定可见标记移除。
-- **批处理**：`watermark batch` 与 `watermark video batch` 把目录处理到新的空输出目录，不修改源目录。
-- **隔离 extras**：`watermark setup --extras ...` 只安装任务需要的依赖组，例如 `visible,video,diffusion`。
-
-## NovelAI 兼容接口（仅离线测试，未验证实际服务）
-
-`novelai / generate_image` 支持文生图、单图 img2img、Vibe 灵感参考和精确角色／角色与风格参考。
-模型能力需明确声明，不能根据模型名推断；不会自动添加标签或负面提示词、替换模型／采样器，或静默修正无效参数。
-
-```bash
-imagen profile set novelai --provider novelai --family generate_image --base-url https://images.example.test/prefix --model-default USER_SELECTED_MODEL --credential-ref env:IMAGEN_API_KEY
-imagen schema generate
-imagen schema vibe plan
-```
-
-配置与 schema 查看均为离线操作。填写 HTTPS API 根地址，而非完整操作 URL：
-`/prefix` 会追加为 `/prefix/ai/generate-image` 或 `/prefix/ai/encode-vibe`。
-凭证保存在引用的环境变量中。默认使用 Bearer，`novelai_options.auth_mode: "x-api-key"`
-可切换为 X-API-Key，不会同时发送两种认证。模型发现需显式配置目录路径，
-不会携带凭证自动探测、切换主机或自动重试。
-
-img2img 的主输入 `inputs` 必须恰好一张、无蒙版，并显式设置 strength/noise。
-有序的 `references` 与对齐的 `reference_options` 用于 Vibe 或精确参考，角色不能互换，也不能混用。
-精确参考会记录确定性的缩放与填边变换。默认数量为一，更高数量需声明能力，不拆分成隐藏请求。
-
-编码 Vibe 需单独批准：先 `vibe plan`，审阅后再 `vibe execute --digest`。
-编码可能单独收费，价格未知；status 仅查看状态。缓存仅在端点／配置身份、源图哈希、
-模型与提取设置完全匹配时复用。编码字节保留在本地私有缓存，不作为可移植资源导出。
-raw 模式仅用于明确说明支持原始参考图的服务。生成仍需单独规划、批准和执行。
-
-Vibe 编码默认使用官方 JSON 契约：base64 `image`、`model`、`information_extracted`，
-接收包括 HTTP 201 在内的二进制响应。若网关文档要求 multipart，可在 profile set JSON、
-profile add TOML 或 TUI 配置编辑器中显式设置 `novelai_options.vibe_encoding_transport: "multipart"`。
-该模式发送一个名为 `image` 的已校验图片文件及检测到的 MIME 类型，
-并以普通表单字段发送 `model` 与 `information_extracted`。生成仍用 JSON，
-不支持仅接受 multipart 生成请求的服务；不会按主机名推断或自动回退。
-更改传输方式后需重新准备并批准，不能复用原批准与编码缓存；默认 JSON 的旧标识无需迁移。
-
-请检查实际返回数量与种子元数据。结果未知时可能已经收费，队列恢复不会自动重发或编码；
-重新尝试前需审查重复收费风险。不支持局部重绘、流式预览、标签建议、Director Tools 增强、
-放大端点、账号／订阅管理、余额查询、价格表或自动成本优化。未进行实际或付费服务验证。
-
-参见[完整 CLI 流程与 JSON 示例](src/imagen_cli/bundled_skills/imagen/references/novelai.md)。
-TUI 使用相同的类型校验，并单独提供准备计划、执行与状态命令。
+> Imagen 在本机完成图像工作流程。生成与编辑会把提示词和必要图片发送到你配置的端点，费用由该端点决定。本地后处理仍处于实验阶段；模型运行时与权重是独立的可选下载。
 
 ## 安装
 
-需要 **Python 3.12+**。使用 TUI 和本地处理时，安装两个 extras：
+需要 **Python 3.12+**。使用 TUI 和本地处理时，安装两个 extras。最后一条命令会打开工作台，想先试[离线文件示例](#快速开始)可以跳过它：
 
 ```bash
 uv tool install "imagen-cli[tui,postprocess]"
@@ -113,6 +39,9 @@ pipx install "imagen-cli[tui,postprocess]"
 
 `tui` 安装 Textual，`postprocess` 安装本地处理依赖。只用基础 CLI 可省略 extras；这两个 extra 均不会安装模型运行时或权重。
 
+<details>
+<summary>更新已有安装</summary>
+
 先检查更新，再明确调用管理当前安装的工具升级：
 
 ```bash
@@ -121,6 +50,8 @@ imagen update --install
 ```
 
 自动升级识别 `uv tool` 和 pipx。源码工作区或普通 pip 安装会得到手动升级指引，不自动安装。
+
+</details>
 
 <details>
 <summary>从源码工作区运行</summary>
@@ -145,6 +76,14 @@ imagen tui
 
 ### 1. 不配置端点，先查看功能
 
+**先离线处理一张图。** 安装 `postprocess` 后，在 `photo.png` 所在目录打开终端，确认 `out.png` 尚不存在，然后运行：
+
+    imagen transform --file photo.png --op invert --to out.png
+
+打开 `out.png` 就能看到反色效果，原图保持不变。这条命令不需要 API 密钥或模型权重。Imagen 可能会初始化工作区数据库，但这条命令不会把图片存进去。更多操作见[本地后处理](#本地后处理)。
+
+**浏览工作台。**
+
 ```bash
 imagen help
 imagen ops
@@ -156,7 +95,7 @@ imagen tui
 
 ### 2. 配置端点并规划一张图片
 
-以下示例假设 `http://127.0.0.1:8000/v1` 上**已有运行中的** OpenAI-compatible Images 端点。请把 URL 和默认模型替换成端点实际支持的值；Imagen 不会启动服务器。Google 协议配置见 [Gemini 原生接口](#gemini-原生接口)。
+以下示例假设 `http://127.0.0.1:8000/v1` 上**已有运行中的** OpenAI-compatible Images 端点。请把 URL 和默认模型替换成端点实际支持的值；Imagen 不会启动服务器。Google 协议配置见 [Gemini 原生接口](#gemini-原生接口)。 使用 NovelAI 时，请先看[端点配置与 Vibe 审批](#novelai-兼容接口仅离线测试未验证实际服务)。
 
 通过环境变量提供密钥，profile 只保存引用，不保存这段命令中的密钥值：
 
@@ -199,6 +138,27 @@ imagen plan execute PLAN_ID
 ```
 
 TUI 使用相同流程：`g` 打开生成，`m` 打开编辑，`a` 批准计划，`enter` 执行。`--async` 与 `batch submit` 可以直接排队或发送请求，必须先获得对该请求或整批的明确授权。
+
+## 可以做什么
+
+在终端中浏览和处理图片，也可以让 coding agent 通过结构化 JSON 命令操作同一工作区。两种界面使用相同的会话、计划、任务和已保存产物，你和 agent 可以查看并接续彼此的工作。
+
+连接 OpenAI-compatible Images、Gemini 原生 `generateContent` 或 NovelAI 兼容 `generate_image` 端点，完成生成与编辑。请求先在本地形成计划，再由你批准并执行。
+
+本地变换、修复、超分和抠图可用 `--file` 读取图片，结果另存为新文件，原图不变。加 `--store` 才会把结果存入工作区。`compare --file a.png --second-file b.png` 只返回比较指标。制作联系表时，每张输入图都要单独指定 `--files`，例如 `sheet --files a.png --files b.png --to sheet.png`。
+
+- **人和 agent 接续工作**：在 TUI 中审阅，通过 CLI/JSON 自动化，从任一界面恢复同一会话。
+- **生成前先审阅**：检查冻结请求与摘要，再分别批准和执行。结果未知时不会自动重试。
+- **集中管理图像工作**：浏览、分支、导出、比较已保存产物，生成联系表，并保留来源信息。
+- **本地处理图片**：普通变换与模型处理使用独立页面；模型页用于恢复和超分，大图超预算先询问。这些操作使用 `--file` 时，只有加 `--store` 才会把结果存入工作区数据库。
+- **按明确边界移除水印**：先检查，保留原图，并在运行前确认管线许可与任何图片上传。
+- **按明确边界自动化**：用 JSON Schema 发现命令，使用随包 agent skills，执行已授权的批量请求或本地后台任务。
+
+帮助、错误和 TUI 支持英文与简体中文；JSON 键、状态名和命令标识不随语言变化。
+
+<p align="center"><img src="assets/screenshots-0.1.10/imagen-tui-zh-CN.png" alt="Imagen TUI 工作区：已保存的会话与图片预览" width="960"></p>
+
+*本地示例图来自项目插画。截图于 2026-10-28 从实际 CLI 与无头 TUI 导出（v0.1.10），未调用生成端点。*
 
 ## 工作方式
 
@@ -323,7 +283,48 @@ imagen models refresh gemini --send-credential
 
 Gemini 目录优先解析 `models[].name`，只有不存在 `models` 字段时才兼容 `data[].id`；原生空列表不会被覆盖。Imagen 不会自动探测其他路径，也不会重试生成请求。目录只列出模型 ID，能否生图需向端点或其文档确认。
 
-在下方相同的生成/编辑 JSON 流程中使用 `"profile": "gemini"` 即可。CLI 查询目录只有加 `--send-credential` 才发送凭据；TUI 的获取列表按钮会明确向配置端点发送所选凭据。
+在[生成与编辑](#生成与编辑)的 JSON 请求中使用 `"profile": "gemini"` 即可。CLI 查询目录只有加 `--send-credential` 才发送凭据；TUI 的获取列表按钮会明确向配置端点发送所选凭据。
+
+### NovelAI 兼容接口（仅离线测试，未验证实际服务）
+
+`novelai / generate_image` 支持文生图、单图 img2img、Vibe 灵感参考和精确角色／角色与风格参考。
+模型能力需明确声明，不能根据模型名推断；不会自动添加标签或负面提示词、替换模型／采样器，或静默修正无效参数。
+
+```bash
+imagen profile set novelai --provider novelai --family generate_image --base-url https://images.example.test/prefix --model-default USER_SELECTED_MODEL --credential-ref env:IMAGEN_API_KEY
+imagen schema generate
+imagen schema vibe plan
+```
+
+配置与 schema 查看均为离线操作。填写 HTTPS API 根地址，而非完整操作 URL：
+`/prefix` 会追加为 `/prefix/ai/generate-image` 或 `/prefix/ai/encode-vibe`。
+凭证保存在引用的环境变量中。默认使用 Bearer，`novelai_options.auth_mode: "x-api-key"`
+可切换为 X-API-Key，不会同时发送两种认证。模型发现需显式配置目录路径，
+不会携带凭证自动探测、切换主机或自动重试。
+
+img2img 的主输入 `inputs` 必须恰好一张、无蒙版，并显式设置 strength/noise。
+有序的 `references` 与对齐的 `reference_options` 用于 Vibe 或精确参考，角色不能互换，也不能混用。
+精确参考会记录确定性的缩放与填边变换。默认数量为一，更高数量需声明能力，不拆分成隐藏请求。
+
+编码 Vibe 需单独批准：先 `vibe plan`，审阅后再 `vibe execute --digest`。
+编码可能单独收费，价格未知；status 仅查看状态。缓存仅在端点／配置身份、源图哈希、
+模型与提取设置完全匹配时复用。编码字节保留在本地私有缓存，不作为可移植资源导出。
+raw 模式仅用于明确说明支持原始参考图的服务。生成仍需单独规划、批准和执行。
+
+Vibe 编码默认使用官方 JSON 契约：base64 `image`、`model`、`information_extracted`，
+接收包括 HTTP 201 在内的二进制响应。若网关文档要求 multipart，可在 profile set JSON、
+profile add TOML 或 TUI 配置编辑器中显式设置 `novelai_options.vibe_encoding_transport: "multipart"`。
+该模式发送一个名为 `image` 的已校验图片文件及检测到的 MIME 类型，
+并以普通表单字段发送 `model` 与 `information_extracted`。生成仍用 JSON，
+不支持仅接受 multipart 生成请求的服务；不会按主机名推断或自动回退。
+更改传输方式后需重新准备并批准，不能复用原批准与编码缓存；默认 JSON 的旧标识无需迁移。
+
+请检查实际返回数量与种子元数据。结果未知时可能已经收费，队列恢复不会自动重发或编码；
+重新尝试前需审查重复收费风险。不支持局部重绘、流式预览、标签建议、Director Tools 增强、
+放大端点、账号／订阅管理、余额查询、价格表或自动成本优化。未进行实际或付费服务验证。
+
+参见[完整 CLI 流程与 JSON 示例](src/imagen_cli/bundled_skills/imagen/references/novelai.md)。
+TUI 使用相同的类型校验，并单独提供准备计划、执行与状态命令。
 
 ## 生成与编辑
 
@@ -414,7 +415,7 @@ imagen cache audit
 imagen cache purge --plan DIGEST --yes
 ```
 
-`asset delete` 删除产物实体及本地文件；`session remove-artifact` 从会话移除图片，并在没有其他会话引用时默认回收文件。`session import-image` 把外部图片复制进会话成为新产物，不修改原文件——这是显式入库的入口；单次本地处理优先用 `--file`，不产生库内记录。`asset save` 把经过校验的副本另存到新路径，不覆盖已有文件。逻辑删除会话会释放名称以便复用；导出与导入会重映射标识，导出不包含私有凭据。
+`asset delete` 删除产物实体及本地文件；`session remove-artifact` 从会话移除图片，并在没有其他会话引用时默认回收文件。`session import-image` 把外部图片复制进会话成为新产物，不修改原文件。这是显式入库的入口；单次本地处理优先用 `--file`，不产生库内记录。`asset save` 把经过校验的副本另存到新路径，不覆盖已有文件。逻辑删除会话会释放名称以便复用；导出与导入会重映射标识，导出不包含私有凭据。
 
 TUI 对应操作：`n` 新建会话，`f` 从当前轮次分支，`e` 导出，`x` 通过 Yes/No 确认删除，`d` 删除当前图片，`o` / `O` 打开图片或目录，`i` 导入图片、`S` 另存副本，`c` 打开缓存清理。缓存页查看清单后点击“清理”（或按 `p`），再回答是／否。应用在删除前校验已确认的清单；清单变化就刷新并要求重新确认。清理结果和失败项留在页面上。CLI 清理仍使用 `--plan ... --yes`。
 
@@ -470,7 +471,7 @@ imagen batch wait bat_... --timeout 600
 }
 ```
 
-每个子项必须对应不同的 session：`batch submit` 会解析每个子项的 session 引用（ID 或名称），若有两个子项解析到同一个 session ID（例如一项写 `ses_...`、另一项写该会话名称），会在规划和派发之前离线拒绝整批。子任务独立成功或失败。部分失败时不重跑整批；只对确定失败的子项重新规划。子项结果未知时，先核对该任务再决定。判断子项结果的顺序：`data.summary.state` → `job get` → `session show`（`data.turns[].publication_state`）——已保存的任务不证明 session 已发布它。若提交报错且没有批次 ID，不要假设整批未提交：先从原 session 的 turns/jobs 恢复（`session show`、`job get`），再决定下一步。
+每个子项必须对应不同的 session：`batch submit` 会解析每个子项的 session 引用（ID 或名称），若有两个子项解析到同一个 session ID（例如一项写 `ses_...`、另一项写该会话名称），会在规划和派发之前离线拒绝整批。子任务独立成功或失败。部分失败时不重跑整批；只对确定失败的子项重新规划。子项结果未知时，先核对该任务再决定。判断子项结果的顺序：`data.summary.state` → `job get` → `session show`（`data.turns[].publication_state`）。已保存的任务不证明 session 已发布它。若提交报错且没有批次 ID，不要假设整批未提交：先从原 session 的 turns/jobs 恢复（`session show`、`job get`），再决定下一步。
 
 `batch submit` 本身不接受 `--dry-run`；提交前如需预览各子项，请按子项分别运行 `imagen generate --input-json child.json --dry-run`（编辑子项用 `edit`）。`--dry-run` 不会向供应商派发请求，但并非只读：它仍会把冻结计划写入工作区并暂存 `file:` 输入，不想写入当前工作区时请指定隔离的 `--workspace`。
 
@@ -478,7 +479,11 @@ imagen batch wait bat_... --timeout 600
 
 ## 本地后处理
 
-后处理目前标记为 experimental。CLI 与 TUI 使用同一份目录，每项说明都会写清计算方法、可能的变化和损失。
+在工作台按 `i` 选图。有会话时，选**否**预览外部文件，选**是**导入副本，按 Esc 取消。没有会话时直接进入预览。在外部文件预览页按 `S`，可将当前文件另存到新路径。
+
+在 `sheet` 表单的 `files` 栏填入逗号分隔的路径或 JSON 数组后，已保存图片的勾选列表会停用。清空 `files` 即可重新使用勾选的图片。
+
+后处理目前仍处于实验阶段。CLI 与 TUI 使用同一份目录，每项说明都会写清计算方法、可能的变化和损失。
 
 <p align="center"><img src="assets/screenshots-0.1.10/imagen-tui-transform-zh-CN.png" alt="变换预设浏览" width="960"></p>
 
@@ -507,7 +512,9 @@ imagen sheet --files a.png --files b.png --to sheet.png
 - 频率抑制可能删除有意的网点。
 - 差异指标只给出数值，结论请打开图片对照。
 
-文件模式是本地处理的默认形态：用 `--file PATH` 代替产物标识，结果写入新文件（默认同目录 `<stem>.imagen<ext>`，或 `--to PATH`），永不覆盖源文件与已有文件；只有加 `--store --session SES` 才把结果存入工作区。库内来源保持既有行为并另存新产物。`compare` 可用两个文件或两个产物标识；`sheet` 可用 `--files`（可重复）或 `--artifacts`。
+运行 `transform`、`superres run` 或 `matting run` 时，用 `--file PATH` 代替产物标识，结果写入新文件（默认同目录 `<stem>.imagen<ext>`，或用 `--to PATH` 指定路径），不会覆盖源文件或已有文件。加 `--store --session SES` 可同时把结果存入工作区。使用库内产物作为输入时，结果另存为新产物。
+
+`compare` 可用两个文件或两个产物标识，只返回比较指标。使用 `sheet` 制作联系表时，每个输入文件都要指定一次 `--files`；使用库内图片则传 `--artifacts`。
 
 `元数据提纯`（`--preset '元数据提纯'` 或 `--op strip_metadata`）先应用 EXIF 方向，再重新编码，丢弃 EXIF、XMP、IPTC、C2PA 与 PNG 文本块；ICC 色彩配置保留。PNG 到 PNG 像素不变。它不处理 SynthID 这类像素级不可见水印。结果为新文件或新产物，源文件不变。
 
@@ -588,6 +595,43 @@ CUDA 或 OpenVINO 需显式选择 `cuda` 或 `openvino`；检测到其他 ONNX �
 TUI 命令面板提供同样的后端与确认选项。
 在把某个后端用于整张图片前，`imagen superres doctor --backend cuda` 会用 32×32 样图跑一个 tile，并报告实际生效的 provider。它证明的是后端，不是画质。
 
+超分、原尺寸降噪与 JPEG 伪影清理使用独立模型处理命令（默认文件模式；需要入库时改传产物 ID 或加 `--store --session`）：
+
+```bash
+imagen superres run --file photo.png --model realesrgan-x4plus
+imagen superres fetch --model film-degrainer --accept
+imagen superres run --file photo.png --model film-degrainer
+imagen superres fetch --model dejpg-srformer-light --accept
+imagen superres run ARTIFACT_ID --model dejpg-srformer-light
+```
+
+旧 `transform --op superres:...` 脚本保持兼容。独立入口复用同一套执行与预算确认链路；与 `transform` 一样可用 `--file`/`--to` 文件优先运行，或加 `--store --session` 入库。
+
+Film-Degrainer（tika）标记为 CC0-1.0；DeJPG_SRFormer_light（Helaman）为 CC BY 4.0，
+要求保留署名并说明变更。两者均为 notaneimu 的社区 ONNX 转换，不是官方导出。
+`imagen superres models` 显示来源与许可说明；这两种模型不放大图片，也不保证提升画质。
+
+动漫与赛璐璐内容有两种放大模型可选：
+
+```bash
+imagen superres install --model realesrgan-x4plus-anime --accept
+imagen superres install --model realesr-animevideov3 --accept
+```
+
+两者均为 BSD-3-Clause。`realesr-animevideov3` 面向赛璐璐动画帧与平涂色块，
+其固定 ONNX 导出记录了上游摘要与参考张量。确定性的 ACG 清理不需要下载模型：
+
+```bash
+imagen transform ARTIFACT_ID --preset "ACG 赛璐璐轻修复 (ACG Cel Cleanup)"
+imagen transform ARTIFACT_ID --op 'chroma_denoise:radius=2,strength=0.8'
+imagen transform ARTIFACT_ID --op 'edge_antialias:radius=1,strength=0.6'
+imagen transform ARTIFACT_ID --op 'cel_banding_reduce:strength=0.4'
+```
+
+下载会先进入临时目录，按固定 SHA-256 摘要校验，再发布到权重目录。失败或摘要不符不会留下可用权重。
+
+超分运行时和权重只在你执行安装命令并接受许可后安装。源码许可与权重许可分别授予，下载前请阅读权重许可。模型重建纹理时会生成新的细节，这些细节可能与原图不同。
+
 ## 本地抠图
 
 抠图默认在本地预测 alpha 通道：`--file` 写入新的 RGBA 文件（除非加 `--store --session`，否则不入库），库内产物则生成新的 RGBA 产物，原图不会被修改。它正是那两个只认透明通道的算子的前提：`sticker_outline` 与 `background_blur` 对普通 RGB 图片都会直接报错。
@@ -632,43 +676,6 @@ imagen matting run --file photo.png --provider api --model sprited/birefnet-toon
 
 抠图是预测而非保证：极细发丝、玻璃与半透明材质可能判断错误，抠得不准时边缘会残留原背景颜色。
 
-超分、原尺寸降噪与 JPEG 伪影清理使用独立模型处理命令（默认文件模式；需要入库时改传产物 ID 或加 `--store --session`）：
-
-```bash
-imagen superres run --file photo.png --model realesrgan-x4plus
-imagen superres fetch --model film-degrainer --accept
-imagen superres run --file photo.png --model film-degrainer
-imagen superres fetch --model dejpg-srformer-light --accept
-imagen superres run ARTIFACT_ID --model dejpg-srformer-light
-```
-
-旧 `transform --op superres:...` 脚本保持兼容。独立入口复用同一套执行与预算确认链路；与 `transform` 一样可用 `--file`/`--to` 文件优先运行，或加 `--store --session` 入库。
-
-Film-Degrainer（tika）标记为 CC0-1.0；DeJPG_SRFormer_light（Helaman）为 CC BY 4.0，
-要求保留署名并说明变更。两者均为 notaneimu 的社区 ONNX 转换，不是官方导出。
-`imagen superres models` 显示来源与许可说明；这两种模型不放大图片，也不保证提升画质。
-
-动漫与赛璐璐内容有两种放大模型可选：
-
-```bash
-imagen superres install --model realesrgan-x4plus-anime --accept
-imagen superres install --model realesr-animevideov3 --accept
-```
-
-两者均为 BSD-3-Clause。`realesr-animevideov3` 面向赛璐璐动画帧与平涂色块，
-其固定 ONNX 导出记录了上游摘要与参考张量。确定性的 ACG 清理不需要下载模型：
-
-```bash
-imagen transform ARTIFACT_ID --preset "ACG 赛璐璐轻修复 (ACG Cel Cleanup)"
-imagen transform ARTIFACT_ID --op 'chroma_denoise:radius=2,strength=0.8'
-imagen transform ARTIFACT_ID --op 'edge_antialias:radius=1,strength=0.6'
-imagen transform ARTIFACT_ID --op 'cel_banding_reduce:strength=0.4'
-```
-
-下载会先进入临时目录，按固定 SHA-256 摘要校验，再发布到权重目录。失败或摘要不符不会留下可用权重。
-
-超分运行时和权重只在你执行安装命令并接受许可后安装。源码许可与权重许可分别授予，下载前请阅读权重许可。模型重建纹理时会生成新的细节，这些细节可能与原图不同。
-
 ## 水印移除
 
 除本地 `watermark resample` 外，水印处理运行在独立的 `remove-ai-watermarks` 环境中。只读检查不发布产物，处理操作生成新产物，不修改原图。先做只读检查：
@@ -712,7 +719,7 @@ imagen watermark resample ARTIFACT_ID --backend cuda --factor 0.25
 
 `resample` 先把图缩小，再用超分模型重建。它改写的是像素统计，不是可被验证的信号：**Imagen 不声称水印已被移除**，报告里始终带 `verified: false`。
 
-它在主进程内运行，不需要 `remove-ai-watermarks` 环境、不需要扩散模型，也不需要额外的许可证确认（权重在你执行 `superres fetch --accept` 时已经确认过）。权重缺失时会直接给出该执行的 `imagen superres fetch --model 名称 --accept`。`--factor` 只用于降采样（`0 < factor <= 1`），默认 `1/scale`，因此输出与源**在舍入后**同尺寸 —— 奇数宽高会因舍入少一像素，所以报告里始终列出 `input_size`、`intermediate_size`、`output_size`，不把变化留在暗处。产物固定写成 PNG（JPEG 源因此改变容器），并保留源里的 ICC profile。`--backend cuda` 会用 GPU，并报告真正生效的 provider。
+它在主进程内运行，不需要 `remove-ai-watermarks` 环境、不需要扩散模型，也不需要额外的许可证确认（权重在你执行 `superres fetch --accept` 时已经确认过）。权重缺失时会直接给出该执行的 `imagen superres fetch --model 名称 --accept`。`--factor` 只用于降采样（`0 < factor <= 1`），默认 `1/scale`，因此输出与源**在舍入后**同尺寸，奇数宽高会因舍入少一像素，所以报告里始终列出 `input_size`、`intermediate_size`、`output_size`，不把变化留在暗处。产物固定写成 PNG（JPEG 源因此改变容器），并保留源里的 ICC profile。`--backend cuda` 会用 GPU，并报告真正生效的 provider。
 
 ### 视频
 
@@ -745,7 +752,7 @@ imagen watermark video batch ./videos --mode all --to ./videos_clean
 
 图片批处理模式为 `visible`、`metadata`、`all`、`invisible`；视频批处理模式为 `all`、`visible`、`metadata`。输出目录必须在源目录之外且为空，因此不会覆盖已有文件。单个文件失败会记录在 `data.report.errors`，不中断整批。批处理写入普通文件而不是受管产物，因此不创建 session/产物记录，也没有逐次运行的内存预算摘要；图片 `all` 与 `invisible` 仍要求 `--accept-license`。
 
-### 远程 GPU 端点
+## 远程 GPU 端点
 
 水印任务可以改在已登记的远程 worker 上运行，而不是本地 GPU：
 
@@ -755,11 +762,17 @@ imagen remote status worker
 imagen watermark invisible ARTIFACT_ID --remote worker --pipeline sdxl-zimage --accept-license
 ```
 
-`remote add` 先探测 `/v1/meta`，探测失败不会写入登记。上传发生之前，审批门按顺序处理 —— 对 `invisible`/`all`：许可（`data.license` → `--accept-license`），设上限且超限时预算（`data.budget.digest` → `--budget-approval DIGEST`），然后才是上传本身（`data.job_digest` → `--accept-remote DIGEST`）。确认目标端点后，用完全相同的命令重跑，并保留已加的每个旗标。凭据只以 `env:`、`keyring:` 或 `private:` 引用保存，不会打印。
+`remote add` 先探测 `/v1/meta`，探测失败不会写入登记。上传发生之前，审批门按顺序处理，对 `invisible`/`all`：许可（`data.license` → `--accept-license`），设上限且超限时预算（`data.budget.digest` → `--budget-approval DIGEST`），然后才是上传本身（`data.job_digest` → `--accept-remote DIGEST`）。确认目标端点后，用完全相同的命令重跑，并保留已加的每个旗标。凭据只以 `env:`、`keyring:` 或 `private:` 引用保存，不会打印。
 
 用 `remote jobs list`、`remote job get`、`remote job resume`、`remote job retry-interrupted` 和 `remote job cancel` 查看与恢复已记录的 job。`resume` 重新读取 queued、running 或 succeeded 的任务；`retry-interrupted` 只对 interrupted 任务复用同一摘要。`unknown` 结果会被记录，但不会自动重试。`--max-seconds` 限制队列与共享卷端点的轮询时长；sync 端点在其自身的较短上限内直接返回。
 
-### 部署 worker（Modal 或 Salad）
+抠图同样可以跑在已登记的 worker 上。镜像必须启用抠图（`IMAGEN_MATTING=1`，默认开启）；`/v1/meta` 会报告 `capabilities.matte`，缺少该能力的 worker 会直接失败，不会退回本地：
+
+```bash
+imagen matting run ARTIFACT_ID --remote worker --accept-remote DIGEST
+```
+
+## 部署 worker（Modal 或 Salad）
 
 仓库提供同一套 worker 镜像和两个部署目标：Modal 用 `deploy/modal_app.py`，SaladCloud 用 `deploy/salad/`。这些文件不随 wheel 发布，部署需在仓库检出中运行；[deploy/README.md](deploy/README.md) 说明 Modal 密钥、GPU 规格与验证，[deploy/salad/README.md](deploy/salad/README.md) 说明队列模式。
 
@@ -771,7 +784,7 @@ imagen remote add salad --endpoint https://GROUP.salad.cloud --credential-ref en
 
 Salad 的 Container Gateway 还需要额外的 `--gateway-credential-ref env:SALAD_API_KEY`；worker 自己的 bearer token 仍放在 `--credential-ref`。推送镜像或创建云资源属于对外动作，只有获得明确授权后才执行。
 
-`imagen deploy` 在仓库检出中管理两套控制面。`deploy status` 只读，报告就绪状态、已登记 remote 与漂移警告；`deploy update` 先打印计划并要求 `--accept`。Salad 改名是同一次调用内先建后删：先预览，分别取得新建与删除旧组的同意，然后一次同时传 `--accept --yes` —— 两个旗标必须在开始前就给出，ready 之后没有第二次确认，新组 `/readyz` 通过即删旧组。凭据接受 `env:NAME` 或 `private:NAME`；`imagen deploy secret set --name NAME --key-file PATH` 把密钥写入私有存储，只回显引用。每条 Salad 命令都需要 `--salad-org` 与 `--salad-project`，可以写在命令行上，也可以写成 `config.json` 里的 `deploy.salad.organization` 和 `deploy.salad.project`。
+`imagen deploy` 在仓库检出中管理两套控制面。`deploy status` 只读，报告就绪状态、已登记 remote 与漂移警告；`deploy update` 先打印计划并要求 `--accept`。Salad 改名是同一次调用内先建后删：先预览，分别取得新建与删除旧组的同意，然后一次同时传 `--accept --yes`，两个旗标必须在开始前就给出，ready 之后没有第二次确认，新组 `/readyz` 通过即删旧组。凭据接受 `env:NAME` 或 `private:NAME`；`imagen deploy secret set --name NAME --key-file PATH` 把密钥写入私有存储，只回显引用。每条 Salad 命令都需要 `--salad-org` 与 `--salad-project`，可以写在命令行上，也可以写成 `config.json` 里的 `deploy.salad.organization` 和 `deploy.salad.project`。
 
 ```bash
 imagen deploy status --vendor salad --name imagen-worker-3090 --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN --salad-org ORGANIZATION --salad-project PROJECT
@@ -795,12 +808,6 @@ imagen deploy build --tag 0.1.34 --image ghcr.io/PRIVATE/worker:0.1.34 --push --
 ```bash
 imagen deploy remove --vendor salad --name imagen-worker-3090 --salad-key-ref env:SALAD_API_KEY --salad-org ORGANIZATION --salad-project PROJECT --accept --yes
 imagen deploy remove --vendor modal --modal-token-id-ref env:MODAL_TOKEN_ID --modal-token-secret-ref env:MODAL_TOKEN_SECRET --accept --yes
-```
-
-抠图同样可以跑在已登记的 worker 上。镜像必须启用抠图（`IMAGEN_MATTING=1`，默认开启）；`/v1/meta` 会报告 `capabilities.matte`，缺少该能力的 worker 会直接失败，不会退回本地：
-
-```bash
-imagen matting run ARTIFACT_ID --remote worker --accept-remote DIGEST
 ```
 
 ## Agent skills
@@ -827,7 +834,11 @@ imagen skills update imagen --scope global --target claude-code
 - 非终端、`--no-interactive` 或机器输出模式不提问。原有子命令保持 project、universal、全部技能、不强制的默认行为。脚本中的裸 `skills list` 仍检查两个范围。`imagen skills` 本身需要交互终端，脚本需指定子命令。非交互模式下裸 `imagen` 仍输出帮助。
 - `skills update` 使用已安装 CLI 内置的技能，不升级 CLI 软件包。未安装的副本会提示安装命令；重复安装会报告已有副本并提示 update；重复更新或卸载可安全执行。显式 `--force` 保持原义，删除修改过的受管技能还需要 `--yes`。
 
-TUI 中通过 **更多操作 → Agent 技能** 或命令面板的 `skills` 进入同样的选择流程。强制操作会额外确认；确认强制卸载时自动提供 CLI 所需的 `--yes`。命令表单遇到错误时保留输入，包括 timeout 等执行选项错误。
+在 TUI 中打开 **更多操作 → Agent 技能**，也可以在命令面板选择 `skills`。选好范围，用空格勾选目标 agent，再选中一行技能。按 `i` 安装、`u` 更新、`d` 卸载、`r` 刷新。清空目标后无法执行更改。卸载需要确认，丢弃本地修改还需单独确认。确认强制卸载时会自动提供 CLI 所需的 `--yes`。
+
+查询仅支持项目范围的目标时要指定范围，例如 `imagen skills list --scope project --target promptscript --agent`。
+
+命令表单遇到错误时保留输入，包括 timeout 等执行选项错误。
 
 交互入口和 TUI 覆盖常见图片、端点工作流，但不代表所有 CLI 参数都有专用向导。机器格式（`--agent`、`--output json/jsonl`）和无人值守（`--no-interactive`）仍显式指定。可在 `imagen` 启动菜单中选择图片工作区，也可使用 `--workspace`；批量 JSON 输入和高级部署配置保留 CLI/schema 接口及命令面板表单。
 
@@ -877,7 +888,7 @@ TUI 中通过 **更多操作 → Agent 技能** 或命令面板的 `skills` 进�
 - 会话导出不包含私有凭据。
 - 供应商错误只保留安全分类；原始响应内容不会出现在人类输出中。
 - 结果未知的创建等你核对任务，Imagen 不会自动重试。
-- 后处理写入新文件（文件模式，默认）或新产物（入库模式），源文件保持不变。除非加 `--store`，结果不会进入工作区数据库。
+- 生成图片的后处理操作会写入新文件或新产物，源文件保持不变。使用本地文件作为输入时，只有加 `--store` 才会把结果存入工作区。`compare` 只返回比较指标。
 - 模型权重只在你接受许可后下载。
 - 提权只在交互确认之后发起。
 
@@ -919,6 +930,33 @@ imagen tui
 **视频命令报告缺少 ffmpeg 或依赖。** 安装 `ffmpeg` 与 `ffprobe`，运行 `imagen watermark setup --extras visible,video,diffusion --accept`，然后重启 Imagen。`video invisible` 与 `--include-invisible` 是有损的，无法证明 SynthID 已被移除。
 
 **命令返回 `permission_denied`。** 重试前先检查文件权限与所需的平台权限。在支持的平台上，交互式终端可以询问是否提权重跑同一命令，默认否。机器输出模式、`--no-interactive` 和 TUI 不会发起 UAC；agent 必须先询问人类，再执行任何提权操作。
+
+## 新更新
+
+当前版本为 [v0.1.36](https://pypi.org/project/imagen-cli/0.1.36/)。
+
+- **外部文件**可直接在工作台预览，按 `S` 另存副本，无需入库。空工作区也能用文件制作联系表。
+- **Agent 技能**按所选目标显示安装状态，在 80×24 终端也能看到三行技能和操作按钮。清空目标后无法执行更改。
+
+- **交互式入口：**运行 `imagen`，选择图片工作区、打开工作台或进入 Skills 管理。
+- **一致的 Skills 维护：**安装、状态、更新和卸载共用范围、Agent 和技能子集选择，执行前可审阅，保护本地修改。
+- **可恢复的表单：**TUI 校验失败保留输入，覆盖技能修改需要单独确认。
+
+此外还支持：
+
+- **NovelAI 兼容生成**：CLI 与 TUI 支持文生图、单图 img2img、Vibe 灵感参考和精确角色参考。
+- **独立 Vibe 准备流程**：执行前审阅编码上传与潜在费用，完全匹配的编码可从本地私有缓存复用。
+- **显式网关传输方式**：Vibe 编码默认采用官方 JSON，按网关文档可选择 multipart；生成请求仍用 JSON。
+- **更新随包 Skills**：补充 NovelAI 工作流与批量任务检查指引。
+
+兼容性仅经离线测试，未经实际或付费服务验证。托管抠图、本地水印重采样和远程任务清理仍可使用。
+
+水印工作台还包括：
+
+- **图片**：`watermark identify`、`metadata`、`visible`、`erase`、`invisible`、`all`、`classify`，并保留许可证与内存预算确认。
+- **视频**：`watermark video identify`、`metadata`、`visible`、`all`、`invisible`，包括流复制元数据移除与稳定可见标记移除。
+- **批处理**：`watermark batch` 与 `watermark video batch` 把目录处理到新的空输出目录，不修改源目录。
+- **隔离 extras**：`watermark setup --extras ...` 只安装任务需要的依赖组，例如 `visible,video,diffusion`。
 
 ## 后续发展
 

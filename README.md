@@ -2,112 +2,28 @@
 
 <p align="center"><img src="assets/imagen-title-catgirl.png" alt="Imagen project artwork" width="240"></p>
 
-**A terminal image workbench for people and coding agents: shared CLI/TUI sessions, reviewable generation plans, local post-processing.**
+**Process images offline or review generation plans in the terminal. You and your coding agent share the same CLI and TUI sessions.**
 
 <!-- README-I18N:START -->
 **English** · [中文](README.zh-CN.md)
 <!-- README-I18N:END -->
 
-Browse and work with images in the terminal, or let a coding agent use the same workspace through structured JSON commands. Both interfaces keep the same sessions, plans, jobs, and saved artifacts, so you can inspect and continue each other's work.
+[Install](#install) · [Quick start](#quick-start) · [TUI and CLI](#tui-and-cli-at-a-glance) · [Troubleshooting](#troubleshooting) · [What's new](#whats-new)
 
-Connect an OpenAI-compatible Images endpoint, Gemini native `generateContent`, or a NovelAI-compatible `generate_image` endpoint for generation and editing. Requests are planned locally before you approve and execute them. Local processing is file-first: transforms, restoration, upscaling, matting, comparison, and contact sheets accept `--file` and write a new file without touching the workspace database; stored artifacts remain the opt-in path via `--store`. Nothing overwrites its input.
-
-<p align="center"><img src="assets/screenshots-0.1.10/imagen-tui.png" alt="Imagen TUI workspace with a saved session and image preview" width="960"></p>
-
-*Local sample from the project artwork. Screenshots were exported from the actual CLI and headless TUI on 2026-10-28 (v0.1.10); no generation endpoint was called.*
+| I want to | Start here |
+| --- | --- |
+| Work on a file | [Local processing](#local-postprocessing) · [Upscaling and restoration](#optional-upscaling) · [Cutouts](#local-matting) · [Watermarks](#watermark-removal) |
+| Create an image | [Configure endpoints](#configure-endpoints) · [Generate and edit](#generate-and-edit) · [Batch requests](#batch-requests) |
+| Continue earlier work | [Sessions and saved images](#sessions-turns-and-artifacts) · [Check a job](#jobs) |
+| Automate a workflow | [Agent skills](#agent-skills) · [Agent interface](#machine-interface) |
+| Use a remote GPU | [Connect to a worker](#remote-gpu-endpoints) · [Deploy on Modal or Salad](#deploying-the-worker-modal-or-salad) |
 
 > [!NOTE]
 > Imagen runs the workflow on your machine. Generation and editing send prompts and required images to the endpoint you configure, and that endpoint may charge you. Local post-processing is experimental; model runtimes and weights are optional, separate downloads.
 
-[Install](#install) · [Quick start](#quick-start) · [TUI and CLI](#tui-and-cli-at-a-glance) · [Local processing](#local-postprocessing) · [Agent interface](#machine-interface)
-
-## What you can do
-
-- **Move between people and agents.** Review in the TUI, automate with CLI/JSON, and resume the same sessions from either interface.
-- **Review before generating.** Inspect a frozen request and its digest, then approve and execute it as separate steps. Unknown outcomes are not retried automatically.
-- **Keep image work together.** Browse, fork, export, compare, and make contact sheets from saved artifacts and their provenance.
-- **Process locally.** Use ordinary transforms or the separate model-processing page for restoration and upscaling. Large processing asks for budget confirmation first. Local work defaults to files (`--file`); the database is opt-in (`--store`).
-- **Remove watermarks on explicit terms.** Inspect first, keep the source, and confirm the pipeline license and any image upload before a run.
-- **Automate with explicit boundaries.** Discover commands through JSON Schema, use bundled agent skills, and run authorized batches or local background jobs.
-
-Help, errors, and TUI text support English and Simplified Chinese. JSON keys, status names, and command identifiers stay the same.
-
-## What's new
-
-The current release is [v0.1.35](https://pypi.org/project/imagen-cli/0.1.35/).
-
-- **Interactive setup:** start with `imagen`, choose an image workspace or open the workbench and Skills manager.
-- **Consistent Skills maintenance:** install, status, update, and uninstall share scope, agent, and subset choices, with review and protected local edits.
-- **Recoverable forms:** TUI validation keeps your input; Skills overrides require separate confirmation.
-
-Also available:
-
-- **NovelAI-compatible generation:** text-to-image, single-image img2img, Vibe inspiration, and precise character references in the CLI and TUI.
-- **Separate Vibe preparation:** review encoding uploads and possible charges before execution; reuse matching private local encodings.
-- **Explicit gateway transport:** Vibe encoding uses official JSON by default, with opt-in multipart for documented gateways. Generation remains JSON.
-- **Updated bundled skills:** NovelAI workflows and batch inspection guidance.
-
-Compatibility has been tested offline, not against live or paid services. Hosted matting, local watermark resampling, and remote-job cleanup remain available.
-
-The watermark workbench also includes:
-
-- **Images:** `watermark identify`, `metadata`, `visible`, `erase`, `invisible`, `all`, and `classify`, with explicit license and memory-budget gates.
-- **Video:** `watermark video identify`, `metadata`, `visible`, `all`, and `invisible`, including stream-copy metadata removal and stable visible-mark removal.
-- **Batches:** `watermark batch` and `watermark video batch` process a directory into a new, empty output directory without touching the source.
-- **Isolated extras:** `watermark setup --extras ...` installs only the dependency groups a task needs, such as `visible,video,diffusion`.
-
-## NovelAI-compatible (offline-tested, not live-verified)
-
-Use `novelai / generate_image` for text-to-image, single-image img2img, Vibe inspiration,
-and precise character or character-and-style references. Model capabilities must be declared;
-they are not inferred from model names. Parameters are validated without adding tags or negative
-prompts, substituting models/samplers, or silently clamping values.
-
-```bash
-imagen profile set novelai --provider novelai --family generate_image --base-url https://images.example.test/prefix --model-default USER_SELECTED_MODEL --credential-ref env:IMAGEN_API_KEY
-imagen schema generate
-imagen schema vibe plan
-```
-
-Configuration and schema inspection are offline. Supply an HTTPS API root, not a full route:
-`/prefix` becomes `/prefix/ai/generate-image` or `/prefix/ai/encode-vibe`. Keep credentials
-in the referenced environment variable. Bearer is the default; `novelai_options.auth_mode:
-"x-api-key"` selects X-API-Key instead. Model discovery needs an explicitly configured catalog
-path. There are no credential-bearing probes, host fallbacks, or automatic retries.
-
-Img2img requires exactly one primary `inputs` image, no mask, and explicit strength/noise.
-Ordered `references` and aligned `reference_options` select Vibe or precise guidance;
-these roles are not interchangeable, and Vibe/precise mixing is refused. Precise references
-record deterministic fit/pad transformations. Count defaults to one; larger counts require
-declared capability and are never split into hidden calls.
-
-Encoded Vibe has a separate approval: `vibe plan`, review, then `vibe execute --digest`.
-Encoding may be charged separately; pricing is unknown. Status only observes. Exact cache
-matches bind endpoint/profile, source hash, model, and extraction settings. Encoded bytes stay
-private and are not portable exported assets. Raw mode is only for documented raw-reference
-servers. Generation still needs its own plan, approval, and execution.
-
-Vibe encoding defaults to the official JSON contract: base64 `image`, `model`, and
-`information_extracted`, with a binary response including HTTP 201. For a gateway that documents
-multipart encoding, explicitly set `novelai_options.vibe_encoding_transport: "multipart"` in
-profile set JSON, profile add TOML, or the TUI profile editor. This sends one validated `image`
-file with its detected MIME type and ordinary `model` / `information_extracted` form fields.
-Generation remains JSON; multipart-only generation servers are unsupported. There is no hostname
-inference or automatic fallback. Changing transport invalidates prepared approvals and cache
-reuse, so prepare and approve again. Existing default JSON identities need no cache migration.
-
-Inspect actual returned counts and seed metadata. Unknown completion may already be charged;
-queue recovery never resends or prepares automatically. A new attempt needs duplicate-cost review.
-Inpainting, streaming previews, tag suggestions, Director Tools augmentation, upscaling endpoints,
-account/subscription management, balance tracking, price tables, and automatic cost optimization
-are not supported. No live or paid service verification is claimed.
-
-See the [complete CLI workflow and JSON examples](src/imagen_cli/bundled_skills/imagen/references/novelai.md).
-The TUI uses the same typed controls and separate preparation plan, execute, and status commands.
-
 ## Install
 
-Requires **Python 3.12+**. For the TUI and local processing, install both extras:
+Requires **Python 3.12+**. For the TUI and local processing, install both extras. The last command opens the workbench. Skip it if you want to try the [offline file example](#quick-start) first:
 
 ```bash
 uv tool install "imagen-cli[tui,postprocess]"
@@ -123,6 +39,9 @@ pipx install "imagen-cli[tui,postprocess]"
 
 `tui` installs Textual; `postprocess` installs local processing dependencies. Omit the extras for the base CLI. Neither extra installs model runtimes or weights.
 
+<details>
+<summary>Update an existing installation</summary>
+
 Check for updates, then explicitly install with the tool that owns this copy:
 
 ```bash
@@ -131,6 +50,8 @@ imagen update --install
 ```
 
 The installer recognizes `uv tool` and pipx. A checkout or plain pip installation gets a manual upgrade instruction instead of an automatic install.
+
+</details>
 
 <details>
 <summary>Run from a source checkout</summary>
@@ -155,6 +76,14 @@ Keep any selected extras in later `uv sync` commands. Development checks are lis
 
 ### 1. Explore without an endpoint
 
+**Try a file offline.** With `postprocess` installed, open a terminal in a folder containing `photo.png`. Choose an unused output name and run:
+
+    imagen transform --file photo.png --op invert --to out.png
+
+Open `out.png` to see the inverted colors. The original stays intact. No API key or model download is needed. Imagen may initialize the workspace database, but this command adds no images to it. For more operations, see [Local postprocessing](#local-postprocessing).
+
+**Explore the workbench.**
+
 ```bash
 imagen help
 imagen ops
@@ -162,11 +91,11 @@ imagen schema generate
 imagen tui
 ```
 
-These commands do not send image-generation requests. In the TUI, use `?` for shortcuts, `v` for profiles, and `l` to switch language. Previewing saved images needs a truecolor terminal; files can also be opened in an external viewer.
+These commands don’t send image-generation requests. In the TUI, use `?` for shortcuts, `v` for profiles, and `l` to switch language. Previewing saved images needs a truecolor terminal; files can also be opened in an external viewer.
 
 ### 2. Configure an endpoint and plan an image
 
-The example below assumes an **already running** OpenAI-compatible Images endpoint at `http://127.0.0.1:8000/v1`. Replace the URL and default model with values your endpoint supports; Imagen does not start a server. Use [Gemini native](#gemini-native) for Google's protocol.
+The example below assumes an **already running** OpenAI-compatible Images endpoint at `http://127.0.0.1:8000/v1`. Replace the URL and default model with values your endpoint supports; Imagen does not start a server. Use [Gemini native](#gemini-native) for Google's protocol. For NovelAI, see [configuration and Vibe approval](#novelai-compatible-offline-tested-not-live-verified).
 
 Supply your key through the environment, then save its reference rather than the secret itself:
 
@@ -209,6 +138,27 @@ imagen plan execute PLAN_ID
 ```
 
 The TUI follows the same flow: `g` opens generation, `m` opens editing, `a` approves the plan, and `enter` executes it. `--async` and `batch submit` can queue or send requests directly; they require explicit authorization for that request or batch.
+
+## What you can do
+
+Browse and work with images in the terminal, or let a coding agent use the same workspace through structured JSON commands. Both interfaces keep the same sessions, plans, jobs, and saved artifacts, so you can inspect and continue each other's work.
+
+Connect an OpenAI-compatible Images endpoint, Gemini native `generateContent`, or a NovelAI-compatible `generate_image` endpoint for generation and editing. Requests are planned locally before you approve and execute them.
+
+For local transforms, restoration, upscaling, and matting, pass `--file` to write a new image without changing the original. Add `--store` to save the result in the workspace. `compare --file a.png --second-file b.png` returns metrics only. To create a contact sheet, repeat `--files` for each input: `sheet --files a.png --files b.png --to sheet.png`.
+
+- **Move between people and agents.** Review in the TUI, automate with CLI/JSON, and resume the same sessions from either interface.
+- **Review before generating.** Inspect a frozen request and its digest, then approve and execute it as separate steps. Unknown outcomes are not retried automatically.
+- **Keep image work together.** Browse, fork, export, compare, and make contact sheets from saved artifacts and their provenance.
+- **Process locally.** Use ordinary transforms or the separate model-processing page for restoration and upscaling. Large processing asks for budget confirmation first. For these operations, `--file` keeps the result outside the workspace database unless you add `--store`.
+- **Remove watermarks on explicit terms.** Inspect first, keep the source, and confirm the pipeline license and any image upload before a run.
+- **Automate with explicit boundaries.** Discover commands through JSON Schema, use bundled agent skills, and run authorized batches or local background jobs.
+
+Help, errors, and TUI text support English and Simplified Chinese. JSON keys, status names, and command identifiers stay the same.
+
+<p align="center"><img src="assets/screenshots-0.1.10/imagen-tui.png" alt="Imagen TUI workspace with a saved session and image preview" width="960"></p>
+
+*Local sample from the project artwork. Screenshots were exported from the actual CLI and headless TUI on 2026-10-28 (v0.1.10); no generation endpoint was called.*
 
 ## How it fits together
 
@@ -333,7 +283,56 @@ Custom HTTPS gateways are supported with a base URL ending in `/v1beta`; plain H
 
 Gemini catalog parsing prefers `models[].name`; only when `models` is absent does it accept `data[].id`. An empty native list is kept empty. No alternate-path request or generation retry is sent automatically. The catalog lists model IDs; confirm generation support with the endpoint or its documentation.
 
-Use `"profile": "gemini"` in the same generation/edit JSON workflow below. Model discovery sends credentials only with `--send-credential`; the TUI fetch button explicitly sends the selected credential to the configured endpoint.
+Use `"profile": "gemini"` in the [generation or edit request](#generate-and-edit). Model discovery sends credentials only with `--send-credential`; the TUI fetch button explicitly sends the selected credential to the configured endpoint.
+
+### NovelAI-compatible (offline-tested, not live-verified)
+
+Use `novelai / generate_image` for text-to-image, single-image img2img, Vibe inspiration,
+and precise character or character-and-style references. Model capabilities must be declared;
+they are not inferred from model names. Parameters are validated without adding tags or negative
+prompts, substituting models/samplers, or silently clamping values.
+
+```bash
+imagen profile set novelai --provider novelai --family generate_image --base-url https://images.example.test/prefix --model-default USER_SELECTED_MODEL --credential-ref env:IMAGEN_API_KEY
+imagen schema generate
+imagen schema vibe plan
+```
+
+Configuration and schema inspection are offline. Supply an HTTPS API root, not a full route:
+`/prefix` becomes `/prefix/ai/generate-image` or `/prefix/ai/encode-vibe`. Keep credentials
+in the referenced environment variable. Bearer is the default; `novelai_options.auth_mode:
+"x-api-key"` selects X-API-Key instead. Model discovery needs an explicitly configured catalog
+path. There are no credential-bearing probes, host fallbacks, or automatic retries.
+
+Img2img requires exactly one primary `inputs` image, no mask, and explicit strength/noise.
+Ordered `references` and aligned `reference_options` select Vibe or precise guidance;
+these roles are not interchangeable, and Vibe/precise mixing is refused. Precise references
+record deterministic fit/pad transformations. Count defaults to one; larger counts require
+declared capability and are never split into hidden calls.
+
+Encoded Vibe has a separate approval: `vibe plan`, review, then `vibe execute --digest`.
+Encoding may be charged separately; pricing is unknown. Status only observes. Exact cache
+matches bind endpoint/profile, source hash, model, and extraction settings. Encoded bytes stay
+private and are not portable exported assets. Raw mode is only for documented raw-reference
+servers. Generation still needs its own plan, approval, and execution.
+
+Vibe encoding defaults to the official JSON contract: base64 `image`, `model`, and
+`information_extracted`, with a binary response including HTTP 201. For a gateway that documents
+multipart encoding, explicitly set `novelai_options.vibe_encoding_transport: "multipart"` in
+profile set JSON, profile add TOML, or the TUI profile editor. This sends one validated `image`
+file with its detected MIME type and ordinary `model` / `information_extracted` form fields.
+Generation remains JSON; multipart-only generation servers are unsupported. There is no hostname
+inference or automatic fallback. Changing transport invalidates prepared approvals and cache
+reuse, so prepare and approve again. Existing default JSON identities need no cache migration.
+
+Inspect actual returned counts and seed metadata. Unknown completion may already be charged;
+queue recovery never resends or prepares automatically. A new attempt needs duplicate-cost review.
+Inpainting, streaming previews, tag suggestions, Director Tools augmentation, upscaling endpoints,
+account/subscription management, balance tracking, price tables, and automatic cost optimization
+are not supported. No live or paid service verification is claimed.
+
+See the [complete CLI workflow and JSON examples](src/imagen_cli/bundled_skills/imagen/references/novelai.md).
+The TUI uses the same typed controls and separate preparation plan, execute, and status commands.
 
 ## Generate and edit
 
@@ -424,7 +423,7 @@ imagen cache audit
 imagen cache purge --plan DIGEST --yes
 ```
 
-`asset delete` removes the artifact entity and its local file. `session remove-artifact` detaches the image from a session and, by default, reclaims the file when no other session references it. `session import-image` copies an external image into a session as a new artifact without changing the source file — the explicit opt-in for storage; one-off local processing uses `--file` instead and stores nothing. `asset save` writes a verified copy to a new path and never replaces an existing file. Soft-deleting a session frees its name for reuse; exports and imports remap identities, and exports do not include private credentials.
+`asset delete` removes the artifact entity and its local file. `session remove-artifact` detaches the image from a session and, by default, reclaims the file when no other session references it. `session import-image` copies an external image into a session as a new artifact without changing the source file. This is the explicit opt-in for storage; one-off local processing uses `--file` instead and stores nothing. `asset save` writes a verified copy to a new path and never replaces an existing file. Soft-deleting a session frees its name for reuse; exports and imports remap identities, and exports do not include private credentials.
 
 TUI equivalents: `n` creates a session, `f` forks the current turn, `e` exports, `x` deletes with Yes/No confirmation, `d` removes the current image, `o` / `O` open the image or folder, `i` imports an image and `S` saves a copy, and `c` opens cache cleanup. In the cache page, review the list and click Purge (or press `p`), then answer Yes/No. The app checks the confirmed list before deleting; if the list changes, it refreshes and asks you to confirm again. Cleanup results and any failed items remain visible. CLI cleanup still uses `--plan ... --yes`.
 
@@ -480,13 +479,17 @@ imagen batch wait bat_... --timeout 600
 }
 ```
 
-Give every child its own distinct session: `batch submit` resolves each child's session reference (by ID or name) and refuses the batch offline before planning or dispatching if two children resolve to the same session ID (for example, one using `ses_...` and another using that session's name). Children succeed or fail independently. A partial failure does not re-run the whole batch; plan a new request only for the children that definitively failed. If a child's outcome is unknown, inspect that job before deciding. Judge a child by `data.summary.state`, then `job get`, then `session show` (`data.turns[].publication_state`) — a saved job is not proof the session published it.
+Give every child its own distinct session: `batch submit` resolves each child's session reference (by ID or name) and refuses the batch offline before planning or dispatching if two children resolve to the same session ID (for example, one using `ses_...` and another using that session's name). Children succeed or fail independently. A partial failure does not re-run the whole batch; plan a new request only for the children that definitively failed. If a child's outcome is unknown, inspect that job before deciding. Judge a child by `data.summary.state`, then `job get`, then `session show` (`data.turns[].publication_state`): a saved job is not proof the session published it. If submission fails without a batch ID, check the original sessions with `session show` and `job get` before resubmitting. Some requests may already have been sent.
 
 `batch submit` itself does not accept `--dry-run`; to preview children before submitting, run `imagen generate --input-json child.json --dry-run` (or `edit`) per child. `--dry-run` does not dispatch to a provider, but it is not read-only: it still writes the frozen plan to the workspace and stages any `file:` inputs, so pass an isolated `--workspace` when previews must not write.
 
 Batch submission sends real requests. In the CLI, `batch submit` approves and executes directly without a second prompt; in the TUI command palette (`:` → `batch submit`), submitting the form opens a confirmation dialog (defaulting to No) showing the request count and charge disclosure before dispatching. Obtain explicit authorization for the whole batch first.
 
 ## Local postprocessing
+
+In the workbench, press `i` to pick a file. If a session is open, choose **No** to preview the file, **Yes** to import a copy, or Esc to cancel. With no session, the preview opens directly. Press `S` in the external preview to copy that file to a new path.
+
+In the `sheet` form, enter comma-separated paths or a JSON array in `files`. This disables the saved-image checklist. Clear `files` to use the checked images again.
 
 Postprocessing is experimental. The CLI and TUI share one catalog, and every description states what the method does, what may change, and what may be lost.
 
@@ -517,11 +520,13 @@ What each transform may change:
 - Frequency suppression can delete intentional halftone patterns.
 - Difference metrics report numbers; open the images to judge the result.
 
-File mode is the default for local processing: give `--file PATH` instead of an artifact id and the result goes to a new file (default sibling `<stem>.imagen<ext>`, or `--to PATH`), never overwriting the source or any existing file. Add `--store --session SES` only when the result should also be filed in the workspace. Stored sources keep the existing behavior and save a new artifact. `compare` accepts two files or two artifact ids; `sheet` accepts `--files` (repeatable) or `--artifacts`.
+For `transform`, `superres run`, and `matting run`, give `--file PATH` instead of an artifact ID to write a new file (default sibling `<stem>.imagen<ext>`, or `--to PATH`). Imagen never overwrites the source or any existing file. Add `--store --session SES` to also save the result in the workspace. Stored inputs produce a new artifact.
+
+`compare` returns metrics only, whether you supply two files or two artifact IDs. For `sheet`, repeat `--files` for each input file or use `--artifacts` for stored images.
 
 `Metadata Cleanup` (`--preset 'Metadata Cleanup'` or `--op strip_metadata`) applies EXIF orientation, re-encodes, and drops EXIF, XMP, IPTC, C2PA and PNG text chunks; the ICC color profile is kept. PNG-to-PNG output keeps the exact pixels. It does not remove pixel-level watermarks such as SynthID. The result is a new file or artifact and the source stays untouched.
 
-TUI: `t` opens ordinary image processing; `p` edits parameters; `enter` applies. `u` opens the model workbench for the active image — or opens a file picker for an external file when no image is open (including in an empty workspace); **More → Process external file** opens the same external-file picker anytime. The model workbench offers actual model entries, ACG/restoration filters, original preview, expected output dimensions, and backend/tile/overlap/timeout controls. Stored artifacts can run in the foreground or background; external-file runs default to **File only** (writing a sibling file without storing it, with **File + store** opt-in when a session is open) and run synchronously with the same license and budget confirmations. Download weights and confirm each run separately; `s` manages local weights and runtimes. The import action (`i`) opens a picked file in place by default; only an explicit Yes stores a copy in the current session.
+TUI: `t` opens ordinary image processing; `p` edits parameters; `enter` applies. `u` opens the model workbench for the active image, or opens a file picker for an external file when no image is open (including in an empty workspace); **More → Process external file** opens the same external-file picker anytime. The model workbench offers actual model entries, ACG/restoration filters, original preview, expected output dimensions, and backend/tile/overlap/timeout controls. Stored artifacts can run in the foreground or background; external-file runs default to **File only** (writing a sibling file without storing it, with **File + store** opt-in when a session is open) and run synchronously with the same license and budget confirmations. Download weights and confirm each run separately; `s` manages local weights and runtimes. The import action (`i`) opens a picked file in place by default; only an explicit Yes stores a copy in the current session.
 
 ### Blocking, background jobs, and progress
 
@@ -541,7 +546,7 @@ Starting a worker also runs any queued generation requests. Review that queue be
 
 CLI progress appears on stderr in an interactive terminal. JSON returns one final result; JSONL includes progress events. The TUI shows the same processing stages: ordinary pipelines count completed steps, model inference counts completed tiles, and loading/encoding/saving use an activity indicator. Remote generation shows observable stages rather than an estimated percentage. Completed background outputs appear in the TUI automatically.
 
-Local processing has two adjustable limits. The deadline adapts to the image size and the selected operators; set `IMAGEN_POSTPROCESS_TIMEOUT` (seconds, `0` disables it) or write `"postprocess_timeout_seconds"` in `config.json` to replace it. For one run, `--timeout` on `transform`, `superres run`, and `matting run` accepts finite numbers from `0` to `86400` seconds — including fractional seconds (for example `--timeout 1.5`) and `0` to disable the deadline — while wait/execute commands (`job wait`, `batch wait`, `plan execute`) require a positive whole integer. The working-memory cap defaults to 2 GiB; set `IMAGEN_POSTPROCESS_MEMORY_MB` (MiB, `0` removes the cap and its confirmation prompt) or `"postprocess_memory_mb"` in the same file, which lives in the platform user config directory for `imagen-cli`. Above the cap, a run asks for confirmation instead of failing silently.
+Local processing has two adjustable limits. The deadline adapts to the image size and the selected operators; set `IMAGEN_POSTPROCESS_TIMEOUT` (seconds, `0` disables it) or write `"postprocess_timeout_seconds"` in `config.json` to replace it. For one run, `--timeout` on `transform`, `superres run`, and `matting run` accepts finite numbers from `0` to `86400` seconds, including fractional seconds (for example `--timeout 1.5`) and `0` to disable the deadline, while wait/execute commands (`job wait`, `batch wait`, `plan execute`) require a positive whole integer. The working-memory cap defaults to 2 GiB; set `IMAGEN_POSTPROCESS_MEMORY_MB` (MiB, `0` removes the cap and its confirmation prompt) or `"postprocess_memory_mb"` in the same file, which lives in the platform user config directory for `imagen-cli`. Above the cap, a run asks for confirmation instead of failing silently.
 
 The processing timeout stops that computation. A `job wait` timeout only stops waiting; the job continues. Local cancellation stops queued or running processing without saving a partial image.
 
@@ -600,57 +605,6 @@ ImagenCli after installation. In a uv-managed source checkout, keep `--extra ai-
 The TUI command palette exposes the same backend and acceptance choices.
 Before trusting a backend for a full image, `imagen superres doctor --backend cuda` runs one tile on a 32×32 sample and reports which provider actually ran. It proves the backend, not output quality.
 
-## Local matting
-
-By default, matting predicts an alpha channel locally and writes a new RGBA file with `--file` (not stored unless `--store --session` is added), or a new RGBA artifact for stored inputs; the source is never modified. It is what makes the alpha-only operators usable: `sticker_outline` and `background_blur` both refuse an ordinary RGB image.
-
-```bash
-imagen matting models
-imagen matting install --model birefnet-lite --accept
-imagen matting run --file photo.png
-imagen matting run --file photo.png --provider local --to cutout.png
-imagen transform --file photo.png --preset '抠图贴纸 (Cutout Sticker)'
-```
-
-`s` lists both model families in one table, with a Family column. The shipped default is `birefnet-lite`: an MIT-licensed BiRefNet_lite ONNX export with a 1024×1024 input. It holds soft edges on hair and fur for illustrations and photographs alike. Weights are never bundled; each entry is pinned to a SHA-256 and downloaded only with `--accept`.
-
-### Cutouts come from three families
-
-| Family | How | Runs on | Where the image goes | Cost |
-|---|---|---|---|---|
-| Local | `imagen matting run --provider local` | this machine (`--backend cpu/cuda/openvino`) | never leaves the machine | weights, downloaded once |
-| Your own worker | `imagen matting run --provider remote --remote NAME --accept-remote DIGEST` | the container you built (Salad, Modal, any endpoint) | your endpoint | you pay the compute |
-| Vendor API | `imagen matting run --provider api --model owner/name --accept-api DIGEST` | Replicate | **api.replicate.com** | the vendor bills each run |
-
-One `--provider local|api|remote` selector names where the work runs. Omitting it keeps the previous inference: a vendor `owner/name` model implies `api`, `--remote` implies `remote`, anything else is `local`. The three paths are strictly mutually exclusive: `--provider remote` requires `--remote NAME` (and a stored artifact; it returns `validation_error` instead of falling back to local), and combining `--provider local`, `--provider api`, or an `owner/name` model with `--remote` — or an explicit local `--backend` with an API model — returns `validation_error` without dispatching. Files use `--provider local` (or `api`).
-
-```bash
-imagen matting models                                    # local and hosted, with a backend column
-imagen matting run --file photo.png --provider api --model sprited/birefnet-toonout    # prints the digest, uploads nothing
-imagen matting run --file photo.png --provider api --model sprited/birefnet-toonout --accept-api DIGEST --to cutout.png
-```
-
-`sprited/birefnet-toonout` is the default hosted model: ToonOut, an MIT-licensed BiRefNet fine-tune for anime and line art. `sprited/birefnet` exposes the official variant set (this command always uses `variant=general`, `precision=fp32`, `output_format=cutout`), `men1scus/birefnet` is the most-used packaging, and `m-kunz/birefnet_portrait` is portrait-tuned. `sprited/birefnet-video` is listed but not implemented.
-
-The token is read from `REPLICATE_API_TOKEN` (or `--replicate-key-ref`); it never reaches the config file, the artifact database or error output. Nothing is uploaded until `--accept-api` carries the digest of the exact request — source bytes, model and every parameter. A returned image that does not decode, or whose size disagrees with the source, is a failure and publishes nothing.
-
-Non-commercial weights are deliberately absent from the catalog. Bria RMBG-2.0, for example, is CC BY-NC 4.0 and needs a separate commercial agreement, so it is not a drop-in default here.
-
-`--tile 0` uses the model's native input size as the default tile size (large images still run multiple tiles); a positive value overrides the tile size, and `--overlap` keeps tile seams out of hair edges. `--feather` blurs the alpha and `--edge-shift` moves the apparent boundary; both default to `0`.
-
-In the TUI, open the transform page and choose a matting preset; the model picker lists hosted `api:replicate` models beside local weights. Imagen first displays the exact upload destination and per-run billing note with its request digest; the image is sent only after you confirm. API models do not download weights and do not run through the local ONNX pipeline.
-
-On a GPU with little memory the graph's fixed 1024x1024 input can fail to allocate
-in fp32; a 4 GB card cannot. `--precision auto` runs fp32 first and, on an
-allocation failure, derives a half-precision copy of the pinned weights, caches it
-beside them, and retries once. `--precision fp16` goes straight to that path and
-`--precision fp32` never falls back. Measured on an RTX 2050: fp32 fails on an
-822 MB allocation, fp16 runs, and the alpha differs from the CPU fp32 reference by
-at most 3/255 (mean 0.034/255). `imagen matting doctor` reports `precision_used`
-and `fp16_cached`.
-
-A matte is a prediction, not a guarantee. Thin strands, glass and semi-transparent material can be judged wrong, and an inaccurate matte leaves background colour on the edge.
-
 Run upscaling or same-size restoration through the dedicated model-processing command (file-first by default; pass an artifact ID or add `--store --session` when you want a stored artifact):
 
 ```bash
@@ -689,6 +643,57 @@ imagen transform ARTIFACT_ID --op 'cel_banding_reduce:strength=0.4'
 Downloaded weights are staged, checked against a pinned SHA-256 digest, and only then published into the weights directory. Failed or mismatched downloads leave no usable weight behind.
 
 Imagen installs the upscaling runtime and weights only when you run the install command and accept the license. Source and weight licenses are granted separately, so read the weight license before downloading. The model generates new detail when it reconstructs texture, and that detail may differ from the source image.
+
+## Local matting
+
+By default, matting predicts an alpha channel locally and writes a new RGBA file with `--file` (not stored unless `--store --session` is added), or a new RGBA artifact for stored inputs; the source is never modified. It is what makes the alpha-only operators usable: `sticker_outline` and `background_blur` both refuse an ordinary RGB image.
+
+```bash
+imagen matting models
+imagen matting install --model birefnet-lite --accept
+imagen matting run --file photo.png
+imagen matting run --file photo.png --provider local --to cutout.png
+imagen transform --file photo.png --preset '抠图贴纸 (Cutout Sticker)'
+```
+
+`s` lists both model families in one table, with a Family column. The shipped default is `birefnet-lite`: an MIT-licensed BiRefNet_lite ONNX export with a 1024×1024 input. It holds soft edges on hair and fur for illustrations and photographs alike. Weights are never bundled; each entry is pinned to a SHA-256 and downloaded only with `--accept`.
+
+### Cutouts come from three families
+
+| Family | How | Runs on | Where the image goes | Cost |
+|---|---|---|---|---|
+| Local | `imagen matting run --provider local` | this machine (`--backend cpu/cuda/openvino`) | never leaves the machine | weights, downloaded once |
+| Your own worker | `imagen matting run --provider remote --remote NAME --accept-remote DIGEST` | the container you built (Salad, Modal, any endpoint) | your endpoint | you pay the compute |
+| Vendor API | `imagen matting run --provider api --model owner/name --accept-api DIGEST` | Replicate | **api.replicate.com** | the vendor bills each run |
+
+One `--provider local|api|remote` selector names where the work runs. Omitting it keeps the previous inference: a vendor `owner/name` model implies `api`, `--remote` implies `remote`, anything else is `local`. The three paths are strictly mutually exclusive: `--provider remote` requires `--remote NAME` (and a stored artifact; it returns `validation_error` instead of falling back to local), and combining `--provider local`, `--provider api`, or an `owner/name` model with `--remote`, or an explicit local `--backend` with an API model, returns `validation_error` without dispatching. Files use `--provider local` (or `api`).
+
+```bash
+imagen matting models                                    # local and hosted, with a backend column
+imagen matting run --file photo.png --provider api --model sprited/birefnet-toonout    # prints the digest, uploads nothing
+imagen matting run --file photo.png --provider api --model sprited/birefnet-toonout --accept-api DIGEST --to cutout.png
+```
+
+`sprited/birefnet-toonout` is the default hosted model: ToonOut, an MIT-licensed BiRefNet fine-tune for anime and line art. `sprited/birefnet` exposes the official variant set (this command always uses `variant=general`, `precision=fp32`, `output_format=cutout`), `men1scus/birefnet` is the most-used packaging, and `m-kunz/birefnet_portrait` is portrait-tuned. `sprited/birefnet-video` is listed but not implemented.
+
+The token is read from `REPLICATE_API_TOKEN` (or `--replicate-key-ref`); it never reaches the config file, the artifact database or error output. Nothing is uploaded until `--accept-api` carries the digest of the exact request: source bytes, model and every parameter. A returned image that does not decode, or whose size disagrees with the source, is a failure and publishes nothing.
+
+Non-commercial weights are deliberately absent from the catalog. Bria RMBG-2.0, for example, is CC BY-NC 4.0 and needs a separate commercial agreement, so it is not a drop-in default here.
+
+`--tile 0` uses the model's native input size as the default tile size (large images still run multiple tiles); a positive value overrides the tile size, and `--overlap` keeps tile seams out of hair edges. `--feather` blurs the alpha and `--edge-shift` moves the apparent boundary; both default to `0`.
+
+In the TUI, open the transform page and choose a matting preset; the model picker lists hosted `api:replicate` models beside local weights. Imagen first displays the exact upload destination and per-run billing note with its request digest; the image is sent only after you confirm. API models do not download weights and do not run through the local ONNX pipeline.
+
+On a GPU with little memory the graph's fixed 1024x1024 input can fail to allocate
+in fp32; a 4 GB card cannot. `--precision auto` runs fp32 first and, on an
+allocation failure, derives a half-precision copy of the pinned weights, caches it
+beside them, and retries once. `--precision fp16` goes straight to that path and
+`--precision fp32` never falls back. Measured on an RTX 2050: fp32 fails on an
+822 MB allocation, fp16 runs, and the alpha differs from the CPU fp32 reference by
+at most 3/255 (mean 0.034/255). `imagen matting doctor` reports `precision_used`
+and `fp16_cached`.
+
+A matte is a prediction, not a guarantee. Thin strands, glass and semi-transparent material can be judged wrong, and an inaccurate matte leaves background colour on the edge.
 
 ## Watermark removal
 
@@ -740,7 +745,7 @@ It runs in-process and needs no `remove-ai-watermarks` environment, no diffusion
 model, and no license confirmation beyond the weights you already fetched. Missing
 weights are reported with the `imagen superres fetch --model NAME --accept` command
 to run. `--factor` is downscale-only (`0 < factor <= 1`) and defaults to `1/scale`,
-so the output keeps the source size up to rounding — an odd width or height loses a
+so the output keeps the source size up to rounding. An odd width or height loses a
 pixel, which is why the report always lists `input_size`, `intermediate_size` and
 `output_size` instead of leaving the change implicit. The result is always written
 as PNG (a JPEG source changes container) and keeps the source's embedded ICC
@@ -777,7 +782,7 @@ imagen watermark video batch ./videos --mode all --to ./videos_clean
 
 Image batch modes are `visible`, `metadata`, `all`, and `invisible`; video batch modes are `all`, `visible`, and `metadata`. The output directory must be outside the source directory and empty, so an existing file is never replaced. A per-file failure is reported in `data.report.errors` and does not abort the run. Batches write plain files rather than managed artifacts, so they create no session/artifact records and no per-run budget digest; image `all` and `invisible` still require `--accept-license`.
 
-### Remote GPU endpoints
+## Remote GPU endpoints
 
 Watermark work can run on a registered remote worker instead of the local GPU:
 
@@ -787,11 +792,17 @@ imagen remote status worker
 imagen watermark invisible ARTIFACT_ID --remote worker --pipeline sdxl-zimage --accept-license
 ```
 
-`remote add` probes `/v1/meta` and stores nothing if the probe fails. Before anything is uploaded, gates resolve in order — for `invisible`/`all`: license (`data.license` → `--accept-license`), then budget when capped (`data.budget.digest` → `--budget-approval DIGEST`), then the upload itself (`data.job_digest` → `--accept-remote DIGEST`). Review the destination and rerun the identical command, retaining every flag already added. Credentials stay as `env:`, `keyring:`, or `private:` references and are never printed.
+`remote add` probes `/v1/meta` and stores nothing if the probe fails. Before anything is uploaded, gates resolve in order. For `invisible`/`all`, confirm license (`data.license` → `--accept-license`), then budget when capped (`data.budget.digest` → `--budget-approval DIGEST`), then the upload itself (`data.job_digest` → `--accept-remote DIGEST`). Review the destination and rerun the identical command, retaining every flag already added. Credentials stay as `env:`, `keyring:`, or `private:` references and are never printed.
 
 Inspect and recover recorded jobs with `remote jobs list`, `remote job get`, `remote job resume`, `remote job retry-interrupted`, and `remote job cancel`. `resume` re-reads a queued, running, or succeeded job; `retry-interrupted` reuses the same digest only for an interrupted job. An `unknown` outcome is recorded, not retried automatically. `--max-seconds` bounds polling for queue and shared-volume endpoints; a sync endpoint answers within its own short limit.
 
-### Deploying the worker (Modal or Salad)
+Matting also runs on a registered worker. The image must have been built with matting enabled (`IMAGEN_MATTING=1`, the default); `/v1/meta` reports `capabilities.matte`, and a worker without it fails instead of falling back:
+
+```bash
+imagen matting run ARTIFACT_ID --remote worker --accept-remote DIGEST
+```
+
+## Deploying the worker (Modal or Salad)
 
 The repository ships one worker image with two deployment targets: `deploy/modal_app.py` for Modal and `deploy/salad/` for SaladCloud. These files are not packaged in the wheel, so deployment runs from a checkout; [deploy/README.md](deploy/README.md) covers the Modal secret, GPU sizing, and verification, and [deploy/salad/README.md](deploy/salad/README.md) covers queue mode.
 
@@ -803,7 +814,7 @@ imagen remote add salad --endpoint https://GROUP.salad.cloud --credential-ref en
 
 Salad's Container Gateway requires the extra `--gateway-credential-ref env:SALAD_API_KEY`; the worker's own bearer token stays in `--credential-ref`. Publishing an image or creating cloud resources is outward-facing, so do it only after explicit authorization.
 
-`imagen deploy` manages both control planes from the checkout. `deploy status` is read-only and reports readiness, the registered remote, and drift warnings; `deploy update` prints a plan and needs `--accept`. Renaming a Salad group is create-then-delete in a single invocation: preview first, get separate consent for creating the new group and for deleting the old one, then pass `--accept --yes` together — both flags must be present before it starts, there is no second confirmation after readiness, and the old group is deleted once the new one answers `/readyz`. Credentials accept `env:NAME` or `private:NAME`; `imagen deploy secret set --name NAME --key-file PATH` stores one privately and prints only its reference. Every Salad command needs `--salad-org` and `--salad-project`, either on the command line or as `deploy.salad.organization` and `deploy.salad.project` in `config.json`.
+`imagen deploy` manages both control planes from the checkout. `deploy status` is read-only and reports readiness, the registered remote, and drift warnings; `deploy update` prints a plan and needs `--accept`. Renaming a Salad group is create-then-delete in a single invocation: preview first, get separate consent for creating the new group and for deleting the old one, then pass `--accept --yes` together. Both flags must be present before it starts, there is no second confirmation after readiness, and the old group is deleted once the new one answers `/readyz`. Credentials accept `env:NAME` or `private:NAME`; `imagen deploy secret set --name NAME --key-file PATH` stores one privately and prints only its reference. Every Salad command needs `--salad-org` and `--salad-project`, either on the command line or as `deploy.salad.organization` and `deploy.salad.project` in `config.json`.
 
 ```bash
 imagen deploy status --vendor salad --name imagen-worker-3090 --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN --salad-org ORGANIZATION --salad-project PROJECT
@@ -827,12 +838,6 @@ A push also rewrites the manifest so every layer carries the OCI media type. Doc
 ```bash
 imagen deploy remove --vendor salad --name imagen-worker-3090 --salad-key-ref env:SALAD_API_KEY --salad-org ORGANIZATION --salad-project PROJECT --accept --yes
 imagen deploy remove --vendor modal --modal-token-id-ref env:MODAL_TOKEN_ID --modal-token-secret-ref env:MODAL_TOKEN_SECRET --accept --yes
-```
-
-Matting also runs on a registered worker. The image must have been built with matting enabled (`IMAGEN_MATTING=1`, the default); `/v1/meta` reports `capabilities.matte`, and a worker without it fails instead of falling back:
-
-```bash
-imagen matting run ARTIFACT_ID --remote worker --accept-remote DIGEST
 ```
 
 ## Agent skills
@@ -859,7 +864,11 @@ In a human terminal, `imagen skills` offers Status, Install, Update, and Uninsta
 - Without a terminal, with `--no-interactive`, or with machine output, no prompts appear. Existing subcommands retain their defaults: project scope, `universal` target, all bundled skills, and no force. Bare `skills list` in scripts still inspects both scopes. `imagen skills` itself requires a human terminal; scripts must name a subcommand. Bare `imagen` still prints help outside an interactive terminal.
 - `skills update` uses the skills bundled with the installed CLI; it does not upgrade the CLI package. Missing copies show an install command. Repeat install reports existing copies and points to update; repeat update/uninstall is safe. Explicit CLI `--force` retains its existing meaning; removing modified managed skills additionally requires `--yes`.
 
-The TUI exposes the same choices through **More actions → Agent skills**, or `skills` in the command palette. Force-enabled actions open a separate confirmation; confirming removal supplies the CLI's `--yes`. The command palette keeps invalid values editable, including invalid execution options such as timeout.
+In the TUI, open **More actions → Agent skills** or choose `skills` in the command palette. Select a scope, use Space to check agent targets, then highlight a skill. Press `i` to install, `u` to update, `d` to uninstall, or `r` to refresh. Clearing all targets disables changes. Uninstalling requires confirmation. Discarding local edits requires a separate confirmation, which supplies `--yes` for forced removal.
+
+For project-only targets, specify the scope when checking status, for example `imagen skills list --scope project --target promptscript --agent`.
+
+The command palette keeps invalid values editable, including invalid execution options such as timeout.
 
 The interactive launcher and TUI cover common image and provider workflows, but are not a universal replacement for every CLI option. Machine formatting (`--agent`, `--output json/jsonl`) and unattended execution (`--no-interactive`) stay explicit. Choose an image workspace from the `imagen` launcher or pass `--workspace`; bulk JSON batch input and advanced deployment settings retain their CLI/schema interfaces and command-palette forms.
 
@@ -909,7 +918,7 @@ Sessions, plans, jobs, managed images, cache, and private credentials live in th
 - Session exports exclude private credentials.
 - Provider errors are reduced to safe categories; raw response bodies stay out of human output.
 - Unknown creation outcomes wait for you to inspect the job; Imagen sends no automatic retry.
-- Postprocessing writes a new file (file mode, the default) or a new artifact (stored mode) and leaves the source untouched. Nothing reaches the workspace database unless you pass `--store`.
+- Operations that produce an image write a new file or artifact and leave the source untouched. For local file inputs, saving the result in the workspace requires `--store`. `compare` returns metrics only.
 - Model weights download only after you accept the license.
 - Elevation runs only after an interactive confirmation.
 
@@ -951,6 +960,33 @@ imagen tui
 **Video commands report a missing ffmpeg or dependency.** Install `ffmpeg` and `ffprobe`, run `imagen watermark setup --extras visible,video,diffusion --accept`, then restart Imagen. `video invisible` and `--include-invisible` are lossy and cannot certify SynthID removal.
 
 **A command fails with `permission_denied`.** Check the file permissions and required platform privileges before retrying. Where supported, an interactive terminal offers elevation for the same command, defaulting to No. Machine output modes, `--no-interactive`, and the TUI do not launch UAC; an agent must ask its human before any elevated action.
+
+## What's new
+
+The current release is [v0.1.36](https://pypi.org/project/imagen-cli/0.1.36/).
+
+- **External files** open in the workbench without importing. Press `S` in the preview to save a copy. Contact sheets accept files even in an empty workspace.
+- **Agent skills** now show per-target installation status and fit an 80×24 terminal. Clearing all targets disables changes.
+
+- **Interactive setup:** start with `imagen`, choose an image workspace or open the workbench and Skills manager.
+- **Consistent Skills maintenance:** install, status, update, and uninstall share scope, agent, and subset choices, with review and protected local edits.
+- **Recoverable forms:** TUI validation keeps your input; Skills overrides require separate confirmation.
+
+Also available:
+
+- **NovelAI-compatible generation:** text-to-image, single-image img2img, Vibe inspiration, and precise character references in the CLI and TUI.
+- **Separate Vibe preparation:** review encoding uploads and possible charges before execution; reuse matching private local encodings.
+- **Explicit gateway transport:** Vibe encoding uses official JSON by default, with opt-in multipart for documented gateways. Generation remains JSON.
+- **Updated bundled skills:** NovelAI workflows and batch inspection guidance.
+
+Compatibility has been tested offline, not against live or paid services. Hosted matting, local watermark resampling, and remote-job cleanup remain available.
+
+The watermark workbench also includes:
+
+- **Images:** `watermark identify`, `metadata`, `visible`, `erase`, `invisible`, `all`, and `classify`, with explicit license and memory-budget gates.
+- **Video:** `watermark video identify`, `metadata`, `visible`, `all`, and `invisible`, including stream-copy metadata removal and stable visible-mark removal.
+- **Batches:** `watermark batch` and `watermark video batch` process a directory into a new, empty output directory without touching the source.
+- **Isolated extras:** `watermark setup --extras ...` installs only the dependency groups a task needs, such as `visible,video,diffusion`.
 
 ## Roadmap
 
