@@ -35,7 +35,10 @@ def test_import_image_links_a_published_artifact(workspace, tmp_path):
     source.write_bytes(original)
 
     data = import_image(
-        container.repositories, container.artifact_store, session.id, source,
+        container.repositories,
+        container.artifact_store,
+        session.id,
+        source,
     )
 
     identity = data["artifact"]["id"]
@@ -54,7 +57,10 @@ def test_import_image_rejects_missing_unknown_and_non_image(workspace, tmp_path)
         import_image(container.repositories, container.artifact_store, session.id, missing)
     with pytest.raises(KeyError):
         import_image(
-            container.repositories, container.artifact_store, "ses_unknown", _write(tmp_path),
+            container.repositories,
+            container.artifact_store,
+            "ses_unknown",
+            _write(tmp_path),
         )
     broken = tmp_path / "broken.png"
     broken.write_bytes(b"not an image")
@@ -73,42 +79,59 @@ def test_import_image_rejects_oversized_files(workspace, tmp_path, monkeypatch):
 def test_save_artifact_copies_verified_bytes(workspace, tmp_path):
     container, _, session = workspace
     data = import_image(
-        container.repositories, container.artifact_store, session.id, _write(tmp_path),
+        container.repositories,
+        container.artifact_store,
+        session.id,
+        _write(tmp_path),
     )
     destination = tmp_path / "saved.png"
 
     saved = save_artifact_copy(
-        container.repositories, container.artifact_store, data["artifact"]["id"], destination,
+        container.repositories,
+        container.artifact_store,
+        data["artifact"]["id"],
+        destination,
     )
 
     assert saved["path"] == str(destination.absolute())
-    assert destination.read_bytes() == container.artifact_store.get(
-        data["artifact"]["id"]
-    ).read_bytes()
+    assert (
+        destination.read_bytes()
+        == container.artifact_store.get(data["artifact"]["id"]).read_bytes()
+    )
     assert container.artifact_store.get(data["artifact"]["id"]).exists()
 
 
 def test_save_artifact_never_overwrites(workspace, tmp_path):
     container, _, session = workspace
     data = import_image(
-        container.repositories, container.artifact_store, session.id, _write(tmp_path),
+        container.repositories,
+        container.artifact_store,
+        session.id,
+        _write(tmp_path),
     )
     destination = tmp_path / "saved.png"
     destination.write_bytes(b"keep me")
     with pytest.raises(FileExistsError):
         save_artifact_copy(
-            container.repositories, container.artifact_store,
-            data["artifact"]["id"], destination,
+            container.repositories,
+            container.artifact_store,
+            data["artifact"]["id"],
+            destination,
         )
     assert destination.read_bytes() == b"keep me"
     with pytest.raises(ValueError):
         save_artifact_copy(
-            container.repositories, container.artifact_store,
-            data["artifact"]["id"], tmp_path / "absent" / "saved.png",
+            container.repositories,
+            container.artifact_store,
+            data["artifact"]["id"],
+            tmp_path / "absent" / "saved.png",
         )
     with pytest.raises(ValueError):
         save_artifact_copy(
-            container.repositories, container.artifact_store, data["artifact"]["id"], tmp_path,
+            container.repositories,
+            container.artifact_store,
+            data["artifact"]["id"],
+            tmp_path,
         )
 
 
@@ -116,23 +139,50 @@ def test_cli_handlers_report_statuses(workspace, tmp_path):
     container, _, session = workspace
     source = _write(tmp_path)
     status, data = history.import_image_(
-        container.repositories, container.artifact_store, session.id, str(source),
+        container.repositories,
+        container.artifact_store,
+        session.id,
+        str(source),
     )
     assert status == "succeeded"
     identity = data["artifact"]["id"]
-    assert history.import_image_(
-        container.repositories, container.artifact_store, "ses_missing", str(source),
-    )[0] == "not_found"
-    assert history.import_image_(
-        container.repositories, container.artifact_store, session.id, str(tmp_path / "no.png"),
-    )[0] == "not_found"
+    assert (
+        history.import_image_(
+            container.repositories,
+            container.artifact_store,
+            "ses_missing",
+            str(source),
+        )[0]
+        == "not_found"
+    )
+    assert (
+        history.import_image_(
+            container.repositories,
+            container.artifact_store,
+            session.id,
+            str(tmp_path / "no.png"),
+        )[0]
+        == "not_found"
+    )
     destination = tmp_path / "copy.png"
-    assert asset.save_(
-        container.repositories, container.artifact_store, identity, str(destination),
-    )[0] == "succeeded"
-    assert asset.save_(
-        container.repositories, container.artifact_store, identity, str(destination),
-    )[0] == "conflict"
+    assert (
+        asset.save_(
+            container.repositories,
+            container.artifact_store,
+            identity,
+            str(destination),
+        )[0]
+        == "succeeded"
+    )
+    assert (
+        asset.save_(
+            container.repositories,
+            container.artifact_store,
+            identity,
+            str(destination),
+        )[0]
+        == "conflict"
+    )
 
 
 def test_cli_parser_accepts_both_commands():
@@ -218,6 +268,52 @@ def test_tui_import_and_save_actions(workspace, tmp_path):
 
     asyncio.run(scenario())
     assert destination.read_bytes() == source.read_bytes()
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_tui_external_image_opens_and_saves_without_import(workspace, tmp_path, existing):
+    import asyncio
+
+    from imagen_cli.cli.tui.model_process import ModelProcessScreen
+
+    container, _, session = workspace
+    external = tmp_path / "outside.png"
+    external.write_bytes(_png("blue"))
+    destination = tmp_path / "copy.png"
+
+    async def scenario():
+        app = WorkbenchApp(Deps(container.repositories, container.artifact_store))
+        async with app.run_test(size=(100, 30)) as pilot:
+            if existing:
+                app.current = session.id
+                app._import_chosen(_write(tmp_path))
+                await pilot.pause()
+                app.film_items = app._load_artifacts(session.id)
+                app.film_index = 0
+                original_screen = app.screen
+                app._import_destination(external, session.id)
+                await pilot.press("escape")
+                assert app.screen is original_screen
+                app._import_destination(external, session.id)
+                await pilot.press("n")
+            else:
+                app._import_destination(external)
+            await pilot.pause()
+            assert isinstance(app.screen, ModelProcessScreen)
+            assert app.screen.path == external
+            await pilot.press("S")
+            assert isinstance(app.screen, FilePickerScreen)
+            await app.screen.dismiss(destination)
+            await pilot.pause()
+            assert destination.read_bytes() == external.read_bytes()
+            destination.write_bytes(b"keep")
+            await pilot.press("S")
+            await app.screen.dismiss(destination)
+            await pilot.pause()
+            assert destination.read_bytes() == b"keep"
+            assert len(app._load_artifacts(session.id)) == int(existing)
+
+    asyncio.run(scenario())
 
 
 def _write(directory: Path) -> Path:

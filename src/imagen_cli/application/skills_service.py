@@ -421,7 +421,8 @@ def uninstall_(
             expected = record["files"]
             actual = _manifest(target, name)["files"]
             if expected != actual and not (force and yes):
-                conflicts.append({"name": name, "path": str(target), "agent": agent})
+                conflicts.append({"name": name, "path": str(target), "agent": agent,
+                                  "reason": "modified"})
             else:
                 targets.append((agent, name, target))
     if conflicts:

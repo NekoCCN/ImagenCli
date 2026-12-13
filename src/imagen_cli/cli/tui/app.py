@@ -458,6 +458,13 @@ class ConfirmScreen(Modal[bool]):
         self.dismiss(False)
 
 
+class ImportDestinationScreen(ConfirmScreen):
+    """No opens the external file. Escape cancels the picker workflow."""
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
 class FormScreen(Modal[dict[str, str] | None]):
     """Small labelled form; Enter submits, Escape cancels."""
 
@@ -560,7 +567,8 @@ class FilePickerScreen(Modal[Path | None]):
         self.mode = mode
         self.heading = title or (
             t("Import image or video", "导入图片或视频")
-            if mode == "open" else t("Save image as", "图片另存为")
+            if mode == "open"
+            else t("Save image as", "图片另存为")
         )
         self.directory = Path(start).expanduser()
         self.items: list[Path] = []
@@ -2673,7 +2681,6 @@ def _convert_arguments(command: str, values: dict[str, str]) -> dict[str, Any]:
     return arguments
 
 
-
 class SkillsScreen(Modal[bool]):
     """Manage bundled agent skills: status table plus install/update/uninstall.
 
@@ -2696,7 +2703,6 @@ class SkillsScreen(Modal[bool]):
         self.deps = deps
         self.scope = "project"
         self.agents: list[str] = []
-        self._agents_seeded = False
         self.rows: list[dict[str, Any]] = []
         self.table: DataTable[Any] = DataTable(id="skills-table")
         self.status = Static("", id="skills-status")
@@ -2708,12 +2714,10 @@ class SkillsScreen(Modal[bool]):
             Static(t("Agent skills", "Agent 技能"), classes="panel-title"),
             Static(
                 t(
-                    "i install · u update · d uninstall · r refresh · enter toggles "
-                    "selection\n"
-                    "Selected skills apply to every ticked agent target; scope switches "
-                    "between project and global.",
-                    "i 安装 · u 更新 · d 卸载 · r 刷新 · enter 切换选择\n"
-                    "所选技能会作用到每个勾选的 agent 目标；范围可在项目与全局之间切换。",
+                    "i install · u update · d uninstall · r refresh\n"
+                    "Space toggles agents. Enter installs the highlighted skill.",
+                    "i 安装 · u 更新 · d 卸载 · r 刷新\n"
+                    "空格勾选 agent，在技能行按 Enter 为勾选的目标安装。",
                 ),
                 classes="panel-hint",
             ),
@@ -2723,12 +2727,17 @@ class SkillsScreen(Modal[bool]):
                     [("project", "project"), ("global", "global")],
                     value="project",
                     id="skills-scope",
+                    allow_blank=False,
                 ),
                 id="skills-scope-row",
             ),
-            Static(t("Agents (tick targets; All = every agent this scope supports)",
-                     "Agent（勾选目标；All = 该范围支持的全部 agent）"),
-                   id="skills-agents-label"),
+            Static(
+                t(
+                    "Agents (tick targets; All = every agent this scope supports)",
+                    "Agent（勾选目标；All = 该范围支持的全部 agent）",
+                ),
+                id="skills-agents-label",
+            ),
             SelectionList(id="skills-agents"),
             self.table,
             self.status,
@@ -2748,14 +2757,20 @@ class SkillsScreen(Modal[bool]):
         self.table.cursor_type = "row"
         self.table.zebra_stripes = True
         self.table.add_columns(
-            t("Skill", "技能"), t("Bundled", "随包版本"), t("Installed", "已装版本"),
-            t("State", "状态"), t("Targets", "目标"),
+            t("Skill", "技能"),
+            t("Bundled", "随包版本"),
+            t("Installed", "已装版本"),
+            t("State", "状态"),
+            t("Targets", "目标"),
         )
+        from imagen_cli.application.skill_targets import prompt_order
+
+        _, self.agents = prompt_order(self.scope)
         self._rebuild_agents()
         self.action_refresh()
         self.table.focus()
 
-    def _rebuild_agents(self, keep: bool = True) -> None:
+    def _rebuild_agents(self) -> None:
         """Fill the agent picker for the current scope.
 
         Options: `all` (collapse to every agent supporting this scope) plus one
@@ -2764,15 +2779,8 @@ class SkillsScreen(Modal[bool]):
         """
         from imagen_cli.application.skill_targets import prompt_order, root_for
 
-        labels, preselected = prompt_order(self.scope)
-        if keep and self._agents_seeded:
-            current = set(self.agents)
-        else:
-            current = set(preselected)
-            self._agents_seeded = True
-        if "all" in current:
-            current.discard("all")
-            current.update(labels)
+        labels, _ = prompt_order(self.scope)
+        current = set(self.agents)
         self.agents = [name for name in labels if name in current]
         picker = self.query_one("#skills-agents", SelectionList)
         picker.clear_options()
@@ -2783,25 +2791,34 @@ class SkillsScreen(Modal[bool]):
         all_on = bool(labels) and set(self.agents) == set(labels)
         if labels:
             marker = "x" if all_on else " "
-            options.append(_Selection(
-                _Text(f"[{marker}] all \u2192 {root_for(labels[0], self.scope).parent}"),
-                "all", all_on,
-            ))
+            options.append(
+                _Selection(
+                    _Text(
+                        f"[{marker}] all → "
+                        + t(
+                            f"{len(labels)} agents in {self.scope}",
+                            f"{self.scope} 范围内的 {len(labels)} 个 agent",
+                        )
+                    ),
+                    "all",
+                    all_on,
+                )
+            )
         for name in labels:
             tick = "x" if name in self.agents else " "
-            options.append(_Selection(
-                _Text(f"[{tick}] {name} \u2192 {root_for(name, self.scope)}"),
-                name, name in self.agents,
-            ))
+            options.append(
+                _Selection(
+                    _Text(f"[{tick}] {name} \u2192 {root_for(name, self.scope)}"),
+                    name,
+                    name in self.agents,
+                )
+            )
         picker.add_options(options)
-        picker.styles.height = min(8, 2 + len(options))
 
     def _agent_kwargs(self) -> list[str]:
         """The `agents` argument for the service: explicit ticks, or all."""
         labels = self._targets()
-        if not self.agents:
-            return ["all"]
-        if set(self.agents) == set(labels):
+        if self.agents and set(self.agents) == set(labels):
             return ["all"]
         return list(self.agents)
 
@@ -2811,14 +2828,6 @@ class SkillsScreen(Modal[bool]):
 
         labels, _ = prompt_order(self.scope)
         return labels
-
-    def _call(self, name: str):  # type: ignore[no-untyped-def]
-        fn = getattr(self.deps, name, None)
-        if fn is None:
-            fn = _executor(self.deps)
-            command = "skills " + name.removeprefix("skills_")
-            return lambda **kw: fn(command, kw)
-        return fn
 
     def _summarize(self, data: dict[str, Any]) -> str:
         bits = []
@@ -2836,8 +2845,7 @@ class SkillsScreen(Modal[bool]):
             rows = data.get(key)
             if isinstance(rows, list) and rows:
                 labels = ", ".join(
-                    _sanitize(row.get("name") if isinstance(row, dict) else row)
-                    for row in rows
+                    _sanitize(row.get("name") if isinstance(row, dict) else row) for row in rows
                 )
                 bits.append(f"{key}: {labels}")
         current = data.get("current")
@@ -2853,10 +2861,14 @@ class SkillsScreen(Modal[bool]):
         present = installed.get(self.scope) if isinstance(installed, dict) else installed
         updates = row.get("update_available") or {}
         outdated = updates.get(self.scope) if isinstance(updates, dict) else updates
-        if present is True and outdated:
+        if isinstance(outdated, dict):
+            outdated = any(outdated.values())
+        if isinstance(present, dict):
+            if any(present.values()) and not all(present.values()) and not outdated:
+                return t("Partial", "部分安装")
+            present = any(present.values())
+        if present and outdated:
             return t("Update available", "有更新")
-        if present is True:
-            return t("Installed", "已安装")
         if present:
             return t("Installed", "已安装")
         return t("Not installed", "未安装")
@@ -2864,6 +2876,8 @@ class SkillsScreen(Modal[bool]):
     def _installed_version(self, row: dict[str, Any]) -> str:
         versions = row.get("installed_version") or {}
         value = versions.get(self.scope) if isinstance(versions, dict) else versions
+        if isinstance(value, dict):
+            value = ", ".join(sorted({_sanitize(v) for v in value.values() if v}))
         return _sanitize(value) if value else "—"
 
     def _targets_cell(self, row: dict[str, Any]) -> str:
@@ -2876,17 +2890,25 @@ class SkillsScreen(Modal[bool]):
     def action_refresh(self) -> None:
         if self.busy:
             return
-        list_fn = self._call("skills_list")
+        selected = self._selected_names()
+        self.rows = []
+        self.table.clear()
+        self._set_busy(False)
+        if not self.agents:
+            self.status.update(t("Select at least one agent.", "请至少勾选一个 agent。"))
+            return
+        list_fn = self.deps.skills_list
+        assert list_fn is not None
         try:
             targets = self._agent_kwargs()
             status, data = list_fn(agents=targets, scope=self.scope)
         except Exception as error:  # noqa: BLE001 - shown in the panel
-            self.status.update(
-                t("Cannot list skills: ", "无法列出技能：") + _sanitize(error)
-            )
+            self.status.update(t("Cannot list skills: ", "无法列出技能：") + _sanitize(error))
+            return
+        if status != "succeeded":
+            self.status.update(t("Cannot list skills: ", "无法列出技能：") + _sanitize(status))
             return
         self.rows = list(data.get("skills") or [])
-        self.table.clear()
         for row in self.rows:
             self.table.add_row(
                 _sanitize(row.get("name", "?")),
@@ -2896,9 +2918,12 @@ class SkillsScreen(Modal[bool]):
                 _ellipsize(self._targets_cell(row), 28),
                 key=str(row.get("name", "?")),
             )
-        self.query_one("#skills-uninstall", Button).disabled = (
-            self.busy or not self.rows
-        )
+        if selected:
+            for index, row in enumerate(self.rows):
+                if row["name"] == selected[0]:
+                    self.table.move_cursor(row=index)
+                    break
+        self._set_busy(False)
         if self._last_message:
             self.status.update(self._last_message)
         else:
@@ -2912,7 +2937,7 @@ class SkillsScreen(Modal[bool]):
 
     # -- selection ------------------------------------------------------
     def _selected_names(self) -> list[str]:
-        if not self.rows or self.table.row_count == 0:
+        if self.busy or not self.agents or not self.rows or self.table.row_count == 0:
             return []
         key = self.table.coordinate_to_cell_key(self.table.cursor_coordinate).row_key
         if key.value is None:
@@ -2921,20 +2946,18 @@ class SkillsScreen(Modal[bool]):
 
     def _set_busy(self, busy: bool) -> None:
         self.busy = busy
-        for identity in ("skills-install", "skills-update", "skills-uninstall", "skills-refresh"):
-            self.query_one(f"#{identity}", Button).disabled = busy
+        for identity in ("skills-install", "skills-update", "skills-uninstall"):
+            self.query_one(f"#{identity}", Button).disabled = busy or not self.rows
+        self.query_one("#skills-refresh", Button).disabled = busy
+        self.query_one("#skills-agents", SelectionList).disabled = busy
+        self.query_one("#skills-scope", Select).disabled = busy
 
     # -- actions --------------------------------------------------------
     def _run(self, verb: str, names: list[str], *, force: bool = False) -> None:
-        if self.busy:
+        if self.busy or not self.agents:
             return
         self._set_busy(True)
         self.status.update(t(f"Running skills {verb}…", f"正在执行 skills {verb}…"))
-        self._execute(verb, list(names), force)
-
-    @work(thread=True, group="skills", exclusive=True)
-    def _execute(self, verb: str, names: list[str], force: bool) -> None:
-        fn = self._call(f"skills_{verb}")
         kwargs: dict[str, Any] = {
             "scope": self.scope,
             "agents": self._agent_kwargs(),
@@ -2943,19 +2966,36 @@ class SkillsScreen(Modal[bool]):
             kwargs["force"] = force
         elif verb == "uninstall":
             kwargs.update({"force": force, "yes": force})
+        self._execute(verb, list(names), kwargs)
+
+    @work(thread=True, group="skills", exclusive=True)
+    def _execute(self, verb: str, names: list[str], kwargs: dict[str, Any]) -> None:
         try:
+            fn = {
+                "install": self.deps.skills_install,
+                "update": self.deps.skills_update,
+                "uninstall": self.deps.skills_uninstall,
+            }[verb]
+            assert fn is not None
             status, data = fn(names, **kwargs)
         except Exception as error:  # noqa: BLE001 - shown in the panel
             self.app.call_from_thread(self._failed, verb, _sanitize(error))
             return
-        self.app.call_from_thread(self._done, verb, status, data)
+        self.app.call_from_thread(self._done, verb, status, data, names, kwargs)
 
     def _failed(self, verb: str, message: str) -> None:
         self._set_busy(False)
         if self.is_mounted:
             self.status.update(t(f"skills {verb} failed: ", f"skills {verb} 失败：") + message)
 
-    def _done(self, verb: str, status: str, data: dict[str, Any]) -> None:
+    def _done(
+        self,
+        verb: str,
+        status: str,
+        data: dict[str, Any],
+        names: list[str],
+        kwargs: dict[str, Any],
+    ) -> None:
         self._set_busy(False)
         if not self.is_mounted:
             return
@@ -2970,94 +3010,66 @@ class SkillsScreen(Modal[bool]):
         self.status.update(message)
         self._last_message = message
         self.action_refresh()
+        # Only preflight conflicts are safe to retry. A later conflict can
+        # accompany writes to other targets.
+        conflicts = data.get("existing") or data.get("conflicts") or []
+        if (
+            status == "conflict"
+            and not kwargs["force"]
+            and conflicts
+            and kwargs["scope"] == self.scope
+            and kwargs["agents"] == self._agent_kwargs()
+            and not data.get("installed")
+            and not data.get("failed")
+            and all(row.get("reason") in {"exists", "modified"} for row in conflicts)
+        ):
+            self._confirm_then(
+                t(
+                    f"Discard local edits to {names[0]} and {verb}?",
+                    f"丢弃 {names[0]} 的本地修改并执行 {verb}？",
+                ),
+                verb,
+                names,
+                force=True,
+            )
 
     def _confirm_then(self, prompt: str, verb: str, names: list[str], *, force: bool) -> None:
+        scope, agents = self.scope, self._agent_kwargs()
+        targets = ", ".join(agents)
+
         def confirmed(answer: bool | None) -> None:
-            if answer is True:
+            if answer is True and scope == self.scope and agents == self._agent_kwargs():
                 self._run(verb, names, force=force)
 
-        self.app.push_screen(ConfirmScreen(prompt), confirmed)
+        self.app.push_screen(ConfirmScreen(f"{scope} · {targets}\n{prompt}"), confirmed)
 
     def action_install(self) -> None:
         names = self._selected_names()
-        if not names:
-            self.status.update(t("No skill selected", "没有选中技能"))
-            return
-        conflicts = self._existing_conflicts(names, verb="install")
-        if conflicts:
-            self._confirm_then(
-                t(
-                    f"Replace existing copies of {', '.join(names)}? "
-                    "This discards local edits in managed copies.",
-                    f"替换 {', '.join(names)} 的现有副本？这会丢弃受管副本中的本地修改。",
-                ),
-                "install", names, force=True,
-            )
-            return
-        self._run("install", names)
+        if names:
+            self._run("install", names)
 
     def action_update(self) -> None:
         names = self._selected_names()
-        if not names:
-            self.status.update(t("No skill selected", "没有选中技能"))
-            return
-        conflicts = self._existing_conflicts(names, verb="update")
-        if conflicts:
-            self._confirm_then(
-                t(
-                    f"Discard local edits in {', '.join(names)} and update? "
-                    "Unmanaged paths stay protected.",
-                    f"丢弃 {', '.join(names)} 的本地修改并更新？非受管目录仍受保护。",
-                ),
-                "update", names, force=True,
-            )
-            return
-        self._run("update", names)
+        if names:
+            self._run("update", names)
 
     def action_uninstall(self) -> None:
         names = self._selected_names()
         if not names:
-            self.status.update(t("No skill selected", "没有选中技能"))
-            return
-        conflicts = self._existing_conflicts(names, verb="uninstall")
-        if conflicts:
-            self._confirm_then(
-                t(
-                    f"Remove {', '.join(names)} and discard local edits? "
-                    "Only Imagen-managed copies are removed.",
-                    f"删除 {', '.join(names)} 并丢弃本地修改？只删除 Imagen 受管的副本。",
-                ),
-                "uninstall", names, force=True,
-            )
             return
         self._confirm_then(
             t(
                 f"Remove the managed copies of {', '.join(names)}?",
                 f"删除 {', '.join(names)} 的受管副本？",
             ),
-            "uninstall", names, force=False,
+            "uninstall",
+            names,
+            force=False,
         )
-
-    def _existing_conflicts(self, names: list[str], *, verb: str) -> list[str]:
-        """Names whose copies are already managed but drifted or unmanaged alike.
-
-        Install/update only need the force confirmation when a copy exists and
-        differs; the service itself refuses unmanaged paths either way, and
-        that refusal is surfaced by re-listing after the run.
-        """
-        from imagen_cli.application import skills_service
-
-        found: list[str] = []
-        for name in names:
-            for _agent, root in skills_service._roots(self.scope, self._agent_kwargs()):
-                target = root / name
-                if target.exists():
-                    found.append(name)
-                    break
-        return found if verb == "uninstall" else []
 
     def on_select_changed(self, event: Select.Changed) -> None:
         if event.select.id == "skills-scope":
+            self._last_message = ""
             self.scope = str(event.value)
             self._rebuild_agents()
             self.action_refresh()
@@ -3075,11 +3087,11 @@ class SkillsScreen(Modal[bool]):
             # `all` is a shortcut, not an agent: on ticks every label, off
             # clears. Read the toggle from the row state after the event.
             self.agents = list(labels) if "all" in picker.selected else []
-            self._rebuild_agents(keep=False)
         else:
             chosen = {str(value) for value in picker.selected} - {"all"}
             self.agents = [name for name in labels if name in chosen]
-            self._rebuild_agents()
+        self._last_message = ""
+        self._rebuild_agents()
         self.action_refresh()
 
     def on_data_table_row_selected(self, _: DataTable.RowSelected) -> None:
@@ -3126,8 +3138,11 @@ class ResultScreen(Modal[None]):
         ok = self.status in {"succeeded", "accepted", "approved", "planned"}
         path = self.data.get("path")
         if ok and self.data.get("mode") == "file" and isinstance(path, str):
-            stored = (t("Stored in the session", "已存入会话")
-                      if self.data.get("stored") is True else t("Not stored", "未入库"))
+            stored = (
+                t("Stored in the session", "已存入会话")
+                if self.data.get("stored") is True
+                else t("Not stored", "未入库")
+            )
             self.body.update(Text(t("File: ", "文件：") + _sanitize(path) + "\n" + stored))
             return
         message = error_message(data_error(self.data)) or str(
@@ -3572,6 +3587,14 @@ class WorkbenchApp(App[None]):
         width: 80%; max-width: 96; height: auto; max-height: 94%; overflow-y: auto;
     }
     .panel-title { color: $ink; text-style: bold; padding-bottom: 1; }
+    #skills { width: 94%; height: 94%; max-height: 31; padding: 0 1; }
+    #skills > .panel-title { height: 1; padding: 0; }
+    #skills-scope-row { height: 1; }
+    #skills-scope-label { width: 10; }
+    #skills-scope { width: 1fr; }
+    #skills-agents { height: 1fr; min-height: 2; }
+    #skills-table { height: 5; }
+    #skills-status { height: auto; max-height: 2; overflow-y: auto; }
     #picker { height: 78%; }
     #picker #picker-list { height: 1fr; }
     .compact #picker { height: 88%; }
@@ -4236,10 +4259,18 @@ class WorkbenchApp(App[None]):
         no_session = self.current is None
         rows = [
             ("edit", t("Edit image", "编辑图片"), "m", no_image),
-            ("model_process", t("Model processing", "模型处理"), "u",
-             no_image and self.deps.execute is None),
-            ("model_process_file", t("Process external file", "处理外部文件"), "",
-             self.deps.execute is None),
+            (
+                "model_process",
+                t("Model processing", "模型处理"),
+                "u",
+                no_image and self.deps.execute is None,
+            ),
+            (
+                "model_process_file",
+                t("Process external file", "处理外部文件"),
+                "",
+                self.deps.execute is None,
+            ),
             ("transform", t("Transform", "变换"), "t", no_image),
             ("open_image", t("Open image", "打开图片"), "o", no_image),
             ("open_folder", t("Open folder", "打开目录"), "O", no_image),
@@ -4337,12 +4368,16 @@ class WorkbenchApp(App[None]):
                     if answer is True:
                         self._run_command(command, arguments, options)
 
-                self.push_screen(ConfirmScreen(t(
-                    f"Submit batch of {requests}?\n"
-                    "This dispatches requests and may incur provider charges.",
-                    f"提交包含 {count} 个请求的批次？\n"
-                    "这会派发请求，供应商可能收费。",
-                )), confirmed)
+                self.push_screen(
+                    ConfirmScreen(
+                        t(
+                            f"Submit batch of {requests}?\n"
+                            "This dispatches requests and may incur provider charges.",
+                            f"提交包含 {count} 个请求的批次？\n这会派发请求，供应商可能收费。",
+                        )
+                    ),
+                    confirmed,
+                )
                 return
             self._run_command(command, arguments, options)
 
@@ -4387,6 +4422,7 @@ class WorkbenchApp(App[None]):
                 done,
             )
             return
+
         def validate_values(values: dict[str, str]) -> None:
             from jsonschema import ValidationError, validate
 
@@ -4414,8 +4450,14 @@ class WorkbenchApp(App[None]):
 
         self.push_screen(
             ChoiceForm(
-                title, fields, choices=choices, multiple=multiple, custom=custom, optional=optional,
-                validate_values=validate_values, submit_label=t("Run", "执行"),
+                title,
+                fields,
+                choices=choices,
+                multiple=multiple,
+                custom=custom,
+                optional=optional,
+                validate_values=validate_values,
+                submit_label=t("Run", "执行"),
             ),
             done,
         )
@@ -4503,13 +4545,10 @@ class WorkbenchApp(App[None]):
                 )
             ]
             custom |= {"op", "preset"}
-        if "artifacts" in names:
-            # A sheet's sources come from one session; an empty list would leave a field
-            # with nothing to tick and nothing to type.
-            known = self._artifact_choices()
-            if known:
-                choices["artifacts"] = known
-                multiple["artifacts"] = [value for _, value in known]
+        if command == "sheet":
+            # SheetForm fills this list from the session, even when initially empty.
+            choices["artifacts"] = []
+            multiple["artifacts"] = []
         if command in _EXISTING_PROFILE_COMMANDS:
             choices["profile"] = [
                 (
@@ -4882,38 +4921,25 @@ class WorkbenchApp(App[None]):
         if chosen is None:
             return
         if session is None or self.deps.import_image is None:
-            self._say(
-                t(
-                    f"Opened in place (not stored): {chosen}",
-                    f"已原地打开（未入库）：{chosen}",
-                ),
-                "ok",
-            )
+            self._open_external_file(chosen, session)
             return
         prompt = t(
             f"Open {chosen.name} in place (not stored) by default.\n"
             "Press Yes to store a copy in the current session instead.",
-            f"{chosen.name} 默认原地打开（不入库）。\n"
-            "按是则把副本存入当前会话。",
+            f"{chosen.name} 默认原地打开（不入库）。\n按是则把副本存入当前会话。",
         )
         self.push_screen(
-            ConfirmScreen(prompt),
-            lambda store: self._import_confirmed(chosen, session, bool(store)),
+            ImportDestinationScreen(prompt),
+            lambda store: self._import_confirmed(chosen, session, store),
         )
 
     def _import_confirmed(
-        self, chosen: Path | None, session: str | None, store: bool
+        self, chosen: Path | None, session: str | None, store: bool | None
     ) -> None:
-        if chosen is None:
+        if chosen is None or store is None:
             return
         if not store:
-            self._say(
-                t(
-                    f"Opened in place (not stored): {chosen}",
-                    f"已原地打开（未入库）：{chosen}",
-                ),
-                "ok",
-            )
+            self._open_external_file(chosen, session)
             return
         self._import_chosen(chosen, session)
 
@@ -5151,25 +5177,29 @@ class WorkbenchApp(App[None]):
             return
         session = self.current
 
-        def chosen(path: Path | None) -> None:
-            if path is None:
-                return
-            try:
-                screen = ModelProcessScreen(self.deps, None, session, path)
-            except (OSError, ValueError, Image.DecompressionBombError) as error:
-                self._say(t("Cannot open image: ", "无法打开图片：") + _sanitize(error), "error")
-                return
+        self.push_screen(
+            FilePickerScreen(
+                start=Path.home(),
+                title=t("Choose an image to process", "选择要处理的图片"),
+            ),
+            lambda path: self._open_external_file(path, session),
+        )
 
-            def finished(stored: bool | None) -> None:
-                if stored:
-                    self.show_detail()
-                    self._select_artifact(len(self.film_items) - 1)
+    def _open_external_file(self, path: Path | None, session: str | None) -> None:
+        if path is None:
+            return
+        try:
+            screen = ModelProcessScreen(self.deps, None, session, path)
+        except (OSError, ValueError, Image.DecompressionBombError) as error:
+            self._say(t("Cannot open image: ", "无法打开图片：") + _sanitize(error), "error")
+            return
 
-            self.push_screen(screen, finished)
+        def finished(stored: bool | None) -> None:
+            if stored and self.current == session:
+                self.show_detail()
+                self._select_artifact(len(self.film_items) - 1)
 
-        self.push_screen(FilePickerScreen(
-            start=Path.home(), title=t("Choose an image to process", "选择要处理的图片"),
-        ), chosen)
+        self.push_screen(screen, finished)
 
     def action_transform(self, model_processing: bool = False) -> None:
         if self.current is None or self.deps.transform is None:

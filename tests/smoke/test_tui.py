@@ -2129,6 +2129,32 @@ def test_checklist_tick_text_follows_the_toggle(deps):
     asyncio.run(run())
 
 
+def test_palette_sheet_in_empty_workspace(tmp_path):
+    from textual.widgets import Input
+
+    from imagen_cli.application.container import Container
+
+    source = tmp_path / "test.png"
+    Image.new("RGB", (8, 8), "blue").save(source)
+    destination = tmp_path / "sheet.png"
+
+    async def run():
+        with Container(workspace=str(tmp_path / "work")) as container:
+            app = WorkbenchApp(Deps(container.repositories, container.artifact_store,
+                                    execute=container.execute))
+            async with app.run_test(size=(100, 35)) as pilot:
+                app._open_command("sheet")
+                await pilot.pause()
+                form = app.screen
+                form.query_one("#files", Input).value = str(source)
+                form.query_one("#to", Input).value = str(destination)
+                await pilot.press("ctrl+enter")
+                await until(pilot, destination.exists)
+                assert container.repositories.list("artifacts") == []
+
+    asyncio.run(run())
+
+
 def test_palette_sheet_artifacts_follow_the_session_field(deps):
     """`sheet --artifacts` ticks one session's outputs and re-ticks when the session changes."""
     from io import BytesIO
@@ -2165,6 +2191,14 @@ def test_palette_sheet_artifacts_follow_the_session_field(deps):
             form = app.screen
             lister = form.query_one("#artifacts", SelectionList)
             assert [item.value for item in lister.options] == seeded[first]
+            assert form.values()["artifacts"] == ",".join(seeded[first])
+            files = form.query_one("#files", Input)
+            files.value = "first.png,second.png"
+            await pilot.pause()
+            assert not form.values().get("artifacts")
+            assert lister.disabled
+            files.value = ""
+            await pilot.pause()
             assert form.values()["artifacts"] == ",".join(seeded[first])
             # Naming another session replaces the list, so a sheet cannot be built from a mix.
             form.query_one("#session-choice", Select).value = second

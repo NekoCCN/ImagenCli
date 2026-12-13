@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
 class ModelProcessScreen(Modal[bool]):
     BINDINGS = [
+        Binding("S", "save_copy", "Save as"),
         Binding("enter", "apply", "Run"),
         Binding("f", "fetch", "Download"),
         Binding("escape", "cancel", "Close"),
@@ -111,7 +112,7 @@ class ModelProcessScreen(Modal[bool]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="panel", id="model-process"):
             heading = (
-                t("Model processing · External file", "模型处理 · 外部文件")
+                t("External file · S Save a copy", "外部文件 · S 另存副本")
                 if self.artifact is None else t("Model processing", "模型处理")
             )
             yield Static(heading, classes="panel-title")
@@ -211,6 +212,31 @@ class ModelProcessScreen(Modal[bool]):
             self.running or row["downloaded"] or not row["downloadable"]
         )
         self.status.update(t("Preview: original image", "预览：原图"))
+
+    def action_save_copy(self) -> None:
+        from imagen_cli.application.transfer_service import write_new_file
+
+        from .app import FilePickerScreen
+
+        if self.artifact is not None or self.running or self.downloading:
+            return
+
+        def save(destination: Path | None) -> None:
+            if destination is None:
+                return
+            try:
+                write_new_file(destination, self.path.read_bytes())
+            except FileExistsError:
+                self.status.update(t("Destination already exists", "目标文件已存在"))
+            except (OSError, ValueError) as error:
+                self.status.update(t("Save failed: ", "另存失败：") + str(error))
+            else:
+                self.status.update(t(f"Saved {destination}", f"已另存：{destination}"))
+
+        self.app.push_screen(FilePickerScreen(
+            start=self.path.parent, mode="save",
+            filename=f"{self.path.stem}-copy{self.path.suffix}",
+        ), save)
 
     def render_preview(self) -> None:
         try:

@@ -525,7 +525,7 @@ class ModelUseForm(ChoiceForm):
 
 
 class SheetForm(ChoiceForm):
-    """`sheet --artifacts`: one session's outputs, following the session field."""
+    """File paths take precedence while preserving the session's saved selection."""
 
     def __init__(
         self,
@@ -546,6 +546,25 @@ class SheetForm(ChoiceForm):
     def on_mount(self) -> None:
         super().on_mount()
         self._refill()
+        self.query_one("#label-files", Static).update(t(
+            "Files (comma-separated paths or JSON array, replaces checked images)",
+            "文件（逗号分隔路径或 JSON 数组，填写后不使用勾选的图片）",
+        ))
+
+    def values(self) -> dict[str, str]:
+        values = super().values()
+        if values.get("files"):
+            values.pop("artifacts", None)
+        return values
+
+    def submit(self) -> None:
+        values = self.values()
+        if not values.get("files") and not values.get("artifacts"):
+            self.query_one("#form-status", Static).update(t(
+                "Enter file paths or select saved images.", "请填写文件路径或勾选已保存的图片。",
+            ))
+            return
+        super().submit()
 
     def _refill(self) -> None:
         """Everything ticked: a sheet is normally of every output the session has.
@@ -571,6 +590,8 @@ class SheetForm(ChoiceForm):
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id == "session":
             self._refill()
+        elif event.input.id == "files":
+            self.query_one("#artifacts", SelectionList).disabled = bool(event.value.strip())
 
 
 class CreationForm(ChoiceForm):

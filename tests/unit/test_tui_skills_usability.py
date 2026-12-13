@@ -3,10 +3,11 @@
 import asyncio
 
 import pytest
-from textual.widgets import Input, Select, SelectionList, Static
+from textual.widgets import Button, Input, Select, SelectionList
 
 from imagen_cli.application.container import Container
 from imagen_cli.cli.tui.app import Deps, ResultScreen, SkillsScreen, WorkbenchApp
+from imagen_cli.i18n import t
 
 
 async def until(pilot, condition):
@@ -45,12 +46,7 @@ def test_skills_page_lists_and_manages(tmp_path, monkeypatch, size, scope):
                 await until(pilot, lambda: isinstance(app.screen, SkillsScreen))
                 screen = app.screen
                 assert isinstance(screen, SkillsScreen)
-                await until(
-                    pilot,
-                    lambda: screen.table.row_count > 0
-                    and "Not installed" in str(screen.query_one("#skills-status", Static).render())
-                    or screen.table.row_count > 0,
-                )
+                await until(pilot, lambda: screen.table.row_count > 0)
                 # Switch scope inside the page; the table re-reads for that scope.
                 screen.query_one("#skills-scope", Select).value = scope
                 await pilot.pause()
@@ -60,6 +56,10 @@ def test_skills_page_lists_and_manages(tmp_path, monkeypatch, size, scope):
                 # Install the selected skill (first row is imagen-assets alphabetically;
                 # move the cursor onto `imagen` explicitly).
                 index = names.index("imagen")
+                assert screen.table.get_row("imagen")[2:4] == ["—", t("Not installed", "未安装")]
+                assert screen.query_one("#skills-scope").region.right <= size[0]
+                assert screen.table.size.height >= 4
+                assert screen.query_one("#skills-close").region.bottom <= size[1]
                 screen.table.move_cursor(row=index)
                 await pilot.pause()
                 screen.action_install()
@@ -72,12 +72,15 @@ def test_skills_page_lists_and_manages(tmp_path, monkeypatch, size, scope):
                     )
 
                 await until(pilot, _installed_anywhere)
+                await until(pilot, lambda: not screen.busy)
+                row = screen.table.get_row("imagen")
+                assert row[2:4] == [row[1], t("Installed", "已安装")]
                 # Update on a current copy is a no-op success path.
                 screen.action_update()
                 await pilot.pause()
                 await until(
                     pilot,
-                    lambda: "succeeded" in str(screen.query_one("#skills-status", Static).render()),
+                    lambda: "skills update · succeeded" in str(screen.status.render()),
                 )
                 await pilot.press("escape")
                 await until(pilot, lambda: not isinstance(app.screen, SkillsScreen))
@@ -138,6 +141,81 @@ def test_skills_commands_open_the_dedicated_page(tmp_path, monkeypatch):
                     assert isinstance(app.screen, SkillsScreen)
                     await pilot.press("escape")
                     await until(pilot, lambda: not isinstance(app.screen, SkillsScreen))
+
+    asyncio.run(exercise())
+
+
+def test_all_and_empty_agent_selection_are_distinct(tmp_path, monkeypatch):
+    from imagen_cli.application.skill_targets import prompt_order
+
+    monkeypatch.chdir(tmp_path)
+
+    async def exercise():
+        with Container(workspace=str(tmp_path / "workspace")) as container:
+            calls = []
+            deps = Deps(container.repositories, container.artifact_store)
+
+            def record(names, **kwargs):
+                calls.append(kwargs["agents"])
+                return "succeeded", {}
+
+            deps.skills_install = deps.skills_update = deps.skills_uninstall = record
+            app = WorkbenchApp(deps)
+            async with app.run_test(size=(100, 40)) as pilot:
+                app.action_skills()
+                await until(pilot, lambda: isinstance(app.screen, SkillsScreen))
+                screen = app.screen
+                picker = screen.query_one("#skills-agents", SelectionList)
+                picker.toggle("all")
+                await pilot.pause()
+                assert screen.agents == prompt_order("project")[0]
+                screen.action_install()
+                await until(pilot, lambda: not screen.busy)
+                assert calls == [["all"]]
+                picker.toggle("all")
+                await pilot.pause()
+                assert picker.selected == screen.agents == []
+                for verb in ("install", "update", "uninstall"):
+                    assert screen.query_one(f"#skills-{verb}", Button).disabled
+                await pilot.press("i", "u", "d")
+                assert app.screen is screen
+                assert calls == [["all"]]
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("verb", ["install", "update", "uninstall"])
+def test_managed_edits_require_confirmation(tmp_path, monkeypatch, verb):
+    from imagen_cli.application import skills_service
+    from imagen_cli.cli.tui.app import ConfirmScreen
+
+    monkeypatch.chdir(tmp_path)
+    skills_service.install_(["imagen"])
+    target = tmp_path / ".agents/skills/imagen/SKILL.md"
+    original = target.read_bytes()
+    target.write_bytes(b"local changes")
+
+    async def exercise():
+        with Container(workspace=str(tmp_path / "workspace")) as container:
+            app = WorkbenchApp(Deps(container.repositories, container.artifact_store))
+            async with app.run_test(size=(100, 40)) as pilot:
+                app.action_skills()
+                await until(pilot, lambda: isinstance(app.screen, SkillsScreen))
+                screen = app.screen
+                screen.table.move_cursor(row=[r["name"] for r in screen.rows].index("imagen"))
+                for answer in ("n", "y"):
+                    await pilot.press("d" if verb == "uninstall" else verb[0])
+                    if verb == "uninstall":
+                        await until(pilot, lambda: isinstance(app.screen, ConfirmScreen))
+                        await pilot.press("y")
+                    await until(pilot, lambda: isinstance(app.screen, ConfirmScreen))
+                    assert target.read_bytes() == b"local changes"
+                    await pilot.press(answer)
+                    await until(pilot, lambda: app.screen is screen and not screen.busy)
+                if verb == "uninstall":
+                    assert not target.exists()
+                else:
+                    assert target.read_bytes() == original
 
     asyncio.run(exercise())
 
