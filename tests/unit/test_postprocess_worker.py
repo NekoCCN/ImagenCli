@@ -72,8 +72,28 @@ def test_operation_error_message_is_plain(tmp_path):
     ([{"op": "guided_smooth", "params": {}}], postprocess_worker.MAX_WORKING_BYTES),
     ([], postprocess_worker.MAX_WORKING_BYTES),
 ])
-def test_model_pipelines_get_room_for_the_runtime(pipeline, expected):
+def test_model_pipelines_get_room_for_the_runtime(pipeline, expected, monkeypatch):
+    from imagen_cli.application import superres
+
+    monkeypatch.setattr(superres, "available_providers", lambda: ["CPUExecutionProvider"])
     assert postprocess_worker._address_space_extra(pipeline) == expected
+
+
+@pytest.mark.parametrize("op", ["superres", "matte"])
+def test_cuda_virtual_mappings_do_not_raise_pixel_budget(monkeypatch, op):
+    from imagen_cli.application import superres
+
+    monkeypatch.setenv("IMAGEN_POSTPROCESS_MEMORY_MB", "2048")
+    monkeypatch.setattr(superres, "available_providers", lambda: ["CUDAExecutionProvider"])
+    for params in ({"backend": "cuda"}, {}, {"device": "cuda"}):
+        steps = [{"op": "invert"}, {"op": op, "params": params}]
+        assert postprocess_worker._address_space_extra(steps) == 64 * 1024**3
+    assert postprocess_worker.settings.memory_limit() == 2 * 1024**3
+    cpu = [{"op": op, "params": {"backend": "cpu"}}]
+    monkeypatch.setattr(superres, "available_providers", lambda: ["CPUExecutionProvider"])
+    assert postprocess_worker._address_space_extra([{"op": op}]) == (
+        postprocess_worker._address_space_extra(cpu)
+    )
 
 
 def test_approved_working_set_raises_the_address_space_allowance():

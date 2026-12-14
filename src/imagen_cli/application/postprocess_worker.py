@@ -27,6 +27,9 @@ MODEL_RUNTIME_BYTES = 6 * 1024**3
 # encoder feature maps dominate, and shrinking the input does not shrink it much.
 # The ceiling must clear the measured peak or every matte run dies at allocation.
 MATTING_RUNTIME_BYTES = 10 * 1024**3
+# CUDA maps large virtual ranges even for a single small tile. This floor is
+# only for Linux RLIMIT_AS, not a change to the pixel/working-set approval budget.
+CUDA_ADDRESS_SPACE_BYTES = 64 * 1024**3
 TRANSFORM_TIMEOUT = 120.0
 # A 4x model needs minutes on CPU well before images reach the pixel budget.
 MODEL_TIMEOUT = 900.0
@@ -99,12 +102,23 @@ def _error_message(error: BaseException) -> str:
 def _model_runtime_bytes(pipeline: Any) -> int | None:
     """Runtime floor for the heaviest model step in the pipeline."""
     steps = pipeline if isinstance(pipeline, list) else []
-    names = {
-        step.get("op") for step in steps if isinstance(step, dict)
-    }
-    if "matte" in names:
-        return max(MATTING_RUNTIME_BYTES, MODEL_RUNTIME_BYTES)
-    return MODEL_RUNTIME_BYTES if names & MODEL_OPS else None
+    floor = 0
+    auto = False
+    for step in steps:
+        if not isinstance(step, dict) or step.get("op") not in MODEL_OPS:
+            continue
+        params = step.get("params") or {}
+        backend = params.get("backend") or params.get("device")
+        if backend == "cuda":
+            return CUDA_ADDRESS_SPACE_BYTES
+        auto |= backend in (None, "auto")
+        floor = max(floor, MATTING_RUNTIME_BYTES if step["op"] == "matte" else MODEL_RUNTIME_BYTES)
+    if auto:
+        from imagen_cli.application.superres import available_providers
+
+        if "CUDAExecutionProvider" in available_providers():
+            return CUDA_ADDRESS_SPACE_BYTES
+    return floor or None
 
 
 def _address_space_extra(pipeline: Any, consent: dict[str, Any] | None = None) -> int | None:
