@@ -963,7 +963,7 @@ imagen tui
 
 ## What's new
 
-The current release is [v0.1.36](https://pypi.org/project/imagen-cli/0.1.36/).
+The current release is [v0.1.37](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.37).
 
 - **External files** open in the workbench without importing. Press `S` in the preview to save a copy. Contact sheets accept files even in an empty workspace.
 - **Agent skills** now show per-target installation status and fit an 80×24 terminal. Clearing all targets disables changes.

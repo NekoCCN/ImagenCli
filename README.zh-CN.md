@@ -933,7 +933,7 @@ imagen tui
 
 ## 新更新
 
-当前版本为 [v0.1.36](https://pypi.org/project/imagen-cli/0.1.36/)。
+当前版本为 [v0.1.37](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.37)。
 
 - **外部文件**可直接在工作台预览，按 `S` 另存副本，无需入库。空工作区也能用文件制作联系表。
 - **Agent 技能**按所选目标显示安装状态，在 80×24 终端也能看到三行技能和操作按钮。清空目标后无法执行更改。

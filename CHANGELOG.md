@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.37
+
+### English
+
+- Fix Linux CUDA super-resolution and matting jobs that could fail even when `doctor` passed. CUDA workers now allow 64 GiB of additional virtual address space for driver mappings without reserving physical RAM or raising the image-processing approval budget. CPU-only and ordinary filter limits are unchanged.
+
+### 中文
+
+- 修复 Linux 下 CUDA 超分和抠图通过 `doctor` 自检后实际运行仍失败的问题。CUDA 工作进程为驱动映射提供 64 GiB 的额外虚拟地址空间上限，不预占物理内存，也不提高图片处理的审批预算。纯 CPU 和普通滤镜的限制保持不变。
+
 ## 0.1.26
 
 ### English
