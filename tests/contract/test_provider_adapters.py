@@ -6,6 +6,7 @@ from typing import Any
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from imagen_cli.domain.models import ProviderProfile
 from imagen_cli.providers.automatic1111 import Automatic1111Adapter
@@ -221,9 +222,12 @@ def test_imagineart_base_url_accepts_root_or_v1_and_refuses_the_rest() -> None:
         )
     assert calls == ["https://api.imagine.art/v1/image/generate"] * 2
 
+    with pytest.raises(ValidationError, match="base_url"):
+        url = "https://api.imagine.art/v1?next=/elsewhere"
+        profile("imagineart", "image", url, "imagineart-2.0")
+
     for base_url in (
         "https://api.imagine.art:8443/v1",
-        "https://api.imagine.art/v1?next=/elsewhere",
         "https://api.imagine.art/other",
     ):
         target = profile("imagineart", "image", base_url, "imagineart-2.0")
