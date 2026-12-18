@@ -9,10 +9,16 @@ import pytest
 
 from imagen_cli.domain.models import ProviderProfile
 from imagen_cli.providers.automatic1111 import Automatic1111Adapter
-from imagen_cli.providers.base import ProviderFailure, RemoteObservation, ValidatedRequest
+from imagen_cli.providers.base import (
+    ProviderFailure,
+    RemoteHandle,
+    RemoteObservation,
+    ValidatedRequest,
+)
 from imagen_cli.providers.bfl import BFLAdapter
 from imagen_cli.providers.comfyui import ComfyUIAdapter
 from imagen_cli.providers.google_cloud import VertexGeminiAdapter, VertexImagenAdapter
+from imagen_cli.providers.imagineart import ImagineArtAdapter
 from imagen_cli.providers.model_platforms import (
     FalAdapter,
     ModelDeclaration,
@@ -118,6 +124,111 @@ def test_bfl_unauthorized_never_sends_and_redirect_is_not_followed(png_bytes: by
         adapter.create(request(target))
     assert failure.value.type == "outcome_unknown"
     assert calls == ["POST"]
+
+
+def test_imagineart_submit_poll_fetch_and_documented_absence_of_cancel(
+    png_bytes: bytes,
+) -> None:
+    calls: list[tuple[str, str]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append((req.method, str(req.url)))
+        if req.method == "POST":
+            assert req.headers["authorization"] == "Bearer fixture-secret"
+            assert json.loads(req.content) == {
+                "model": "imagineart-2.0",
+                "input": {"prompt": "a red kite", "aspect_ratio": "16:9"},
+            }
+            return httpx.Response(202, json={
+                "status": "success",
+                "data": {"id": "gen_1", "status": "pending"},
+            })
+        if req.url.host == "api.imagine.art":
+            assert req.headers["authorization"] == "Bearer fixture-secret"
+            return httpx.Response(200, json={
+                "status": "success",
+                "data": {
+                    "id": "gen_1", "status": "completed",
+                    "images": [{"url": "https://asset.imagine.art/processed/gen_1.png"}],
+                },
+            })
+        # Signed output links are fetched without the API key.
+        assert "authorization" not in req.headers
+        return httpx.Response(200, content=png_bytes)
+
+    target = profile("imagineart", "image", "https://api.imagine.art/v1", "imagineart-2.0")
+    adapter = ImagineArtAdapter(
+        target, transport=httpx.MockTransport(handler),
+        resolve_credential=lambda ref: "fixture-secret",
+    )
+    handle = adapter.create(request(target, parameters={"aspect_ratio": "16:9"}))
+    assert handle.remote_id == "gen_1"
+    assert handle.polling_url == "https://api.imagine.art/v1/generations/gen_1/status"
+    observation = adapter.poll(handle)
+    assert observation.state == "succeeded"
+    result = adapter.fetch(observation)
+    assert result.artifacts[0].content == png_bytes
+    assert adapter.cancel(handle).state == "unsupported"
+    assert [call[0] for call in calls] == ["POST", "GET", "GET"]
+
+
+def test_imagineart_refuses_before_sending_and_never_follows_redirects() -> None:
+    calls: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(req.method)
+        return httpx.Response(307, headers={"location": "https://evil.example.test/"})
+
+    target = profile("imagineart", "image", "https://api.imagine.art/v1", "imagineart-2.0")
+    adapter = ImagineArtAdapter(
+        target, transport=httpx.MockTransport(handler),
+        resolve_credential=lambda ref: "fixture-secret",
+    )
+    with pytest.raises(ProviderFailure, match="approval_required"):
+        adapter.create(request(target, authorized=False))
+    # 1:3 is a 1.5 ratio, style belongs to the 1.5 models, and the edit model
+    # is not declared: each is refused locally instead of sent and degraded.
+    for refused in (
+        request(target, parameters={"aspect_ratio": "1:3"}),
+        request(target, parameters={"style": "neon"}),
+        request(target, model="imagineart-2.0-edit", operation="edit"),
+        request(target, parameters={"count": 2}),
+    ):
+        with pytest.raises(ProviderFailure):
+            adapter.create(refused)
+    assert calls == []
+    with pytest.raises(ProviderFailure) as failure:
+        adapter.create(request(target))
+    assert failure.value.type == "outcome_unknown"
+    assert calls == ["POST"]
+
+
+def test_imagineart_poll_states_and_untrusted_output_host(png_bytes: bytes) -> None:
+    statuses = iter(["processing", "failed", "mystery"])
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={
+            "status": "success",
+            "data": {"id": "gen_1", "status": next(statuses)},
+        })
+
+    target = profile("imagineart", "image", "https://api.imagine.art/v1", "imagineart-1.5")
+    adapter = ImagineArtAdapter(
+        target, transport=httpx.MockTransport(handler),
+        resolve_credential=lambda ref: "fixture-secret",
+    )
+    remote = RemoteHandle("gen_1")
+    assert adapter.poll(remote).state == "running"
+    failed = adapter.poll(remote)
+    assert failed.state == "failed"
+    assert adapter.poll(remote).state == "unknown"
+    with pytest.raises(ProviderFailure, match="validation_error"):
+        adapter.fetch(failed)
+    untrusted = RemoteObservation("succeeded", private_response={
+        "data": {"images": [{"url": "https://evil.example.test/gen_1.png"}]},
+    })
+    with pytest.raises(ProviderFailure, match="provider_error"):
+        adapter.fetch(untrusted)
 
 
 def test_stability_generate_and_safety_refusal_use_json_multipart(png_bytes: bytes) -> None:
