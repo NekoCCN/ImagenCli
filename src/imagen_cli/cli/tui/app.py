@@ -44,6 +44,7 @@ from imagen_cli.storage.repositories import Repositories
 
 from . import preview
 from .forms import ChoiceForm, CreationForm, ModelUseForm, ProviderForm, SheetForm
+from .gpu_form import GPUForm
 from .modal import Modal
 from .model_process import ModelProcessScreen
 
@@ -4401,6 +4402,23 @@ class WorkbenchApp(App[None]):
                     confirmed,
                 )
                 return
+            if arguments.get("remote") and arguments.get("pipeline"):
+                from imagen_cli.application import remote_service
+                from imagen_cli.application.gpu import qwen_warning
+
+                endpoint = remote_service.remotes().get(arguments["remote"], {})
+                artifact = self.deps.repositories.get("artifacts", arguments["artifact"]) or {}
+                warning = qwen_warning(
+                    arguments["pipeline"],
+                    endpoint.get("gpu_vram_mb"),
+                    pixels=(artifact.get("width") or 0) * (artifact.get("height") or 0),
+                    tile=arguments.get("tile") is True,
+                    cpu_offload=arguments.get("cpu_offload") is True,
+                )
+                if warning:
+                    self.notify(warning, title=t("Memory advisory", "内存提示"), severity="warning")
+                    self.call_after_refresh(self._run_command, command, arguments, options)
+                    return
             self._run_command(command, arguments, options)
 
         choices: dict[str, list[tuple[str, str]]] = {}
@@ -4470,6 +4488,19 @@ class WorkbenchApp(App[None]):
             except ValidationError as error:
                 raise ValueError(describe_validation(error)) from error
 
+        if "remote_gpu" in names or command == "deploy update":
+            self.push_screen(
+                GPUForm(
+                    title,
+                    fields,
+                    choices=choices,
+                    custom=custom,
+                    optional=optional,
+                    validate_values=validate_values,
+                ),
+                done,
+            )
+            return
         self.push_screen(
             ChoiceForm(
                 title,
@@ -4544,10 +4575,6 @@ class WorkbenchApp(App[None]):
         """
         multiple: dict[str, list[str]] = {}
         custom: set[str] = set()
-        if "remote" in names:
-            from imagen_cli.application.remote_service import remotes
-
-            choices["remote"] = [(t("Local", "本地"), ""), *[(n, n) for n in sorted(remotes())]]
         for name, candidates in (
             ("session", self._session_choices),
             ("artifact", self._artifact_choices),

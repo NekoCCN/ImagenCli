@@ -115,7 +115,7 @@ class ChoiceForm(Modal[dict[str, str] | None]):
         yield from ()
 
     def custom_input(self, name: str, visible: bool) -> None:
-        self.query_one("#" + name, Input).display = visible
+        self.query_one("#" + name).display = visible
         self.query_one("#label-" + name, Static).display = visible
 
     def extra_fields(self) -> ComposeResult:
