@@ -29,6 +29,9 @@ _CONTRACTS = {
         "replicate", "predictions", transport="async",
         idempotency_scope="none", cancellation="best_effort",
     ),
+    ("imagineart", "image"): ProviderContract(
+        "imagineart", "image", transport="async", idempotency_scope="none",
+    ),
 }
 
 
