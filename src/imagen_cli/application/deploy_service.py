@@ -25,6 +25,7 @@ import httpx
 
 from imagen_cli import i18n
 from imagen_cli.application import remote_service
+from imagen_cli.application.gpu import GPU_CHOICES, matches
 from imagen_cli.execution.configured import resolve_credential
 
 TRANSPORT: httpx.BaseTransport | None = None
@@ -119,11 +120,12 @@ def _target(org: str | None, project: str | None) -> tuple[str, str]:
 
 
 def _salad_request(
-    method: str, key: str, org: str, project: str, path: str, *,
+    method: str, key: str, org: str, project: str | None, path: str, *,
     body: dict[str, Any] | None = None, timeout: float = 60.0,
     content_type: str | None = None,
 ) -> httpx.Response:
-    url = f"/api/public/organizations/{org}/projects/{project}{path}"
+    scope = f"/projects/{project}" if project is not None else ""
+    url = f"/api/public/organizations/{org}{scope}{path}"
     with httpx.Client(
         base_url=SALAD_API,
         headers={"Salad-Api-Key": key},
@@ -296,13 +298,36 @@ def _wait_until_ready(key: str, org: str, project: str, name: str, *,
     )
 
 
+def _salad_gpu_id(key: str, org: str, choice: str) -> str:
+    try:
+        response = _salad_request("GET", key, org, None, "/gpu-classes")
+        if response.status_code != 200:
+            raise _salad_error(response, "list GPU classes")
+        body = response.json()
+    except (httpx.HTTPError, ValueError):
+        raise DeployError("failed", "Could not read Salad GPU classes") from None
+    items = body.get("items") if isinstance(body, dict) else None
+    ids = [item.get("id") for item in items if isinstance(item, dict)
+           and matches(choice, item.get("name"))] if isinstance(items, list) else []
+    if len(ids) != 1 or not isinstance(ids[0], str) or not ids[0]:
+        raise DeployError("validation_error", f"No unique Salad GPU class for {choice}")
+    return ids[0]
+
+
 def _salad_update(
     *, image: str, name: str, rename: str | None, overrides: dict[str, str],
     key: str, token: str | None, org: str, project: str, max_seconds: int,
-    yes: bool,
+    yes: bool, salad_gpu: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     current = salad_get(key, org, project, name)
     environment = _environment(current, image=image, token=token, overrides=overrides)
+    environment["IMAGEN_GPU_VENDOR"] = "salad"
+    if salad_gpu:
+        gpu_id = _salad_gpu_id(key, org, salad_gpu)
+        container = current["container"]
+        resources = {**container["resources"], "gpu_classes": [gpu_id]}
+        current = {**current, "container": {**container, "resources": resources}}
+        environment["IMAGEN_MODAL_GPU"] = salad_gpu
     # Gateway auth needs the same key the requests themselves carry, and the
     # group definition read above already says whether it is enabled.
     gateway_key = key if (current.get("networking") or {}).get("auth") else None
@@ -425,6 +450,7 @@ def update(
     modal_token_id_ref: str | None = None,
     modal_token_secret_ref: str | None = None,
     modal_gpu: str | None = None, modal_memory_mb: int | None = None,
+    salad_gpu: str | None = None,
     modal_cpu: float | None = None, max_seconds: int = 900,
     private_store: Any = None,
 ) -> tuple[str, dict[str, Any]]:
@@ -432,6 +458,10 @@ def update(
         raise DeployError("validation_error", "vendor must be salad or modal")
     if not image.strip():
         raise DeployError("validation_error", "image is required")
+    if salad_gpu is not None and (vendor != "salad" or salad_gpu not in GPU_CHOICES["salad"]):
+        raise DeployError("validation_error", "Invalid --salad-gpu for this deployment")
+    if modal_gpu is not None and (vendor != "modal" or not modal_gpu.strip()):
+        raise DeployError("validation_error", "Invalid --modal-gpu for this deployment")
     overrides: dict[str, str] = {}
     for item in set_env or []:
         env_key, separator, value = item.partition("=")
@@ -444,6 +474,8 @@ def update(
         "image": image,
         "rename": rename,
         "set_env": sorted(overrides),
+        **({"salad_gpu": salad_gpu} if salad_gpu else {}),
+        **({"modal_gpu": modal_gpu} if modal_gpu else {}),
     }
     if not accept:
         return "approval_required", {
@@ -478,7 +510,7 @@ def update(
     return _salad_update(
         image=image, name=name, rename=rename, overrides=overrides, key=key,
         token=token, org=organization, project=project_name,
-        max_seconds=max_seconds, yes=yes,
+        max_seconds=max_seconds, yes=yes, salad_gpu=salad_gpu,
     )
 
 

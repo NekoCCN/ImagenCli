@@ -118,3 +118,61 @@ def test_remote_rejects_unsupported_destinations_and_async(remote):
     status, result = container.execute("matting run", {"artifact": source, "remote": "gpu"})
     assert status == "validation_error" and "--async" in result["error"]["detail"]
     submit.assert_not_called()
+
+
+REMOTE_COMMANDS = {
+    "superres run": ["--model", MODEL], "matting run": [],
+    "watermark identify": [], "watermark metadata": [], "watermark visible": [],
+    "watermark erase": ["--region", "0,0,2,2"], "watermark classify": [],
+    "watermark all": ["--accept-license"], "watermark invisible": ["--accept-license"],
+    "watermark resample": [], "watermark video identify": [], "watermark video metadata": [],
+    "watermark video visible": [], "watermark video all": [], "watermark video invisible": [],
+}
+
+
+def test_gpu_surface_matches_remote_commands():
+    from imagen_cli.cli.registry import COMMANDS, discover
+
+    for command in COMMANDS:
+        properties = discover(command)["input_schema"]["properties"]
+        expected = command in REMOTE_COMMANDS
+        assert ("remote_gpu" in properties) == ("remote" in properties) == expected
+
+
+@pytest.mark.parametrize("command", REMOTE_COMMANDS)
+def test_gpu_probe_only_after_digest_match(remote, monkeypatch, command):
+    from imagen_cli.cli.entrypoint import _parse
+
+    container, submit = remote
+    monkeypatch.setattr(remote_service.settings, "memory_limit", lambda: None)
+    monkeypatch.setattr(artifacts, "_video_metadata", lambda data: {
+        "width": 64, "height": 32, "media_type": "video/mp4", "byte_size": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    })
+    source = publish(container, VIDEO if " video " in command else None)
+    record = {"endpoint": "https://test.invalid", "gpu_vendor": "modal", "gpu_name": "NVIDIA L4"}
+    monkeypatch.setattr(remote_service, "get", lambda name: record)
+    events = []
+
+    def probe(*args):
+        assert not container.repositories.list("remote_jobs")
+        events.append("probe")
+        return record
+
+    def upload(*args, **kwargs):
+        events.append("upload")
+        assert kwargs["required_gpu"] == "modal:L4"
+        return {"status": "unknown"}
+
+    submit.side_effect = upload
+    monkeypatch.setattr(remote_service, "_meta", probe)
+    argv = [*command.split(), source, *REMOTE_COMMANDS[command], "--remote", "gpu",
+            "--remote-gpu", "L4"]
+    parsed, args, _ = _parse(argv)
+    assert parsed == command and args["remote_gpu"] == "L4"
+    status, plan = container.execute(command, args)
+    assert status == "approval_required" and plan["request"]["gpu"] == "modal:L4"
+    assert container.execute(command, {**args, "accept_remote": "0" * 64})[0] == "approval_required"
+    assert not events and not container.repositories.list("remote_jobs")
+    container.execute(command, _parse([*argv, "--accept-remote", plan["job_digest"]])[1])
+    assert events == ["probe", "upload"]

@@ -43,6 +43,11 @@ image = (
     )
     .add_local_file("deploy/worker/app.py", "/app/app.py", copy=True)
     .add_local_file(
+        "src/imagen_cli/application/gpu.py",
+        "/usr/local/lib/python3.12/site-packages/imagen_cli/application/gpu.py",
+        copy=True,
+    )
+    .add_local_file(
         "src/imagen_cli/remote/worker_cli.py",
         "/usr/local/lib/python3.12/site-packages/imagen_cli/remote/worker_cli.py",
         copy=True,
@@ -75,6 +80,7 @@ image = (
     # Overridable so an acceptance run can force the inline, bounded state mode.
     .env({
         "IMAGEN_MODAL_GPU": GPU,
+        "IMAGEN_GPU_VENDOR": "modal",
         "HF_HUB_OFFLINE": "1",
         **({"IMAGEN_WORKER_STATE_MODE": os.environ["IMAGEN_WORKER_STATE_MODE"]}
            if os.environ.get("IMAGEN_WORKER_STATE_MODE") else {}),

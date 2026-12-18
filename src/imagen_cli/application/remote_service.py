@@ -18,6 +18,7 @@ import httpx
 
 from imagen_cli import i18n, settings
 from imagen_cli.application import watermark_service
+from imagen_cli.application.gpu import gpu_vendor, qwen_warning, verify_gpu
 from imagen_cli.contract import RESUMABLE, JobStatus, job_digest
 from imagen_cli.domain.primitive import new_id
 from imagen_cli.execution.configured import resolve_credential
@@ -119,6 +120,9 @@ def describe(record: dict[str, Any], name: str | None = None) -> dict[str, Any]:
         "endpoint": record.get("endpoint"),
         "state_mode": record.get("state_mode"),
         "gpu": record.get("gpu"),
+        "gpu_vendor": gpu_vendor(record),
+        "gpu_name": record.get("gpu_name"),
+        "gpu_vram_mb": record.get("gpu_vram_mb"),
         "worker_digest": record.get("worker_digest"),
         "raiw_version": record.get("raiw_version"),
         "imagen_cli_version": record.get("imagen_cli_version"),
@@ -145,9 +149,18 @@ def _meta(record: dict[str, Any], private_store: Any = None) -> dict[str, Any]:
 
 
 def _apply_meta(record: dict[str, Any], meta: dict[str, Any]) -> None:
+    name = meta.get("gpu_name")
+    vendor = meta.get("gpu_vendor")
+    mb = meta.get("gpu_vram_mb")
     record.update(
         state_mode=meta.get("state_mode"),
         gpu=meta.get("gpu"),
+        gpu_vendor="colab" if record.get("colab_session") else (
+            vendor if vendor in ("modal", "salad") else None
+        ),
+        gpu_name=name if isinstance(name, str) and len(name) <= 128 and name.isprintable()
+        else None,
+        gpu_vram_mb=mb if type(mb) is int and mb > 0 else None,
         worker_digest=meta.get("worker_digest"),
         raiw_version=meta.get("raiw_version"),
         imagen_cli_version=meta.get("imagen_cli_version"),
@@ -334,6 +347,17 @@ def job_resume(repositories: Repositories, store: ArtifactStore,
     return str(status), {"job": row, "live": live}
 
 
+def _verify_before_upload(record: dict[str, Any], required_gpu: str, private_store: Any) -> None:
+    live = dict(record)
+    _apply_meta(live, _meta(record, private_store))
+    verify_gpu(required_gpu, gpu_vendor(live), live.get("gpu_name"))
+    if any(live.get(key) != record.get(key) for key in (
+        "worker_digest", "state_mode", "sync_max_seconds", "capabilities",
+    )):
+        raise ValueError("Worker changed; refresh remote status and review a new plan")
+    record.update(live)
+
+
 def job_retry_interrupted(repositories: Repositories, store: ArtifactStore,
                           job_id: str, private_store: Any = None,
                           ) -> tuple[str, dict[str, Any]]:
@@ -352,6 +376,10 @@ def job_retry_interrupted(repositories: Repositories, store: ArtifactStore,
     record = _remote_record(row)
     if record.get("colab_session"):
         raise ValueError("Colab requires a fresh remote plan, not an HTTP job retry")
+    if "required_gpu" in request:
+        if (record.get("worker_digest") or "unknown") != row["worker_image_digest"]:
+            raise ValueError("Worker changed; review a new plan instead of retrying")
+        _verify_before_upload(record, request["required_gpu"], private_store)
     response = _post(record, request, data, private_store)
     job_id_new = response.get("job_id")
     status = response.get("status", JobStatus.QUEUED.value)
@@ -454,6 +482,7 @@ def run_operation(
     operation: str,
     *,
     accept_remote: str | None = None,
+    remote_gpu: str | None = None,
     session: str | None = None,
     pipeline: str | None = None,
     params: dict[str, Any] | None = None,
@@ -464,6 +493,10 @@ def run_operation(
     private_store: Any = None,
 ) -> tuple[str, dict[str, Any]]:
     record = dict(get(remote_name))
+    required_gpu = None
+    if remote_gpu is not None:
+        required_gpu = f"{gpu_vendor(record) or 'unknown'}:{remote_gpu}"
+        verify_gpu(required_gpu, gpu_vendor(record), record.get("gpu_name"))
     model_license = None
     if operation in {"superres", "watermark.resample"}:
         from imagen_cli.application import superres, watermark_resample
@@ -547,17 +580,26 @@ def run_operation(
     normalized = json.loads(json.dumps(params or {}, allow_nan=False), parse_float=str)
     fields = _job_fields(record, remote_name, operation, pipeline or "",
                          normalized, digest, len(data), max_seconds)
+    if required_gpu:
+        fields["gpu"] = required_gpu
+    def memory_warning() -> str | None:
+        return qwen_warning(pipeline, record.get("gpu_vram_mb"), pixels=size[0] * size[1],
+                            tile=(params or {}).get("tile") is True,
+                            cpu_offload=(params or {}).get("cpu_offload") is True)
+
     if model_license:
         fields["license"] = model_license
     requested = job_digest(fields)
     if accept_remote != requested:
+        warning = memory_warning()
         return "approval_required", {
+            **({"warnings": [warning]} if warning else {}),
             "remote": describe(record, remote_name),
             "job_digest": requested,
             "request": fields,
             "error": {
                 "type": "approval_required",
-                "detail": i18n.t(
+                "detail": (warning + " " if warning else "") + i18n.t(
                     "Remote work uploads the media to this endpoint. Review the request, "
                     "then rerun with --accept-remote " + requested,
                     "远程任务会把媒体文件上传到该端点。确认请求后，重跑并加上 --accept-remote "
@@ -586,7 +628,10 @@ def run_operation(
         # A queued row with no job id means the earlier POST never answered. It is
         # only a local intent, and the worker deduplicates by digest, so resubmit.
         reusable = row
+    if required_gpu:
+        _verify_before_upload(record, required_gpu, private_store)
     submission = {
+        **({"required_gpu": required_gpu} if required_gpu else {}),
         "schema_version": 1,
         "operation": operation,
         "job_digest": requested,
@@ -617,7 +662,7 @@ def run_operation(
     )
     try:
         response = _submit(record, operation, params or {}, data,
-                           digest, requested, max_seconds, private_store)
+                           digest, requested, max_seconds, private_store, required_gpu=required_gpu)
     except RemoteError as error:
         if record.get("colab_session"):
             _update_job(
@@ -660,7 +705,9 @@ def run_operation(
                             remote_name, fields, response, session_id)
     _update_job(repositories, str(job_row["id"]),
                 artifact_id=artifact_row["id"], status=JobStatus.SUCCEEDED.value)
+    warning = memory_warning()
     return "succeeded", {
+        **({"warnings": [warning]} if warning else {}),
         "artifact": artifact_row,
         "remote": describe(record, remote_name),
         "job_digest": requested,
@@ -680,8 +727,10 @@ def _contract_status(value: Any) -> str:
 def _submit(record: dict[str, Any], operation: str,
             params: dict[str, Any], data: bytes, input_sha256: str,
             request_digest: str, max_seconds: int, private_store: Any = None,
+            required_gpu: str | None = None,
             ) -> dict[str, Any]:
     submission = {
+        **({"required_gpu": required_gpu} if required_gpu else {}),
         "schema_version": 1,
         "operation": operation,
         "job_digest": request_digest,

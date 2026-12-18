@@ -578,6 +578,7 @@ class Container:
                         modal_token_id_ref=args.get("modal_token_id_ref"),
                         modal_token_secret_ref=args.get("modal_token_secret_ref"),
                         modal_gpu=args.get("modal_gpu"),
+                        salad_gpu=args.get("salad_gpu"),
                         modal_memory_mb=args.get("modal_memory_mb"),
                         modal_cpu=args.get("modal_cpu"),
                         max_seconds=args.get("max_seconds", 900),
@@ -624,7 +625,9 @@ class Container:
                 }
         if command in {"superres run", "matting run"} or command.startswith("watermark "):
             conflict = None
-            if args.get("accept_remote") is not None and not args.get("remote"):
+            if args.get("remote_gpu") is not None and not args.get("remote"):
+                conflict = "--remote-gpu requires --remote NAME"
+            elif args.get("accept_remote") is not None and not args.get("remote"):
                 conflict = "--accept-remote requires --remote NAME"
             elif "remote" in args and not args["remote"]:
                 conflict = "--remote requires a non-empty name"
@@ -867,6 +870,7 @@ class Container:
                         remote_name,
                         operation,
                         accept_remote=args.get("accept_remote"),
+                        remote_gpu=args.get("remote_gpu"),
                         session=args.get("session"),
                         pipeline=args.get("pipeline"),
                         params={
@@ -1042,6 +1046,7 @@ class Container:
                             remote_name,
                             "matte",
                             accept_remote=args.get("accept_remote"),
+                            remote_gpu=args.get("remote_gpu"),
                             session=args.get("session"),
                             params=remote_params,
                             max_seconds=args.get("max_seconds"),
@@ -1114,6 +1119,7 @@ class Container:
                         return remote_service.run_operation(
                             self.repositories, self.artifact_store, args["artifact"],
                             args["remote"], "superres", params=params,
+                            remote_gpu=args.get("remote_gpu"),
                             accept_remote=args.get("accept_remote"), session=args.get("session"),
                             max_seconds=seconds,
                             budget_approval=args.get("budget_approval"),

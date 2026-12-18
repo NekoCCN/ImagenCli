@@ -427,3 +427,17 @@ def test_cuda_is_available_without_torch(monkeypatch):
 
     monkeypatch.setattr(worker_app, "_onnx_cuda_available", lambda: False)
     assert worker_app._cuda_available() is False
+
+
+def test_gpu_rechecked_on_receiving_replica(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    card = SimpleNamespace(name="Tesla T4", total_memory=15360 * 1024**2)
+    cuda = SimpleNamespace(is_available=lambda: True, get_device_properties=lambda i: card)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda))
+    client = build(tmp_path, gpu_vendor="modal", execute=cleaned)
+    meta = client.get("/v1/meta", headers=AUTH).json()
+    assert meta["gpu_name"] == "Tesla T4" and meta["gpu_vram_mb"] == 15360
+    assert post(client, job(required_gpu="modal:L4")).status_code == 422
+    assert post(client, job(required_gpu="modal:T4")).status_code == 200

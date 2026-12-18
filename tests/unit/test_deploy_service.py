@@ -289,12 +289,13 @@ def test_modal_deploy_injects_tokens_and_redacts_them(monkeypatch, tmp_path):
     monkeypatch.setattr(deploy_service.shutil, "which", lambda name: "/bin/modal")
     status, data = deploy_service.update(
         "modal", image="ghcr.io/nekoccn/imagen-worker:0.1.20", accept=True,
-        modal_token_id_ref="env:MODAL_ID",
+        modal_gpu="L4", modal_token_id_ref="env:MODAL_ID",
         modal_token_secret_ref="env:MODAL_SECRET",
     )
     assert status == "succeeded"
     argv, kwargs = runner.calls[0]
     assert argv == ["/bin/modal", "deploy", str(Path("deploy/modal_app.py"))]
+    assert kwargs["env"]["IMAGEN_MODAL_GPU"] == "L4"
     assert kwargs["env"]["MODAL_TOKEN_ID"] == "id-secret"
     assert kwargs["env"]["MODAL_TOKEN_SECRET"] == "secret-value"
     assert kwargs["env"]["IMAGEN_WORKER_IMAGE"].endswith("0.1.20")
@@ -764,3 +765,45 @@ def test_update_probes_with_the_gateway_key_but_only_when_auth_is_on(salad):
         deploy_service._probe = original
     assert seen[0] is None
     assert seen[-1] == "salad-secret"
+
+
+@pytest.mark.parametrize("rename", [None, "another"])
+def test_salad_gpu_uses_organization_class_id(salad, monkeypatch, rename):
+    bodies = []
+    gpu_id = "ed563892-aacd-40f5-80b7-90c9be6c759b"
+
+    def handle(request):
+        if request.url.path == "/api/public/organizations/org/gpu-classes":
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {"id": "other", "name": "RTX 3090 Ti (24 GB)"},
+                        {"id": gpu_id, "name": "RTX 4090 (24 GB)"},
+                    ]
+                },
+            )
+        if request.method == "PATCH" or request.url.path.endswith("/containers"):
+            bodies.append(json.loads(request.content))
+        return salad(request)
+
+    monkeypatch.setattr(deploy_service, "TRANSPORT", httpx.MockTransport(handle))
+    args = dict(
+        image="img",
+        name=GROUP["name"],
+        salad_key_ref="env:SALAD_KEY",
+        salad_org="org",
+        salad_project="default",
+        salad_gpu="RTX-4090",
+        rename=rename,
+        yes=True,
+    )
+    assert deploy_service.update("salad", **args)[1]["plan"]["salad_gpu"] == "RTX-4090"
+    assert not salad.calls
+    missing, _ = deploy_service.update("salad", **{**args, "salad_gpu": "RTX-3090"}, accept=True)
+    assert missing == "validation_error" and not bodies
+    assert deploy_service.update("salad", **args, accept=True)[0] == "succeeded"
+    assert bodies[0]["container"]["resources"] == {
+        **GROUP["container"]["resources"],
+        "gpu_classes": [gpu_id],
+    }

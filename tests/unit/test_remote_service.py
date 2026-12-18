@@ -568,3 +568,96 @@ def test_a_failed_read_only_job_is_not_reported_as_success(remote, published, mo
     )
     assert status == "failed"
     assert data["error"]["type"] == "RuntimeError"
+
+
+@pytest.mark.parametrize(("vendor", "choice", "actual"), [
+    ("modal", "L4", "NVIDIA L4"), ("salad", "RTX-4090", "NVIDIA GeForce RTX 4090"),
+    ("colab", "T4", "Tesla T4"),
+])
+def test_gpu_bound_to_approval(remote, published, monkeypatch, vendor, choice, actual):
+    from imagen_cli.application import colab_transport
+
+    server, _ = remote
+    container, source = published
+    meta = {"worker_digest": "a" * 64,
+            "state_mode": "colab" if vendor == "colab" else "single-replica-sync",
+            "gpu_vendor": vendor, "gpu": choice, "gpu_name": actual, "gpu_vram_mb": 15360}
+    monkeypatch.setattr(remote_service, "_meta", lambda *a: meta)
+    if vendor == "colab":
+        remote_service.add_colab("custom", "session")
+        monkeypatch.setattr(colab_transport, "submit", lambda *a: pytest.fail("uploaded"))
+    else:
+        remote_service.add("custom", "https://worker.example", "env:IMAGEN_TEST_TOKEN")
+    args = {"artifact": source.id, "remote": "custom"}
+    cmd = "watermark visible"
+    _, default = container.execute(cmd, args)
+    args["remote_gpu"] = choice
+    status, plan = container.execute(cmd, args)
+    assert status == "approval_required" and plan["job_digest"] != default["job_digest"]
+    assert plan["request"]["gpu"] == f"{vendor}:{choice}"
+    args["accept_remote"] = plan["job_digest"]
+    for invalid in (None, "NVIDIA L40S"):
+        meta["gpu_name"] = invalid
+        status, result = container.execute(cmd, args)
+        assert status == "validation_error" and "GPU" in result["error"]["detail"]
+    assert not server.bodies and not container.repositories.list("remote_jobs")
+    meta["gpu_name"] = actual
+    meta["worker_digest"] = "b" * 64
+    status, result = container.execute(cmd, args)
+    assert status == "validation_error" and "Worker changed" in result["error"]["detail"]
+    assert not server.bodies and not container.repositories.list("remote_jobs")
+    meta["worker_digest"] = "a" * 64
+    if vendor == "colab":
+        def submit(session, job, data):
+            assert job["required_gpu"] == "colab:T4"
+            return {"status": "succeeded", "output_bytes": _png()}
+        monkeypatch.setattr(colab_transport, "submit", submit)
+    assert container.execute(cmd, args)[0] == "succeeded"
+    monkeypatch.setattr(remote_service, "_meta", lambda *a: pytest.fail("replay contacted worker"))
+    assert container.execute(cmd, args)[1]["replayed"]
+    if vendor != "colab":
+        assert f'"required_gpu": "{vendor}:{choice}"'.encode() in server.bodies[0]
+        job = container.repositories.list("remote_jobs")[0]
+        remote_service._update_job(container.repositories, job["id"], status="interrupted")
+        record = remote_service.get("custom")
+        record["worker_digest"] = "b" * 64
+        remote_service._store_record("custom", record)
+        with pytest.raises(ValueError, match="Worker changed"):
+            remote_service.job_retry_interrupted(
+                container.repositories, container.artifact_store, job["id"],
+            )
+        assert len(server.bodies) == 1
+
+
+def test_gpu_requires_remote_and_verified_hardware(remote, published):
+    container, source = published
+    args = {"artifact": source.id, "remote_gpu": "L4"}
+    assert container.execute("watermark visible", args)[0] == "validation_error"
+    remote_service.add("modal", "https://worker.example", "env:IMAGEN_TEST_TOKEN")
+    args["remote"] = "modal"
+    assert container.execute("watermark visible", args)[0] == "validation_error"
+
+
+@pytest.mark.parametrize("pipeline", ["qwen-zimage", "qwen21-zimage"])
+def test_qwen_vram_advisory(remote, published, monkeypatch, pipeline):
+    from imagen_cli.application.gpu import qwen_warning
+
+    container, source = published
+    monkeypatch.setattr(remote_service.settings, "memory_limit", lambda: None)
+    monkeypatch.setattr(remote_service, "_meta", lambda *a: {
+        "state_mode": "queue", "gpu_vram_mb": 16384,
+    })
+    remote_service.add("gpu", "https://worker.example", "env:IMAGEN_TEST_TOKEN")
+    args = {"artifact": source.id, "remote": "gpu", "pipeline": pipeline, "accept_license": True}
+    status, plan = container.execute("watermark invisible", args)
+    assert status == "approval_required" and "VRAM" in plan["warnings"][0]
+    args["accept_remote"] = plan["job_digest"]
+    assert container.execute("watermark invisible", args)[0] == "succeeded"
+    assert not qwen_warning(pipeline, 81920)
+    assert not qwen_warning(pipeline, None)
+    assert not qwen_warning("sdxl-zimage", 8192)
+    for mb in (None, 32768, 81920):
+        offload = qwen_warning(pipeline, mb, cpu_offload=True)
+        assert offload and "RAM" in offload and "VRAM" not in offload
+    low = qwen_warning(pipeline, 22 * 1024 + 256, cpu_offload=True)
+    assert low and "22.25 GiB" in low and "22.40 GiB" in low and "RAM" in low

@@ -45,6 +45,13 @@ def _imagen_run(tag, digest):
         if sha256(raw).hexdigest() != digest:
             raise ValueError('invalid manifest')
         job = json.loads(raw)
+        if 'required_gpu' in job:
+            from imagen_cli.application.gpu import verify_gpu
+            try:
+                verify_gpu(job.pop('required_gpu'), 'colab', worker_cli.gpu_info().get('gpu_name'))
+            except ValueError:
+                result.write_text(json.dumps({'status': 'failed', 'tag': tag}))
+                return
         if len(data) != job.pop('size') or sha256(data).hexdigest() != job['input_sha256']:
             result.write_text(json.dumps({'status': 'failed', 'tag': tag}))
             return
@@ -195,6 +202,9 @@ def probe(session: str) -> dict[str, Any]:
         return {
             "state_mode": "colab",
             "gpu": "cuda" if reply["cuda"] else "cpu",
+            "gpu_vendor": "colab",
+            "gpu_name": _clean(reply.get("gpu_name")) if reply["cuda"] else None,
+            "gpu_vram_mb": reply.get("gpu_vram_mb") if reply["cuda"] else None,
             "worker_digest": reply["worker_digest"],
             "capabilities": _clean(caps),
             "imagen_cli_version": _clean(reply.get("imagen_cli_version")),
@@ -227,6 +237,8 @@ def submit(session: str, submission: dict[str, Any], data: bytes) -> dict[str, A
     if not 0 < len(data) <= _LIMIT or digest != submission.get("input_sha256"):
         raise ValueError("invalid Colab input size or digest")
     job = {"schema_version": 1, "operation": operation, "params": params, "input_sha256": digest}
+    if "required_gpu" in submission:
+        job["required_gpu"] = submission["required_gpu"]
     try:
         return _exchange(session, seconds, job, data)
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, RecursionError):

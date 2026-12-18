@@ -92,13 +92,24 @@ def test_probe(cli: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
         lambda: {
             "status": "succeeded",
             "cuda": True,
+            "gpu_name": "Tesla T4",
+            "gpu_vram_mb": 15360,
             "capabilities": {"matte": True},
         },
     )
     meta = transport.probe("gpu-1")
     assert meta["state_mode"] == "colab" and meta["gpu"] and meta["worker_digest"]
+    assert meta["gpu_name"] == "Tesla T4" and meta["gpu_vram_mb"] == 15360
     assert meta["capabilities"] == {"matte": True}
     assert cli.count("exec") == 1
+
+
+def test_gpu_checked_in_session(cli: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(worker_cli, "gpu_info", lambda: {"gpu_name": "Tesla T4"})
+    job = dict(JOB, required_gpu="colab:L4")
+    assert transport.submit("gpu-1", job, DATA)["status"] == "failed"
+    job["required_gpu"] = "colab:T4"
+    assert transport.submit("gpu-1", job, DATA)["output_bytes"] == b"result"
 
 
 def test_round_trip(cli: list[str]) -> None:

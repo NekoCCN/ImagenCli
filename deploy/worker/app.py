@@ -23,7 +23,9 @@ from typing import Any, cast
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, Response
 
+from imagen_cli.application.gpu import verify_gpu
 from imagen_cli.contract import JobStatus, reject_client_paths
+from imagen_cli.remote import worker_cli
 from imagen_cli.remote.worker_cli import INFERENCE_PARAMS, validate_inference_params
 from imagen_cli.storage.artifacts import _VIDEO_SUFFIX, _video_type, looks_like_video
 
@@ -65,6 +67,7 @@ class WorkerConfig:
     max_attempts: int = 4
     worker_digest: str | None = None
     queue: dict[str, str] | None = None
+    gpu_vendor: str | None = None
 
 
 class VolumeStore:
@@ -297,6 +300,8 @@ def create_app(config: WorkerConfig, execute: Executor | None = None) -> FastAPI
             "auth": "bearer",
             "providers": list(config.providers or _detect_providers()),
             "gpu": config.gpu,
+            "gpu_vendor": config.gpu_vendor,
+            **worker_cli.gpu_info(),
             "worker_digest": config.worker_digest,
             "max_attempts": config.max_attempts if config.state_mode == "queue" else 1,
             "sync_max_seconds": config.sync_max_seconds
@@ -317,6 +322,9 @@ def create_app(config: WorkerConfig, execute: Executor | None = None) -> FastAPI
             if not isinstance(payload, dict):
                 raise ValueError("job must be a JSON object")
             reject_client_paths(payload)
+            if "required_gpu" in payload:
+                verify_gpu(str(payload["required_gpu"]), config.gpu_vendor,
+                           worker_cli.gpu_info().get("gpu_name"))
             if payload.get("schema_version") != SCHEMA_VERSION:
                 raise ValueError("unsupported schema_version")
             operation = payload.get("operation")
@@ -495,6 +503,9 @@ def from_environment() -> FastAPI:
             raiw_version=os.environ.get("IMAGEN_RAIW_VERSION"),
             providers=providers,
             gpu=os.environ.get("IMAGEN_MODAL_GPU"),
+            gpu_vendor=os.environ.get("IMAGEN_GPU_VENDOR") or (
+                "salad" if queue or os.environ.get("SALAD_MACHINE_ID") else None
+            ),
             worker_digest=os.environ.get("IMAGEN_WORKER_DIGEST"),
             queue=queue,
         )

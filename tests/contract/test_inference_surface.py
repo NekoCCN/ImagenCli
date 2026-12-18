@@ -30,6 +30,7 @@ def test_remote_inference_options_and_result(operation: str) -> None:
     args = [*operation.split(), ART, "--remote", "gpu", "--max-seconds", "60"]
     command, params, _ = _parse(args)
     assert params["remote"] == "gpu" and params["max_seconds"] == 60
+    assert _parse([*args, "--remote-gpu", "T4"])[1]["remote_gpu"] == "T4"
     assert "accept_remote" not in params
     digest = "b" * 64
     assert _parse([*args, "--accept-remote", digest])[1]["accept_remote"] == digest

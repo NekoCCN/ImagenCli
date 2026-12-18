@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 from imagen_cli import i18n
+from imagen_cli.application.gpu import GPU_CHOICES
 from imagen_cli.domain.contracts import CreationInput, InvocationEvent, Result
 from imagen_cli.providers import vocabulary
 
@@ -960,7 +961,8 @@ def _input_schema(name: str) -> dict[str, Any]:
             "modal_token_secret_ref": {"type": "string", "pattern": _REF},
             "salad_org": text,
             "salad_project": text,
-            "modal_gpu": text,
+            "modal_gpu": {**text, "examples": list(GPU_CHOICES["modal"])},
+            "salad_gpu": {"enum": list(GPU_CHOICES["salad"])},
             "modal_memory_mb": {"type": "integer", "minimum": 256},
             "modal_cpu": {"type": "number", "exclusiveMinimum": 0},
             "accept": {"type": "boolean", "default": False},
@@ -1040,7 +1042,18 @@ def _input_schema(name: str) -> dict[str, Any]:
         properties["remote"] = {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"}
         properties["accept_remote"] = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
         properties.setdefault("max_seconds", {"type": "integer", "minimum": 1, "maximum": 86400})
+    if "accept_remote" in properties:
+        properties["remote_gpu"] = {
+            "enum": sorted({gpu for choices in GPU_CHOICES.values() for gpu in choices}),
+            "description": i18n.t(
+                "Require this GPU on --remote; verify before upload, never provision or switch.",
+                "要求 --remote 端点具备此 GPU；上传前验证，不创建或切换实例。",
+            ),
+            "x-provider-choices": {k: list(v) for k, v in GPU_CHOICES.items()},
+        }
     schema = _object(properties, required)
+    if "remote_gpu" in properties:
+        schema["dependentRequired"] = {"remote_gpu": ["remote"]}
     if name == "profile set":
         # Either an existing credential reference, or a key file stored privately now.
         schema["anyOf"] = [{"required": ["credential_ref"]}, {"required": ["key_file"]}]
@@ -1570,6 +1583,9 @@ def _data_schema(command: Command) -> dict[str, Any]:
             {
                 "name": {"type": ["string", "null"]},
                 "endpoint": {"type": "string"},
+                "gpu_vendor": {"type": ["string", "null"]},
+                "gpu_name": {"type": ["string", "null"]},
+                "gpu_vram_mb": {"type": ["integer", "null"]},
                 **dict.fromkeys(
                     ("state_mode", "gpu", "worker_digest", "raiw_version", "imagen_cli_version"),
                     {"type": ["string", "null"]},
@@ -1677,6 +1693,7 @@ def _data_schema(command: Command) -> dict[str, Any]:
                 "status": {"type": "string"},
                 "report": {"type": "object"},
                 "raiw_version": {"type": ["string", "null"]},
+                "warnings": {"type": "array", "items": {"type": "string"}},
                 "remote": {"type": "object"},
                 "job_digest": {"type": "string"},
                 "remote_job": {"type": "string"},
@@ -1767,6 +1784,7 @@ def discover(name: str | None = None, *, agent: bool = False) -> dict[str, Any]:
                     "remote": {"type": "object"},
                     "job_digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
                     "request": {"type": "object"},
+                    "warnings": {"type": "array", "items": {"type": "string"}},
                     "error": {"type": "object"},
                 }, ("remote", "job_digest", "request", "error")))
             output_schema["properties"]["data"] = {"anyOf": alternatives}

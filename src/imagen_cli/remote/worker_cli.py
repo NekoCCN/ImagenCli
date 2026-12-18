@@ -97,13 +97,16 @@ def _capabilities() -> dict[str, bool]:
     return result
 
 
-def _cuda() -> bool:
+def gpu_info() -> dict[str, Any]:
     try:
         import torch
 
-        return bool(torch.cuda.is_available())
+        if torch.cuda.is_available():
+            device = torch.cuda.get_device_properties(0)
+            return {"gpu_name": device.name, "gpu_vram_mb": device.total_memory // 1024**2}
     except Exception:  # noqa: BLE001 - torch is optional
-        return False
+        pass
+    return {}
 
 
 def _usable(module: str) -> bool:
@@ -146,11 +149,13 @@ def _probe() -> dict[str, Any]:
     except (ImportError, OSError, RuntimeError, ValueError):
         ready = False
     capabilities["superres"] = capabilities["resample"] = ready
+    gpu = gpu_info()
     return {
         "status": "succeeded",
         "raiw_version": _version(),
         "capabilities": capabilities,
-        "cuda": _cuda(),
+        "cuda": bool(gpu),
+        **gpu,
     }
 
 
