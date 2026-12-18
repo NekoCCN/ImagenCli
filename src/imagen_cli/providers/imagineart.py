@@ -91,15 +91,22 @@ class ImagineArtAdapter:
         self.read_timeout = read_timeout
 
     def _base(self) -> str:
+        # Profiles are written both ways in the wild: the API root and the
+        # versioned base. Accept either, refuse anything that would send the
+        # key somewhere else or bury the endpoint under a stray path/query.
         parsed = urlsplit(self.profile.base_url)
         if (
             parsed.scheme != "https"
             or parsed.hostname != "api.imagine.art"
+            or parsed.port is not None
             or parsed.username is not None
             or parsed.password is not None
+            or parsed.path.rstrip("/") not in ("", "/v1")
+            or parsed.query
+            or parsed.fragment
         ):
             raise ProviderFailure("validation_error")
-        return self.profile.base_url.rstrip("/")
+        return "https://api.imagine.art/v1"
 
     def validate(self, request: ValidatedRequest) -> None:
         require_authorized(request)

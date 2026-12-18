@@ -203,6 +203,39 @@ def test_imagineart_refuses_before_sending_and_never_follows_redirects() -> None
     assert calls == ["POST"]
 
 
+def test_imagineart_base_url_accepts_root_or_v1_and_refuses_the_rest() -> None:
+    calls: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(str(req.url))
+        return httpx.Response(202, json={"data": {"id": "gen_1", "status": "pending"}})
+
+    for base_url in ("https://api.imagine.art", "https://api.imagine.art/v1/"):
+        target = profile("imagineart", "image", base_url, "imagineart-2.0")
+        adapter = ImagineArtAdapter(
+            target, transport=httpx.MockTransport(handler),
+            resolve_credential=lambda ref: "fixture-secret",
+        )
+        assert adapter.create(request(target)).polling_url == (
+            "https://api.imagine.art/v1/generations/gen_1/status"
+        )
+    assert calls == ["https://api.imagine.art/v1/image/generate"] * 2
+
+    for base_url in (
+        "https://api.imagine.art:8443/v1",
+        "https://api.imagine.art/v1?next=/elsewhere",
+        "https://api.imagine.art/other",
+    ):
+        target = profile("imagineart", "image", base_url, "imagineart-2.0")
+        adapter = ImagineArtAdapter(
+            target, transport=httpx.MockTransport(handler),
+            resolve_credential=lambda ref: "fixture-secret",
+        )
+        with pytest.raises(ProviderFailure, match="validation_error"):
+            adapter.create(request(target))
+    assert len(calls) == 2
+
+
 def test_imagineart_poll_states_and_untrusted_output_host(png_bytes: bytes) -> None:
     statuses = iter(["processing", "failed", "mystery"])
 
