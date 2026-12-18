@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.38
+
+### English
+
+- Generate images asynchronously with ImagineArt. Thanks @sx4im!
+- Run image post-processing in a connected Google Colab session.
+- Select a GPU for Colab, Modal or Salad. Get a warning when Qwen may need more VRAM than the GPU has.
+
+### 中文
+
+- 支持 ImagineArt 异步生图。感谢 @sx4im 的贡献！
+- 可将图片后处理交给已连接的 Google Colab 会话。
+- Colab、Modal 和 Salad 支持指定 GPU。Qwen 预计显存不足时会提前提醒。
+
 ## 0.1.37
 
 ### English
