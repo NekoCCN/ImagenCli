@@ -763,7 +763,8 @@ imagen watermark video batch ./videos --mode all --to ./videos_clean
 imagen remote add worker --endpoint https://worker.example --credential-ref env:WORKER_TOKEN
 imagen remote colab notebook --session existing-gpu
 imagen remote status worker
-imagen superres run ARTIFACT_ID --model realesrgan-x2plus --remote notebook
+imagen remote status notebook
+imagen superres run ARTIFACT_ID --model realesrgan-x2plus --remote notebook --remote-gpu T4
 imagen watermark resample ARTIFACT_ID --remote worker
 imagen watermark video identify ARTIFACT_ID --remote worker --max-seconds 60
 imagen watermark invisible ARTIFACT_ID --remote worker --pipeline sdxl-zimage --accept-license
@@ -781,6 +782,10 @@ imagen watermark invisible ARTIFACT_ID --remote worker --pipeline sdxl-zimage --
 imagen matting run ARTIFACT_ID --remote worker --accept-remote DIGEST
 ```
 
+`--remote-gpu T4` 要求已有的 `notebook` 会话使用 T4。生成计划时先核对登记信息，上传前再向端点核验，型号未知或不匹配就停止。不指定则不限型号。TUI 命令表单会按所选端点的平台列出可选型号，列表不代表实时库存，选择型号也不会创建实例或换卡。
+
+远程运行 `qwen-zimage` 或 `qwen21-zimage` 时，如果预估用量超过 GPU 总显存，TUI 会弹出提醒，JSON 会在 `data.warnings` 中给出提示。启用 `--cpu-offload` 时，还需留意主机可用内存。
+
 ## 部署 worker（Modal 或 Salad）
 
 仓库提供同一套 worker 镜像和两个部署目标：Modal 用 `deploy/modal_app.py`，SaladCloud 用 `deploy/salad/`。这些文件不随 wheel 发布，部署需在仓库检出中运行；[deploy/README.md](deploy/README.md) 说明 Modal 密钥、GPU 规格与验证，[deploy/salad/README.md](deploy/salad/README.md) 说明队列模式。
@@ -794,6 +799,8 @@ imagen remote add salad --endpoint https://GROUP.salad.cloud --credential-ref en
 Salad 的 Container Gateway 还需要额外的 `--gateway-credential-ref env:SALAD_API_KEY`；worker 自己的 bearer token 仍放在 `--credential-ref`。推送镜像或创建云资源属于对外动作，只有获得明确授权后才执行。
 
 `imagen deploy` 在仓库检出中管理两套控制面。`deploy status` 只读，报告就绪状态、已登记 remote 与漂移警告；`deploy update` 先打印计划并要求 `--accept`。Salad 改名是同一次调用内先建后删：先预览，分别取得新建与删除旧组的同意，然后一次同时传 `--accept --yes`，两个旗标必须在开始前就给出，ready 之后没有第二次确认，新组 `/readyz` 通过即删旧组。凭据接受 `env:NAME` 或 `private:NAME`；`imagen deploy secret set --name NAME --key-file PATH` 把密钥写入私有存储，只回显引用。每条 Salad 命令都需要 `--salad-org` 与 `--salad-project`，可以写在命令行上，也可以写成 `config.json` 里的 `deploy.salad.organization` 和 `deploy.salad.project`。
+
+要在 `deploy update` 中申请 GPU，Modal 可加 `--modal-gpu L4`，Salad 可加 `--salad-gpu RTX-3090`。部署后用 `remote status NAME` 查看 worker 实际报告的型号。
 
 ```bash
 imagen deploy status --vendor salad --name imagen-worker-3090 --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN --salad-org ORGANIZATION --salad-project PROJECT

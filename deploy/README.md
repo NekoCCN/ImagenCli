@@ -125,6 +125,26 @@ Only send individual artifacts after reviewing the destination, model license an
 `data.job_digest`; `--accept-remote DIGEST` approves that request. Directory batches
 stay local. Hosted API model routing is separate from worker inference.
 
+### Request hardware or check an existing GPU
+
+`deploy update` requests hardware. The TUI filters choices by vendor. Modal
+also accepts a custom specification. Salad requires exactly one matching GPU
+class in the organization (`RTX-3090`, `RTX-3090-TI` or `RTX-4090`). These
+previews don't reserve capacity. Review the plan before adding `--accept`.
+
+```bash
+imagen deploy update --vendor modal --image IMAGE --modal-gpu L4
+imagen deploy update --vendor salad --name worker --image IMAGE --salad-gpu RTX-4090 \
+  --salad-org ORGANIZATION --salad-project PROJECT --salad-key-ref env:SALAD_API_KEY
+```
+
+For an existing endpoint, `imagen remote status notebook` refreshes `gpu_vendor`,
+`gpu_name` and `gpu_vram_mb`. Use `imagen matting run ARTIFACT_ID --remote notebook --remote-gpu T4`
+to require a T4 on that Colab session. The requirement is part of the upload
+digest. Imagen checks the registered model and probes again before upload.
+If the provider or model is unknown or mismatched, select a matching endpoint
+and review a new plan. Imagen won't provision a runtime or switch GPUs.
+
 ## Modal
 
 Authentication is interactive and belongs to your browser session. Check for an
@@ -160,7 +180,7 @@ most models are not gated:
 
 `imagen-hf` is only attached when `IMAGEN_HF_SECRET=imagen-hf` is set during
 deploy. Then deploy and note the printed web URL; the ASGI app is served at its
-root. `T4` is the cheapest GPU; the app scales to zero when idle:
+root. This example requests a `T4`. The app scales to zero when idle:
 
 ```bash
 IMAGEN_WORKER_IMAGE=ghcr.io/nekoccn/imagen-worker:dev \
@@ -183,12 +203,17 @@ imagen remote status modal
 
 `watermark.invisible` needs the `qwen-zimage` stack: Qwen-Image-2512 (20B), its
 Canny ControlNet, the Lightning LoRA, Z-Image-Turbo and SAM. The first run
-downloads roughly 60 GB into `imagen-hf-cache`; later runs reuse it. Use a 24 GB
-card with CPU offload and give the function enough RAM:
+downloads roughly 60 GB into `imagen-hf-cache`; later runs reuse it.
+
+For `qwen-zimage` and `qwen21-zimage`, an estimate above reported total VRAM
+triggers a warning, not a hard limit. `--cpu-offload` moves weights to host RAM
+and warns about that separate risk. Neither a GPU match nor the absence of a
+warning guarantees enough free memory. Size both resources for the workload.
+Example deployment settings:
 
 ```bash
 IMAGEN_WORKER_IMAGE=ghcr.io/nekoccn/imagen-worker@sha256:<digest> \
-IMAGEN_MODAL_GPU=A10G IMAGEN_MODAL_MEMORY_MB=32768 IMAGEN_MODAL_CPU=8 \
+IMAGEN_MODAL_GPU=A10 IMAGEN_MODAL_MEMORY_MB=32768 IMAGEN_MODAL_CPU=8 \
   .venv/bin/modal deploy deploy/modal_app.py
 ```
 
@@ -272,7 +297,8 @@ real-GPU acceptance. Run it after layer 1 is green, and expect it to cost money.
 3. Register the endpoint without printing the token:
 
    ```bash
-   imagen remote add --name modal --endpoint "$ENDPOINT" --credential-ref env:IMAGEN_WORKER_TOKEN
+   imagen remote add modal --endpoint "$ENDPOINT" --credential-ref env:IMAGEN_WORKER_TOKEN
+   imagen remote status modal
    ```
 
 4. The first submission returns `approval_required` with a `job_digest`. Rerun the

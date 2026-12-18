@@ -196,10 +196,13 @@ Default to local. For Colab, ask the user to log in with the official CLI and su
 
 ```bash
 imagen remote colab notebook --session existing-gpu --agent
-imagen superres run ARTIFACT_ID --model USER_SELECTED_MODEL --remote notebook --agent
+imagen remote status notebook --agent
+imagen superres run ARTIFACT_ID --model USER_SELECTED_MODEL --remote notebook --remote-gpu T4 --agent
 imagen watermark resample ARTIFACT_ID --remote worker --agent
 imagen watermark video identify ARTIFACT_ID --remote worker --max-seconds 60 --agent
 ```
+
+Use `--remote-gpu T4` only when a T4 is required. Read `remote_gpu.x-provider-choices` in the command schema for accepted names, not inventory. Check `gpu_vendor`, `gpu_name` and `gpu_vram_mb` with `remote status`. Imagen verifies the requirement again before upload. If verification fails, stop. Never drop the flag, switch endpoints or provision hardware without consent.
 
 Single-video `identify`, `metadata`, `visible`, `all` and `invisible` follow the upload gate even for read-only inspection. Never send batch directories or hosted API model IDs to workers. Check worker capabilities and licenses first; selection is not approval.
 
@@ -227,7 +230,9 @@ For each `approval_required`, retain all previous flags and repeat the exact req
 
 1. For image `invisible`/`all`, review `data.license` before adding `--accept-license`. No remote digest exists yet.
 2. If capped by `--memory-mb` or settings, review any `data.budget.digest` before adding `--budget-approval DIGEST`.
-3. Show the destination and `data.job_digest`. Obtain upload authorization before adding `--accept-remote DIGEST`.
+3. Show the destination, GPU requirement, `data.warnings` and `data.job_digest`. Obtain upload authorization before adding `--accept-remote DIGEST`.
+
+For `qwen-zimage` and `qwen21-zimage`, report estimates above total VRAM and the host RAM risk with `--cpu-offload`. These warnings don't block execution or waive approvals.
 
 ```bash
 imagen watermark invisible ARTIFACT_ID --remote worker --pipeline sdxl-zimage --accept-license --agent
@@ -249,7 +254,7 @@ imagen deploy secret set --name salad-api-key --key-file PATH --agent
 imagen deploy status --vendor salad --name imagen-worker-3090 \
   --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN \
   --salad-org ORGANIZATION --salad-project PROJECT --agent
-imagen deploy update --vendor salad --name imagen-worker-3090 \
+imagen deploy update --vendor salad --name imagen-worker-3090 --salad-gpu RTX-3090 \
   --image ghcr.io/nekoccn/imagen-worker:0.1.20 \
   --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN \
   --salad-org ORGANIZATION --salad-project PROJECT --agent
@@ -257,7 +262,7 @@ imagen deploy update --vendor salad --name imagen-qwen-3090-low --rename imagen-
   --image ghcr.io/nekoccn/imagen-worker:0.1.20 \
   --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN \
   --salad-org ORGANIZATION --salad-project PROJECT --accept --yes --agent
-imagen deploy update --vendor modal --image ghcr.io/nekoccn/imagen-worker:0.1.20 \
+imagen deploy update --vendor modal --modal-gpu L4 --image ghcr.io/nekoccn/imagen-worker:0.1.20 \
   --modal-token-id-ref env:MODAL_TOKEN_ID --modal-token-secret-ref env:MODAL_TOKEN_SECRET --agent
 imagen deploy build --tag 0.1.20 --image ghcr.io/nekoccn/imagen-worker:0.1.20 --agent
 imagen deploy build --tag 0.1.20 --image ghcr.io/nekoccn/imagen-worker-queue:0.1.20 \

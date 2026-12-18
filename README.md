@@ -792,7 +792,8 @@ Inference defaults to local. Register an existing Modal or Salad endpoint with a
 imagen remote add worker --endpoint https://worker.example --credential-ref env:WORKER_TOKEN
 imagen remote colab notebook --session existing-gpu
 imagen remote status worker
-imagen superres run ARTIFACT_ID --model realesrgan-x2plus --remote notebook
+imagen remote status notebook
+imagen superres run ARTIFACT_ID --model realesrgan-x2plus --remote notebook --remote-gpu T4
 imagen watermark resample ARTIFACT_ID --remote worker
 imagen watermark video identify ARTIFACT_ID --remote worker --max-seconds 60
 imagen watermark invisible ARTIFACT_ID --remote worker --pipeline sdxl-zimage --accept-license
@@ -810,6 +811,10 @@ Matting also runs on a registered worker. The image must have been built with ma
 imagen matting run ARTIFACT_ID --remote worker --accept-remote DIGEST
 ```
 
+`--remote-gpu T4` requires the existing notebook to report a T4. Imagen checks the registered GPU when planning and checks again before upload. An unknown or mismatched model stops the request. Omit the flag to accept any model. In the TUI command form, select a remote to see its provider's choices. The list shows supported names, not live availability. Selecting one never provisions or switches hardware.
+
+For remote `qwen-zimage` and `qwen21-zimage`, the TUI and JSON (`data.warnings`) flag estimates above the GPU's total VRAM. With `--cpu-offload`, check available host RAM too.
+
 ## Deploying the worker (Modal or Salad)
 
 The repository ships one worker image with two deployment targets: `deploy/modal_app.py` for Modal and `deploy/salad/` for SaladCloud. These files are not packaged in the wheel, so deployment runs from a checkout; [deploy/README.md](deploy/README.md) covers the Modal secret, GPU sizing, and verification, and [deploy/salad/README.md](deploy/salad/README.md) covers queue mode.
@@ -823,6 +828,8 @@ imagen remote add salad --endpoint https://GROUP.salad.cloud --credential-ref en
 Salad's Container Gateway requires the extra `--gateway-credential-ref env:SALAD_API_KEY`; the worker's own bearer token stays in `--credential-ref`. Publishing an image or creating cloud resources is outward-facing, so do it only after explicit authorization.
 
 `imagen deploy` manages both control planes from the checkout. `deploy status` is read-only and reports readiness, the registered remote, and drift warnings; `deploy update` prints a plan and needs `--accept`. Renaming a Salad group is create-then-delete in a single invocation: preview first, get separate consent for creating the new group and for deleting the old one, then pass `--accept --yes` together. Both flags must be present before it starts, there is no second confirmation after readiness, and the old group is deleted once the new one answers `/readyz`. Credentials accept `env:NAME` or `private:NAME`; `imagen deploy secret set --name NAME --key-file PATH` stores one privately and prints only its reference. Every Salad command needs `--salad-org` and `--salad-project`, either on the command line or as `deploy.salad.organization` and `deploy.salad.project` in `config.json`.
+
+To request hardware in `deploy update`, add `--modal-gpu L4` for Modal or `--salad-gpu RTX-3090` for Salad. Check `remote status NAME` after deployment to see what the worker actually reports.
 
 ```bash
 imagen deploy status --vendor salad --name imagen-worker-3090 --salad-key-ref env:SALAD_API_KEY --worker-token-ref env:IMAGEN_WORKER_TOKEN --salad-org ORGANIZATION --salad-project PROJECT
