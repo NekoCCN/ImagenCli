@@ -32,7 +32,7 @@ TRANSPORT: httpx.BaseTransport | None = None
 
 
 # Operations that answer with a report and never write an output file.
-READ_ONLY_OPERATIONS = {"watermark.identify", "watermark.classify"}
+READ_ONLY_OPERATIONS = {"watermark.identify", "watermark.classify", "watermark.video.identify"}
 
 
 class RemoteError(watermark_service.WatermarkError):
@@ -126,6 +126,10 @@ def describe(record: dict[str, Any], name: str | None = None) -> dict[str, Any]:
 
 
 def _meta(record: dict[str, Any], private_store: Any = None) -> dict[str, Any]:
+    if session := record.get("colab_session"):
+        from imagen_cli.application import colab_transport
+
+        return colab_transport.probe(session)
     try:
         with _client(record, private_store=private_store) as client:
             response = client.get("/v1/meta")
@@ -135,8 +139,6 @@ def _meta(record: dict[str, Any], private_store: Any = None) -> dict[str, Any]:
         ) from error
     if response.status_code == 401:
         raise RemoteError("authentication_error", "the worker rejected the bearer token")
-    if response.status_code != 200:
-        raise RemoteError("failed", f"worker meta returned HTTP {response.status_code}")
     if response.status_code != 200:
         raise RemoteError("failed", f"worker meta returned HTTP {response.status_code}")
     return cast(dict[str, Any], response.json())
@@ -162,6 +164,20 @@ def status(name: str, *, private_store: Any = None) -> dict[str, Any]:
     _store_record(name, record)
     return {**describe(record, name), "meta": meta}
 
+
+
+def add_colab(name: str, session: str) -> dict[str, Any]:
+    if not REMOTE_NAME.fullmatch(name) or not REMOTE_NAME.fullmatch(session):
+        raise ValueError("invalid remote or Colab session name")
+    record: dict[str, Any] = {
+        "endpoint": f"colab://{session}",
+        "colab_session": session,
+        "added_at": _now(),
+    }
+    meta = _meta(record)
+    _apply_meta(record, meta)
+    _store_record(name, record)
+    return {**describe(record, name), "meta": meta}
 
 
 def add(name: str, endpoint: str, credential_ref: str, *,
@@ -334,6 +350,8 @@ def job_retry_interrupted(repositories: Repositories, store: ArtifactStore,
         raise ValueError("the source artifact bytes changed; the retry is refused")
     request = json.loads(str(row["request_canonical"]))
     record = _remote_record(row)
+    if record.get("colab_session"):
+        raise ValueError("Colab requires a fresh remote plan, not an HTTP job retry")
     response = _post(record, request, data, private_store)
     job_id_new = response.get("job_id")
     status = response.get("status", JobStatus.QUEUED.value)
@@ -348,6 +366,8 @@ def job_cancel(repositories: Repositories, job_id: str,
     row = repositories.get("remote_jobs", job_id)
     if row is None:
         raise ValueError("remote job was not found")
+    if row.get("payload", {}).get("transport") == "colab":
+        raise ValueError("Colab jobs cannot be canceled through the HTTP worker API")
     if not row.get("provider_job_id"):
         row = _update_job(repositories, job_id, status=JobStatus.CANCELED.value)
         return "succeeded", {"job": row}
@@ -394,6 +414,10 @@ def _publish(repositories: Repositories, store: ArtifactStore, source: str,
              produced: bytes, operation: str, remote: str,
              fields: dict[str, Any], response: dict[str, Any],
              session: str | None = None) -> dict[str, Any]:
+    from imagen_cli.storage.artifacts import looks_like_video
+
+    if looks_like_video(produced) != operation.startswith("watermark.video."):
+        raise ValueError(f"worker returned the wrong media type for {operation}")
     # Resolve the destination first: a published but unlinked artifact would be unreachable.
     session_id = watermark_service._session(repositories, source, session)
     identity = new_id("art")
@@ -439,9 +463,31 @@ def run_operation(
     budget_approval: str | None = None,
     private_store: Any = None,
 ) -> tuple[str, dict[str, Any]]:
-    from PIL import Image
-
     record = dict(get(remote_name))
+    model_license = None
+    if operation in {"superres", "watermark.resample"}:
+        from imagen_cli.application import superres, watermark_resample
+
+        model = str((params or {}).get("model") or watermark_resample.DEFAULT_MODEL)
+        if model not in superres.MANIFEST:
+            raise ValueError(f"unknown super-resolution model: {model}")
+        params = {**(params or {}), "model": model}
+        model_license = f"superres:{model}:{superres.MANIFEST[model]['license']}"
+    capabilities = record.get("capabilities")
+    capability = operation.removeprefix("watermark.").replace(".", "_")
+    if (operation != "matte" and isinstance(capabilities, dict)
+            and capabilities.get(operation, capabilities.get(capability)) is False):
+        raise ValueError(f"remote {remote_name} does not support {operation}")
+    if (operation.startswith("watermark.video.")
+            and record.get("state_mode") == "single-replica-sync"):
+        raise ValueError("video requires an asynchronous worker or a Colab session")
+    if max_seconds is not None and (type(max_seconds) is not int or max_seconds < 1):
+        raise ValueError("remote timeout must be a positive whole number of seconds")
+    from imagen_cli.remote.worker_cli import validate_inference_params
+
+    validate_inference_params(operation, params or {})
+    if (params or {}).get("text_manifest") is not None:
+        raise ValueError("remote workers do not accept local text manifests")
     if operation == "matte":
         from imagen_cli.application import matting
 
@@ -452,7 +498,6 @@ def run_operation(
         # Refuse before touching the source or uploading: an image without the
         # runtime or the pinned weights accepts the route and then fails the
         # job, which costs a round trip and leaves a failed row behind.
-        capabilities = record.get("capabilities")
         if isinstance(capabilities, dict) and capabilities.get("matte") is False:
             raise ValueError(
                 f"remote {remote_name} reports capabilities.matte = false; rebuild its "
@@ -461,15 +506,19 @@ def run_operation(
     row = repositories.get("artifacts", artifact)
     path = store.get(artifact)
     if row is None or path is None or row["save_state"] != "published":
-        raise ValueError("watermark source must be a published artifact")
+        raise ValueError("remote source must be a published artifact")
     data = path.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if digest != row["sha256"]:
         raise ValueError("source artifact bytes changed")
-    with Image.open(path) as opened:
-        size = opened.size
+    # store.get already verified the dimensions and media type with inspect_media.
+    video = str(row["media_type"]).startswith("video/")
+    if video != operation.startswith("watermark.video."):
+        raise ValueError("video artifacts need watermark video commands" if video
+                         else "that command only accepts video artifacts")
+    size = (int(row["width"]), int(row["height"]))
     # Resolve the destination before the upload; a published orphan would be unreachable.
-    session_id = None if operation in {"watermark.identify", "watermark.classify"} \
+    session_id = None if operation in READ_ONLY_OPERATIONS \
         else watermark_service._session(repositories, artifact, session)
     if operation in {"watermark.invisible", "watermark.all"}:
         pipeline = pipeline or "sdxl-zimage"
@@ -494,8 +543,12 @@ def run_operation(
         max_seconds = 900
         if record.get("state_mode") == "single-replica-sync":
             max_seconds = int(record.get("sync_max_seconds") or 90)
+    # The digest contract forbids floats. Keep numeric values on the worker wire.
+    normalized = json.loads(json.dumps(params or {}, allow_nan=False), parse_float=str)
     fields = _job_fields(record, remote_name, operation, pipeline or "",
-                         params or {}, digest, len(data), max_seconds)
+                         normalized, digest, len(data), max_seconds)
+    if model_license:
+        fields["license"] = model_license
     requested = job_digest(fields)
     if accept_remote != requested:
         return "approval_required", {
@@ -505,9 +558,9 @@ def run_operation(
             "error": {
                 "type": "approval_required",
                 "detail": i18n.t(
-                    "Remote work uploads the image to this endpoint. Review the request, "
+                    "Remote work uploads the media to this endpoint. Review the request, "
                     "then rerun with --accept-remote " + requested,
-                    "远程任务会把图片上传到该端点。确认请求后，重跑并加上 --accept-remote "
+                    "远程任务会把媒体文件上传到该端点。确认请求后，重跑并加上 --accept-remote "
                     + requested,
                 ),
             },
@@ -520,6 +573,12 @@ def run_operation(
             return "succeeded", {
                 "artifact": repositories.get("artifacts", row["artifact_id"]),
                 "remote_job": row["id"], "job_digest": requested, "replayed": True,
+            }
+        if record.get("colab_session"):
+            # A synchronous CLI call has no idempotency key on the remote runtime.
+            return "unknown", {
+                "remote_job": row["id"], "job_digest": requested, "replayed": True,
+                "error": {"type": "unknown", "detail": "Check the previous Colab job first"},
             }
         if row.get("provider_job_id") or row.get("status") in TERMINAL:
             return "accepted", {"job": row, "remote_job": row["id"],
@@ -553,10 +612,19 @@ def run_operation(
         worker_image_digest=fields["worker_image_digest"],
         status=JobStatus.QUEUED.value,
         artifact_id=None,
-        payload={"remote": remote_name},
+        payload={"remote": remote_name, "transport": "colab"}
+        if record.get("colab_session") else {"remote": remote_name},
     )
-    response = _submit(record, operation, params or {}, data,
-                       digest, requested, max_seconds, private_store)
+    try:
+        response = _submit(record, operation, params or {}, data,
+                           digest, requested, max_seconds, private_store)
+    except RemoteError as error:
+        if record.get("colab_session"):
+            _update_job(
+                repositories, str(job_row["id"]),
+                status="unknown" if error.status == "unknown" else "failed",
+            )
+        raise
     updates: dict[str, Any] = {"status": _contract_status(response.get("status"))}
     if response.get("job_id"):
         updates["provider_job_id"] = str(response["job_id"])
@@ -626,6 +694,10 @@ def _submit(record: dict[str, Any], operation: str,
 
 def _post(record: dict[str, Any], submission: dict[str, Any],
           data: bytes, private_store: Any = None) -> dict[str, Any]:
+    if session := record.get("colab_session"):
+        from imagen_cli.application import colab_transport
+
+        return colab_transport.submit(session, submission, data)
     max_seconds = int(submission["max_seconds"])
     sync_mode = record.get("state_mode") == "single-replica-sync"
     timeout = max_seconds + 30 if sync_mode else 60

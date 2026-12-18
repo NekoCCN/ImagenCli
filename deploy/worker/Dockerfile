@@ -2,20 +2,19 @@
 #
 # Build from the repository root:
 #   docker build -f deploy/worker/Dockerfile \
-#     --build-arg IMAGEN_VERSION=0.1.17 \
-#     -t imagen-worker:0.1.17-raiw0.53.0 .
-#
-# For an unreleased build, install the checked-out source instead of PyPI:
-#   docker build -f deploy/worker/Dockerfile \
-#     --build-arg IMAGEN_FROM_SOURCE=1 \
 #     -t imagen-worker:dev .
+#
+# Only use PyPI for a release containing the matching worker_cli contract:
+#   docker build -f deploy/worker/Dockerfile \
+#     --build-arg IMAGEN_FROM_SOURCE=0 --build-arg IMAGEN_VERSION=$VERSION \
+#     -t imagen-worker:$VERSION .
 #
 # The image is not published by this repository without explicit authorization.
 FROM python:3.12-slim
 
-ARG IMAGEN_VERSION=0.1.17
-ARG IMAGEN_FROM_SOURCE=0
-ARG RAIW_SPEC=remove-ai-watermarks[visible,qwen-zimage]>=0.53,<0.54
+ARG IMAGEN_VERSION
+ARG IMAGEN_FROM_SOURCE=1
+ARG RAIW_SPEC=remove-ai-watermarks[visible,video,qwen-zimage]>=0.53,<0.54
 # Matting needs an ONNX runtime; the weights are a separate BAKED download so a
 # worker never fetches them at request time (a mid-job download would time out).
 ARG IMAGEN_MATTING=1
@@ -76,11 +75,14 @@ ENV IMAGEN_JOBS_ROOT=/jobs \
     IMAGEN_MODEL_DIR=/models \
     PYTHONUNBUFFERED=1
 
+# Super-resolution ONNX weights are supplied by the operator under /models.
 # Pinned weights, verified against the digest in matting.MANIFEST before use.
 RUN if [ "${IMAGEN_MATTING}" = "1" ]; then \
         imagen matting fetch "${IMAGEN_MATTING_MODEL}" --accept >/dev/null \
         && test -s "/models/${IMAGEN_MATTING_MODEL}.onnx"; \
     fi
+
+ENV HF_HUB_OFFLINE=1
 
 RUN mkdir -p /jobs
 

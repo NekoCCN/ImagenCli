@@ -8,15 +8,31 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
 
 SCHEMA_VERSION = 1
 
+_UPSCALE = {"model", "backend", "tile", "overlap"}
+_VISIBLE = {"mark", "backend", "temporal_consistency"}
+_NOISE = {"noise_std", "long_side", "fps", "batch_size", "seed"}
+INFERENCE_PARAMS = {
+    "superres": _UPSCALE,
+    "watermark.resample": _UPSCALE | {"factor"},
+    "watermark.video.identify": {"check_visible"},
+    "watermark.video.metadata": set(),
+    "watermark.video.visible": _VISIBLE,
+    "watermark.video.all": _VISIBLE | _NOISE | {"include_invisible"},
+    "watermark.video.invisible": _NOISE | {"model", "device"},
+}
+
 OPERATIONS = {
     "probe",
     "matte",
+    *INFERENCE_PARAMS,
     "watermark.identify",
     "watermark.metadata",
     "watermark.visible",
@@ -25,13 +41,24 @@ OPERATIONS = {
     "watermark.all",
     "watermark.invisible",
     "watermark.batch",
-    "watermark.video.identify",
-    "watermark.video.metadata",
-    "watermark.video.visible",
-    "watermark.video.all",
-    "watermark.video.invisible",
     "watermark.video.batch",
 }
+
+
+def validate_inference_params(operation: str, params: Any) -> None:
+    if operation not in INFERENCE_PARAMS:
+        return
+    if not isinstance(params, dict) or params.keys() - INFERENCE_PARAMS[operation]:
+        raise ValueError("unknown inference parameter")
+    for key, value in params.items():
+        if key in {"model", "backend", "mark", "device"}:
+            if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9_][\w.-]*", value):
+                raise ValueError("expected a name, not a path")
+        elif key in {"temporal_consistency", "include_invisible", "check_visible"}:
+            if type(value) is not bool:
+                raise ValueError("expected boolean inference option")
+        elif type(value) not in (int, float):
+            raise ValueError("expected numeric inference option")
 
 
 def _version() -> str | None:
@@ -54,6 +81,10 @@ def _capabilities() -> dict[str, bool]:
         "source_classify": ("remove_ai_watermarks.source_classify", "classify_source"),
         "invisible": ("remove_ai_watermarks.invisible_engine", "InvisibleEngine"),
         "video": ("remove_ai_watermarks.video", "remove_video_all"),
+        "video_identify": ("remove_ai_watermarks.video", "identify_video"),
+        "video_metadata": ("remove_ai_watermarks.video", "remove_video_metadata"),
+        "video_visible": ("remove_ai_watermarks.video", "remove_video_visible"),
+        "video_all": ("remove_ai_watermarks.video", "remove_video_all"),
         "video_invisible": ("remove_ai_watermarks.video", "remove_video_invisible"),
     }
     result: dict[str, bool] = {}
@@ -98,6 +129,23 @@ def _probe() -> dict[str, Any]:
     ):
         capabilities[name] = bool(capabilities.get(name)) and _usable(module)
     capabilities["matte"] = _matting_ready()
+    tools = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
+    frames = tools and _usable("av") and _usable("cv2")
+    for name in ("video", "video_identify", "video_visible", "video_all", "video_invisible"):
+        capabilities[name] = frames and capabilities[name]
+    capabilities["video_metadata"] = tools and capabilities["video_metadata"]
+    capabilities["video_invisible"] = capabilities["video_invisible"] and _usable(
+        "remove_ai_watermarks.video_invisible"
+    )
+    try:
+        from imagen_cli.application import superres
+
+        ready = bool(superres.available_providers()) and any(
+            superres.weights_path(name).is_file() for name in superres.MANIFEST
+        )
+    except (ImportError, OSError, RuntimeError, ValueError):
+        ready = False
+    capabilities["superres"] = capabilities["resample"] = ready
     return {
         "status": "succeeded",
         "raiw_version": _version(),
@@ -152,6 +200,46 @@ def _matte(source: Path, output: Path, params: dict[str, Any]) -> dict[str, Any]
             raise UnsupportedPrecision(str(error)) from error
     result.save(output, format="PNG")
     return {"status": "succeeded", "report": {"engine": engine, "model": model}}
+
+
+def _upscale(
+    source: Path, output: Path, params: dict[str, Any], *, resample: bool,
+) -> dict[str, Any]:
+    from PIL import Image
+
+    from imagen_cli.application import postprocess_service, superres, watermark_resample
+
+    default = watermark_resample.DEFAULT_MODEL if resample else "realesrgan-x4plus"
+    model = params.get("model", default)
+    backend = params.get("backend")
+    tile = params.get("tile", watermark_resample.DEFAULT_TILE)
+    overlap = params.get("overlap", watermark_resample.DEFAULT_OVERLAP)
+    if type(tile) is not int or type(overlap) is not int or tile < 4 or not 0 <= overlap < tile:
+        raise ValueError("invalid tile geometry")
+    report: dict[str, Any] = {"model": model}
+    with Image.open(source) as image:
+        factor = params.get("factor") if resample else 1
+        plan = watermark_resample.plan_size(image.size, model, factor)
+        width, height = plan["output_size"]
+        if width * height > postprocess_service.MAX_OUTPUT_PIXELS:
+            raise ValueError("output pixel budget exceeded")
+        if resample:
+            if image.mode not in watermark_resample.SUPPORTED_MODES:
+                raise ValueError(f"{image.mode} color mode is not supported by watermark resample")
+            prepared = image.convert("RGBA" if "A" in image.mode else "RGB")
+            result, engine = watermark_resample._render(
+                prepared, image.mode, plan, model=model, backend=backend,
+                tile=tile, overlap=overlap, runner=None, progress=None,
+            )
+            report.update(plan=plan, mode=image.mode, verified=False)
+        else:
+            prepared, color = postprocess_service.normalize_color(image)
+            result, engine = superres.upscale(
+                prepared, model=model, backend=backend, tile=tile, overlap=overlap, accept=False,
+            )
+            report["color_management"] = color
+        result.save(output, format="PNG", icc_profile=prepared.info.get("icc_profile"))
+    return {"status": "succeeded", "report": {**report, "engine": engine}}
 
 
 def _identify(source: Path) -> dict[str, Any]:
@@ -530,6 +618,12 @@ def handle(request: dict[str, Any]) -> dict[str, Any]:
             elif operation == "matte":
                 assert output is not None
                 response.update(_matte(source, output, params))
+            elif operation in {"superres", "watermark.resample"}:
+                assert output is not None
+                validate_inference_params(operation, params)
+                response.update(_upscale(
+                    source, output, params, resample=operation == "watermark.resample",
+                ))
             elif operation == "watermark.classify":
                 response.update(_classify(source, params))
             elif operation == "watermark.video.identify":

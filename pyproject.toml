@@ -40,6 +40,9 @@ dev = [
     "numpy>=2", "textual>=8.2.8", "fastapi>=0.115", "python-multipart>=0.0.12",
 ]
 
+[tool.hatch.build]
+exclude = ["AGENTS.md"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/imagen_cli"]
 

@@ -2,13 +2,14 @@
 
 ## Boundaries before configuration
 
-Offline protocol tests are not live compatibility verification. Model support is unknown until
+**Tested:** CLI, TUI, request formats and reference workflows passed offline tests. Model support is unknown until
 confirmed for the selected service; manual model IDs are not capability claims. No inpainting,
 streaming previews, tag suggestions, Director Tools augmentation, upscaling endpoints,
 subscription/account management, balance tracking, price tables or automatic cost optimization.
 JSON generation only: multipart-only servers are not claimed compatible. Never add quality tags,
 negative prompts, substitute samplers/models, clamp invalid values or split count into hidden calls.
-Count defaults to one; larger counts require declared capability. Pricing and encoding charges are
+Use top-level `count: 1` (the only supported count); omit `n_samples`. Set either top-level `size`
+or both `width` and `height` in `provider_params`, never both forms. Pricing and encoding charges are
 unknown. Do not infer subscription benefits or query an account/balance.
 
 ## Configure locally

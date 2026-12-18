@@ -247,6 +247,43 @@ def test_cli_batch_submit_rejects_before_any_child_and_get_is_read_only(tmp_path
     assert json.loads(out.getvalue())["status"] == "not_found"
 
 
+@pytest.mark.parametrize(("changes", "expected", "reason"), [
+    ({"session": "missing"}, "not_found", "batch child 1"),
+    ({"profile": "unsupported"}, "unsupported_capability", "imagineart"),
+    ({"provider_params": {"bad_option": "private-value"}}, "validation_error", "bad_option"),
+])
+def test_batch_invalid_second_child_never_authorizes_first(tmp_path, changes, expected, reason):
+    from imagen_cli.application.container import Container
+    from imagen_cli.application.session_service import SessionService
+
+    with Container(workspace=str(tmp_path)) as container:
+        repo = container.repositories
+        sessions = SessionService(repo, container.artifact_store)
+        for name in ("first", "second"):
+            sessions.create_session(name)
+        for name, provider, family in (
+            ("offline", "openai", "images"), ("unsupported", "imagineart", "image"),
+        ):
+            repo.insert("profiles", {
+                "id": name, "name": name, "provider": provider, "family": family,
+                "base_url": "https://offline.example.test/v1", "revision": 1,
+                "model_default": "gpt-image-2", "credential_ref": "fixture-not-resolved",
+                "trust_policy": {},
+            })
+        child = {"schema_version": 1, "operation": "generate", "profile": "offline",
+                 "prompt": "private-prompt"}
+        status, data = container.execute("batch submit", {"requests": [
+            {**child, "session": "first"}, {**child, "session": "second", **changes},
+        ]})
+        assert [row["state"] for row in repo.list("approvals")] == ["pending"]
+        assert repo.list("jobs") == repo.list("batches") == []
+        assert status == data["error"]["type"] == "validation_error"
+        assert data["error"]["child_status"] == expected
+        assert "batch child 1" in data["error"]["detail"]
+        assert reason in data["error"]["detail"]
+        assert "private-" not in str(data)
+
+
 def test_cli_batch_submit_rejects_session_id_and_name_before_planning(tmp_path, monkeypatch):
     import io
     import json

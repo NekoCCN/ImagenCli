@@ -99,7 +99,7 @@ COMMANDS = {
                 ("compare", "计算两个产物的 PSNR 与 SSIM；只读，不创建新产物"),
                 ("sheet", "把多个产物拼成联系表并生成新产物"),
                 ("ops", "列出可用的确定性变换操作"),
-                ("superres run", "本地恢复或超分，输出新文件或产物；文件默认不入库，超预算先确认"),
+                ("superres run", "本地或远程恢复或超分；本地文件默认不入库，超预算先确认"),
                 ("superres models", "列出超分模型、许可、下载与安装状态"),
                 ("superres doctor", "用一个 32×32 图跑一 tile，证明请求的 backend 真的生效"),
                 ("superres install", "装运行时与所选模型；不给 --model 只装运行时；需 --accept"),
@@ -129,6 +129,7 @@ COMMANDS = {
                 ("watermark setup", "预览或创建隔离 raiw 环境；需 --accept 才安装"),
                 ("watermark update", "新建并验证隔离 raiw 环境后切换；失败保留旧环境；需 --accept"),
                 ("remote add", "登记远程 GPU 端点；探测 /v1/meta 后写入 config.json"),
+                ("remote colab", "登记已登录的现有 Colab 会话；须预装同版本 worker"),
                 ("remote list", "列出已登记的远程端点；不打印凭据"),
                 ("remote status", "读取端点状态并刷新登记的 GPU 与 worker digest"),
                 ("remote remove", "移除一个远程端点登记"),
@@ -232,7 +233,7 @@ _SUMMARY_EN = {
     "is really in use; no artifact, no weight download",
     "superres install": "Install the inference runtime and any named models; "
     "without --model it installs only the runtime; requires --accept",
-    "superres run": "Run local restoration or upscaling to a new file or artifact; "
+    "superres run": "Run local or remote restoration or upscaling; "
     "files are not stored by default and exceeding the budget requires approval",
     "superres fetch": "Download upscaling weights pinned to a digest; requires --accept",
     "superres benchmark": "Compare upscaling models by downsampling self-consistency, "
@@ -277,6 +278,7 @@ _SUMMARY_EN = {
     "watermark update": "Build and verify a new isolated raiw environment, then switch; "
     "the old environment survives a failed probe; requires --accept",
     "remote add": "Register a remote GPU endpoint; probes /v1/meta before writing config",
+    "remote colab": "Register an authenticated Colab session with a matching worker installed",
     "remote list": "List registered remote endpoints; prints no credential",
     "remote status": "Read endpoint status and refresh its recorded GPU and worker digest",
     "remote remove": "Remove one remote endpoint registration",
@@ -295,7 +297,7 @@ _SUMMARY_EN = {
     "irreversible; requires --accept and --yes",
     "deploy secret set": "Store a deployment key privately and return only its private: reference",
     "language": "Show or set the default interface language",
-    "tui": "Open the terminal workspace; browse read-only and delete with confirmation",
+    "tui": "Open the terminal workspace to manage sessions, review plans and process images",
 }
 for _name, _summary_en in _SUMMARY_EN.items():
     COMMANDS[_name] = replace(COMMANDS[_name], summary_en=_summary_en)
@@ -468,8 +470,8 @@ def _input_schema(name: str) -> dict[str, Any]:
                     "vibe_encoding_transport": {"enum": ["json", "multipart"], "default": "json"},
                 },
                 "description": (
-                    "NovelAI explicit authentication/reference transport; "
-                    "model support is unverified."
+                    "NovelAI authentication and reference transport (tested offline). "
+                    "Model availability depends on the endpoint."
                 ),
             }
             properties["key_file"] = text
@@ -901,6 +903,12 @@ def _input_schema(name: str) -> dict[str, Any]:
             "extras": {"type": "string", "pattern": "^[a-z0-9-]+(,[a-z0-9-]+)*$"},
         }
         required = ()
+    elif name == "remote colab":
+        properties = {
+            key: {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"}
+            for key in ("name", "session")
+        }
+        required = ("name", "session")
     elif name == "remote add":
         properties = {
             "name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"},
@@ -1024,6 +1032,14 @@ def _input_schema(name: str) -> dict[str, Any]:
         }
     if name in {"providers", "models", "profile list", "session list"}:
         properties.update({key: OPTION_METADATA[key] for key in ("limit", "cursor")})
+    if name in {
+        "superres run", "watermark resample", "watermark video identify",
+        "watermark video metadata", "watermark video visible", "watermark video all",
+        "watermark video invisible",
+    }:
+        properties["remote"] = {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"}
+        properties["accept_remote"] = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        properties.setdefault("max_seconds", {"type": "integer", "minimum": 1, "maximum": 86400})
     schema = _object(properties, required)
     if name == "profile set":
         # Either an existing credential reference, or a key file stored privately now.
@@ -1046,7 +1062,58 @@ def _input_schema(name: str) -> dict[str, Any]:
     return schema
 
 
+def _deploy_data_schema(name: str) -> dict[str, Any]:
+    text = {"type": "string"}
+    flag = {"type": "boolean"}
+    state = {"type": ["string", "null"]}
+    code = {"type": ["integer", "null"]}
+    strings = {"type": "array", "items": text}
+
+    def record(**fields: Any) -> dict[str, Any]:
+        return _object(fields, tuple(fields))
+
+    modal = {"const": "modal"}
+    salad = {"const": "salad"}
+    if name == "deploy status":
+        return {"type": "object", "oneOf": [
+            record(vendor=modal, name=text, endpoint=state, meta={"type": "object"},
+                   warnings=strings),
+            record(vendor=salad, name=text, image=text, state=state,
+                   instances={"type": ["object", "null"]}, readyz=code, healthz=code,
+                   meta={"type": ["object", "null"]}, warnings=strings,
+                   remote=record(registered=flag, names=strings)),
+        ]}
+    if name == "deploy update":
+        return {"type": "object", "oneOf": [
+            record(vendor=modal, app=text, image=text, url=text),
+            record(vendor=salad, name=text, image=text, renamed={"const": False},
+                   state=state, readyz=code),
+            record(vendor=salad, name=text, image=text, renamed={"const": True},
+                   previous_name=text, readyz=code),
+        ]}
+    if name == "deploy build":
+        return record(image=text, tag=text, target=text, pushed=flag, manifest_normalized=flag)
+    if name == "deploy remove":
+        return {"type": "object", "oneOf": [
+            record(vendor=modal, action={"const": "stop"}, app=text, stopped={"const": True}),
+            record(vendor=salad, action={"const": "delete"}, name=text, organization=text,
+                   project=text, deleted={"const": True}),
+        ]}
+    if name == "deploy secret set":
+        return record(name=text, credential_ref=text)
+    raise KeyError(name)
+
+
 def _data_schema(command: Command) -> dict[str, Any]:
+    remote_result = {
+        "remote": {"type": "object"},
+        "job_digest": {"type": "string"},
+        "remote_job": {"type": "string"},
+        "replayed": {"type": "boolean"},
+        "job": {"type": "object"},
+        "status": {"type": ["string", "null"]},
+        "report": {"type": "object"},
+    }
     if not command.available:
         # Only the actual unsupported result is advertised, not hypothetical business output.
         return _object({})
@@ -1069,9 +1136,29 @@ def _data_schema(command: Command) -> dict[str, Any]:
         )
     if command.name == "profile secret":
         return _object({"profile": {"type": "object"}}, ("profile",))
+    if command.name == "tui":
+        return _object({})
+    if command.name == "skills":
+        return {"type": "object", "anyOf": [
+            _data_schema(COMMANDS[f"skills {action}"])
+            for action in ("list", "install", "update", "uninstall")
+        ]}
+    if command.name == "matting run":
+        schema = _data_schema(COMMANDS["transform"])
+        schema["properties"].update({
+            "report": {"type": "object"},
+            "remote": {"type": "object"},
+            "job_digest": {"type": "string"},
+            "remote_job": {"type": "string"},
+            "status": {"type": ["string", "null"]},
+            "replayed": {"type": "boolean"},
+        })
+        schema["anyOf"] = [{"required": [key]} for key in ("artifact", "job", "path")]
+        return schema
     if command.name in {"transform", "superres run"}:
         return _object(
             {
+                **(remote_result if command.name == "superres run" else {}),
                 "artifact": {"type": "object"},
                 "mode": {"type": "string"},
                 "provider": {"type": "string"},
@@ -1103,6 +1190,15 @@ def _data_schema(command: Command) -> dict[str, Any]:
             },
             ("sources",),
         )
+    if command.name == "matting models":
+        fields = {
+            **_data_schema(COMMANDS["superres models"])["properties"],
+            "onnxruntime": {"type": "boolean"},
+            "runtime": {"type": "object"},
+            "model_names": {"type": "array", "items": {"type": "string"}},
+            "verified": {"type": "boolean"},
+        }
+        return _object(fields, tuple(fields))
     if command.name == "superres models":
         return _object(
             {
@@ -1112,7 +1208,7 @@ def _data_schema(command: Command) -> dict[str, Any]:
             },
             ("models", "providers", "model_dir"),
         )
-    if command.name == "superres install":
+    if command.name in {"superres install", "matting install"}:
         return _object(
             {
                 "backend": {"type": "string"},
@@ -1124,7 +1220,7 @@ def _data_schema(command: Command) -> dict[str, Any]:
             },
             ("backend", "runtime_installed", "installed", "models"),
         )
-    if command.name == "superres fetch":
+    if command.name in {"superres fetch", "matting fetch"}:
         return _object(
             {
                 "model": {"type": "string"},
@@ -1446,7 +1542,7 @@ def _data_schema(command: Command) -> dict[str, Any]:
             ("job", "artifacts", "next_actions"),
         )
     if command.name.startswith("deploy "):
-        return _object({}, ())
+        return _deploy_data_schema(command.name)
     if command.name.startswith("remote "):
         row = {"type": "object"}
         if command.name == "remote list":
@@ -1469,7 +1565,7 @@ def _data_schema(command: Command) -> dict[str, Any]:
             return _object({"job": row, "live": row}, ("job", "live"))
         if command.name == "remote job cancel":
             return _object({"job": row}, ("job",))
-        # remote add / remote status: the description plus the probed metadata.
+        # Registration and status return the description plus the probed metadata.
         return _object(
             {
                 "name": {"type": ["string", "null"]},
@@ -1533,11 +1629,6 @@ def _data_schema(command: Command) -> dict[str, Any]:
             },
             ("source", "output", "report"),
         )
-    if command.name == "watermark video identify":
-        return _object(
-            {"report": {"type": "object"}, "raiw_version": {"type": ["string", "null"]}},
-            ("report",),
-        )
     if command.name in {
         "watermark video metadata",
         "watermark video visible",
@@ -1546,38 +1637,29 @@ def _data_schema(command: Command) -> dict[str, Any]:
     }:
         return _object(
             {
+                **remote_result,
                 "artifact": {"type": "object"},
                 "source": {"type": "string"},
-                "status": {"type": "string"},
-                "report": {"type": "object"},
                 "raiw_version": {"type": ["string", "null"]},
             },
             # metadata without --remove and a no-match visible run publish nothing.
-            ("artifact",)
-            if command.name
-            in {
-                "watermark video all",
-                "watermark video invisible",
-            }
+            ("artifact",) if command.name in {"watermark video all", "watermark video invisible"}
             else (),
         )
-    if command.name in {"watermark identify", "watermark classify"}:
+    if command.name in {"watermark identify", "watermark classify", "watermark video identify"}:
         return _object(
             {
-                "report": {"type": "object"},
+                **remote_result,
                 "raiw_version": {"type": ["string", "null"]},
-                "remote": {"type": "object"},
-                "job_digest": {"type": "string"},
-                "remote_job": {"type": "string"},
             },
             ("report",),
         )
     if command.name == "watermark resample":
         return _object(
             {
+                **remote_result,
                 "artifact": {"type": "object"},
                 "source": {"type": "string"},
-                "report": {"type": "object"},
             },
             ("artifact",),
         )
@@ -1602,6 +1684,23 @@ def _data_schema(command: Command) -> dict[str, Any]:
             # Without --remove, metadata returns the identity report and publishes nothing.
             () if command.name == "watermark metadata" else ("artifact",),
         )
+    if command.name == "matting doctor":
+        local = _data_schema(COMMANDS["superres doctor"])
+        nullable = {"type": ["string", "null"]}
+        local["properties"].update({
+            "precision_used": nullable,
+            "weights_sha256": nullable,
+            "fp16_cached": {"type": "boolean"},
+        })
+        text = {"type": "string"}
+        hosted = {
+            "model": text, "task": {"const": "matting"}, "backend": {"const": "api:replicate"},
+            "license": text, "source": text, "version": nullable, "billing": text,
+            "cost_note": text, "implemented": {"type": "boolean"},
+            "api_available": {"type": "boolean"}, "inference": {"const": False},
+            "status": text, "hint": nullable,
+        }
+        return {"type": "object", "oneOf": [local, _object(hosted, tuple(hosted))]}
     if command.name == "superres doctor":
         return _object(
             {
@@ -1655,9 +1754,22 @@ def discover(name: str | None = None, *, agent: bool = False) -> dict[str, Any]:
         output_schema = Result.model_json_schema()
         output_schema["properties"]["data"] = deepcopy(data_schema)
         if command.available and command.name not in {"help", "schema"}:
-            output_schema["properties"]["data"] = {
-                "anyOf": [deepcopy(data_schema), _object({})],
-            }
+            alternatives = [deepcopy(data_schema), _object({}), _object(
+                {"error": {"type": "object"}}, ("error",)
+            )]
+            if command.name.startswith("deploy "):
+                alternatives.append(_object({
+                    "plan": {"type": "object"},
+                    "plan_digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                }, ("plan", "plan_digest")))
+            if "accept_remote" in _input_schema(command.name)["properties"]:
+                alternatives.append(_object({
+                    "remote": {"type": "object"},
+                    "job_digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                    "request": {"type": "object"},
+                    "error": {"type": "object"},
+                }, ("remote", "job_digest", "request", "error")))
+            output_schema["properties"]["data"] = {"anyOf": alternatives}
             output_schema["allOf"] = [
                 {
                     "if": {"properties": {"ok": {"const": True}}},

@@ -96,7 +96,10 @@ class ChoiceForm(Modal[dict[str, str] | None]):
                     options = list(self.choices[name])
                     if default and default not in {value for _, value in options}:
                         options.append((default, default))
-                    yield Select[str](options, value=default if default else Select.NULL, id=name)
+                    if name == "remote":
+                        yield Select[str](options, value=default, allow_blank=False, id=name)
+                    else:
+                        yield Select[str](options, value=default or Select.NULL, id=name)
                 else:
                     yield Input(
                         value=default,
@@ -221,6 +224,8 @@ class ProviderForm(ChoiceForm):
     ) -> None:
         defaults = {name: value for name, _, value in fields}
         self.fetch_models = fetch_models
+        self.original_profile = defaults.get("profile", "")
+        self.revision = defaults.get("revision", "1") if self.original_profile else "1"
         self.previous_provider = defaults.get("provider", "openai")
         self.original_reference = defaults.get("credential_ref", "")
         family, endpoint = self.ENDPOINTS.get(self.previous_provider, self.ENDPOINTS["openai"])
@@ -252,7 +257,7 @@ class ProviderForm(ChoiceForm):
                 t("Choose below or type model ID", "下方选择或手输模型 ID"),
                 defaults.get("model_default", ""),
             ),
-            ("revision", "1", defaults.get("revision", "1")),
+            ("revision", "1", self.revision),
         ]
         super().__init__(
             title,
@@ -263,7 +268,7 @@ class ProviderForm(ChoiceForm):
                 "provider": [
                     ("OpenAI-compatible", "openai"),
                     ("Gemini native", "gemini"),
-                    ("NovelAI-compatible (unverified / 未验证)", "novelai"),
+                    (t("NovelAI-compatible (tested)", "NovelAI 兼容接口（已测试）"), "novelai"),
                 ],
                 "family": [(family, family)],
                 "auth_mode": [("Bearer", "bearer"), ("X-API-Key", "x-api-key")],
@@ -329,6 +334,8 @@ class ProviderForm(ChoiceForm):
         self._credential_visibility()
         self._novelai_visibility()
         self.query_one("#family", Select).disabled = True
+        self.query_one("#revision", Input).disabled = True
+        self.query_one("#profile", Input).disabled = bool(self.original_profile)
         for name, selector in (
             ("base_url", "endpoint-choice"),
             ("models_path", "models-path-choice"),
@@ -453,6 +460,10 @@ class ProviderForm(ChoiceForm):
         try:
             from imagen_cli.application.profile_service import ProfileService
 
+            if values["revision"] != self.revision or (
+                self.original_profile and values["profile"] != self.original_profile
+            ):
+                raise ValueError("profile identity or revision changed")
             ProfileService().build(
                 identity=values["profile"],
                 provider=values["provider"],
@@ -662,9 +673,10 @@ class CreationForm(ChoiceForm):
         if "prompt" in {name for name, _, _ in self.fields}:
             yield Static(
                 t(
-                    "NovelAI: model/service combinations remain unverified. "
-                    "Vibe preparation is separate and may cost money.",
-                    "NovelAI：模型/服务组合仍未验证。Vibe 预处理独立批准，可能收费。",
+                    "NovelAI: tested offline. Check model support with your endpoint. "
+                    "Vibe preparation requires separate approval and may cost money.",
+                    "NovelAI 已通过离线测试。请确认端点支持所选模型。"
+                    "Vibe 预处理需单独批准，可能收费。",
                 ),
                 classes="nai-field",
             )
@@ -871,6 +883,11 @@ class CreationForm(ChoiceForm):
             if self.profiles.get(values.get("profile", ""), {}).get("provider") == "novelai":
                 from .novelai_forms import parameters, reference
 
+                if values.get("size") and (values.get("nai_width") or values.get("nai_height")):
+                    self.query_one("#form-status", Static).update(
+                        t("size conflicts with width/height", "size 与 width/height 冲突")
+                    )
+                    return
                 parameters(
                     values,
                     operation="edit" if values.get("nai_primary") else self.operation,

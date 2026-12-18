@@ -19,6 +19,12 @@ RunChild = Callable[[Any, int], str]
 ProviderLimit = Callable[[Any], int | None]
 
 
+class ChildPreflightError(Exception):
+    def __init__(self, status: str, detail: str) -> None:
+        super().__init__(detail)
+        self.status = status
+
+
 def effective_concurrency(
     requested: int | None, provider_limits: Sequence[int | None]
 ) -> int:
@@ -55,12 +61,14 @@ class BatchService:
         repositories: Repositories,
         *,
         prepare: Prepare | None = None,
+        approve: Callable[[Any], None] | None = None,
         run: RunChild | None = None,
         provider_limit: ProviderLimit | None = None,
         resolve_session: Callable[[str], str | None] | None = None,
     ) -> None:
         self.repositories = repositories
         self.prepare = prepare or (lambda creation: creation)
+        self.approve = approve
         self.run = run
         self.provider_limit = provider_limit
         self.resolve_session = resolve_session
@@ -91,7 +99,15 @@ class BatchService:
                 f"batch children must use distinct sessions; {duplicated!r} is repeated"
             )
         # Every child is validated and planned offline before any provider call.
-        prepared = [self.prepare(creation) for creation in creations]
+        prepared = []
+        for index, creation in enumerate(creations):
+            try:
+                prepared.append(self.prepare(creation))
+            except ChildPreflightError as error:
+                return "validation_error", {"error": {
+                    "type": "validation_error", "detail": f"batch child {index}: {error}",
+                    "child_status": error.status,
+                }}
         limits = [
             self.provider_limit(item) if self.provider_limit is not None else None
             for item in prepared
@@ -99,6 +115,11 @@ class BatchService:
         effective = effective_concurrency(concurrency, limits)
         if self.run is None:
             raise ValueError("batch execution is unavailable")
+        # Commit all approvals together before workers open their own connections.
+        if self.approve is not None:
+            with self.repositories.transaction():
+                for item in prepared:
+                    self.approve(item)
         with ThreadPoolExecutor(max_workers=effective) as pool:
             futures = [
                 pool.submit(self.run, item, index) for index, item in enumerate(prepared)

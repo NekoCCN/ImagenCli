@@ -225,7 +225,7 @@ def render_markdown() -> str:
         "Generated from `src/imagen_cli/cli/registry.py`; do not edit by hand.",
         "",
         "NovelAI uses a configured API root plus `/ai/generate-image` (prefixes preserved).",
-        "Manual IDs are allowed; service/model support remains unverified. Discovery",
+        "Tested offline. Manual IDs are allowed; check endpoint support first. Discovery",
         "requires an explicit catalog path and action, never a generation prerequisite.",
         "`provider_params` accepts typed finite numbers, booleans and bounded structured prompts.",
         "Images use `inputs` or aligned `references`/`reference_options`, not JSON paths.",

@@ -152,7 +152,7 @@ imagen watermark resample ARTIFACT_ID --model realesrgan-x4plus --factor 0.25 --
 - `visible` removes registered marks on CPU backends (`cv2`, `migan`, `lama`); `--mark NAME` targets one mark; `--sensitivity strict` keeps the high-precision gate. It also accepts `--remote worker` with the same digest flow as other remote watermark work. `erase` inpaints the `--region` boxes for marks the registry does not cover; each region is repeatable (`--region x,y,width,height`, boxes must lie inside the image), backends are `cv2`/`migan`/`lama`, and `--inpaint-method telea|ns` plus `--dilate N` tune the fill.
 - `invisible` regenerates pixels through an image model to disrupt invisible marks such as SynthID-class marks. There is no local SynthID pixel detector, so never claim a hidden mark is verified gone. Regeneration changes detail and lowers fidelity; never call it lossless or an improvement.
 - `all` runs visible → invisible → metadata in order, skipping the invisible stage when there is no signal or no GPU.
-- `resample` downsamples by `--factor` (default `1/scale` of the chosen `--model`) then reconstructs locally with super-resolution weights. Fetch those weights first. Choose `--backend`, `--tile`, and `--overlap` as needed. It rejects `--remote` and always reports `verified: false`. Check measured dimensions: rounding can turn 7×9 into 8×8, and a smaller factor deliberately shrinks the output. Never substitute resizing.
+- `resample` downsamples by `--factor` (default `1/scale` of the chosen `--model`) then reconstructs with super-resolution weights on the selected machine. Choose `--backend`, `--tile`, and `--overlap` as needed. This does not verify removal. Check measured dimensions: rounding can turn 7×9 into 8×8, and a smaller factor deliberately shrinks the output. Never substitute resizing.
 
 ### Missing environment or pending approval
 
@@ -192,6 +192,17 @@ Image modes: `visible`, `metadata`, `all`, `invisible`. Video modes: `all`, `vis
 
 ## Remote GPU endpoints
 
+Default to local. For Colab, ask the user to log in with the official CLI and supply an existing session with a matching worker version, dependencies and weights already installed. Register only with authorization; do not create a runtime or pass credentials. The Colab session name is not an Imagen session ID.
+
+```bash
+imagen remote colab notebook --session existing-gpu --agent
+imagen superres run ARTIFACT_ID --model USER_SELECTED_MODEL --remote notebook --agent
+imagen watermark resample ARTIFACT_ID --remote worker --agent
+imagen watermark video identify ARTIFACT_ID --remote worker --max-seconds 60 --agent
+```
+
+Single-video `identify`, `metadata`, `visible`, `all` and `invisible` follow the upload gate even for read-only inspection. Never send batch directories or hosted API model IDs to workers. Check worker capabilities and licenses first; selection is not approval.
+
 For an existing job, use `remote jobs list` then `remote job get` with the recorded ID. Skip deployment and registration if the intended worker is already available.
 
 Register an endpoint only with user authorization and a credential reference (`env:NAME`). Never read, print, or embed the credential. Replace `worker` in `--remote worker` with the registered name, such as `modal` or `salad`. Salad Container Gateway also needs `--gateway-credential-ref env:SALAD_API_KEY`; the worker bearer stays in `--credential-ref`.
@@ -214,7 +225,7 @@ imagen remote job get rmt_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --agent
 
 For each `approval_required`, retain all previous flags and repeat the exact request only after the user confirms the next step. Remote matting goes straight to step 3.
 
-1. For `invisible`/`all`, review `data.license` before adding `--accept-license`. No remote digest exists yet.
+1. For image `invisible`/`all`, review `data.license` before adding `--accept-license`. No remote digest exists yet.
 2. If capped by `--memory-mb` or settings, review any `data.budget.digest` before adding `--budget-approval DIGEST`.
 3. Show the destination and `data.job_digest`. Obtain upload authorization before adding `--accept-remote DIGEST`.
 

@@ -27,7 +27,7 @@ VISIBLE_BACKENDS = ("cv2", "migan", "lama")
 # Optional dependency groups the isolated interpreter may install.
 EXTRAS = (
     "visible", "migan", "lama", "qwen-zimage", "classify", "source-classify",
-    "pixels", "detect", "heif", "trustmark", "diffusion",
+    "pixels", "detect", "heif", "trustmark", "diffusion", "video",
 )
 DEFAULT_EXTRAS = "visible"
 PIPELINE_LICENSES = {

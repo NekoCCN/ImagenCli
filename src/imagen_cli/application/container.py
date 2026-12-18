@@ -242,6 +242,7 @@ class Container:
                     args["batch_id"],
                     timeout=self.options.timeout,
                 )
+            from imagen_cli.application.batch_service import ChildPreflightError
             from imagen_cli.application.planning_service import PlanningService
             from imagen_cli.application.preflight import plan_creation
             from imagen_cli.application.session_service import SessionService
@@ -255,21 +256,26 @@ class Container:
                 )
                 return str(snapshot["session"]["id"]) if status == "succeeded" else None
 
+            if self.options.async_:
+                raise ValueError("batch submit does not support async execution")
+
             def prepare(creation: CreationInput) -> dict[str, Any]:
                 status, data = plan_creation(
                     self.repositories,
                     self.artifact_store,
                     creation,
-                    asynchronous=self.options.async_,
                     private_store=self.private_state_store,
                 )
-                if status != "approval_required" or "plan" not in data:
-                    raise ValueError("batch child is not executable")
-                plan = data["plan"]
+                if status != "approval_required":
+                    detail = data.get("error", {}).get("detail")
+                    raise ChildPreflightError(status, detail or status)
+                plan = data.get("plan")
                 if not isinstance(plan, dict):
                     raise ValueError("batch child plan is unavailable")
-                PlanningService(self.repositories).approve(plan["id"], plan["plan_digest"])
                 return {str(key): value for key, value in plan.items()}
+
+            def approve(plan: dict[str, Any]) -> None:
+                PlanningService(self.repositories).approve(plan["id"], plan["plan_digest"])
 
             def run(plan: dict[str, Any], index: int) -> str:
                 # Each child gets its own connection; the parent connection stays single-threaded.
@@ -288,7 +294,8 @@ class Container:
 
             return batch.submit(
                 BatchService(
-                    self.repositories, prepare=prepare, run=run, resolve_session=resolve_session,
+                    self.repositories, prepare=prepare, approve=approve, run=run,
+                    resolve_session=resolve_session,
                 ),
                 args["requests"],
                 args.get("concurrency", 2),
@@ -477,6 +484,8 @@ class Container:
             try:
                 if command == "remote list":
                     return "succeeded", {"remotes": remote_service.list_()}
+                if command == "remote colab":
+                    return "succeeded", remote_service.add_colab(args["name"], args["session"])
                 if command == "remote add":
                     return "succeeded", remote_service.add(
                         args["name"],
@@ -582,6 +591,7 @@ class Container:
                         target=args.get("image_target", "worker"),
                         salad_queue_worker_url_ref=args.get("salad_queue_worker_url_ref"),
                         base_image=args.get("base_image"),
+                        matting_runtime=args.get("matting_runtime", "cpu"),
                         registry_username_ref=args.get("registry_user_ref"),
                         registry_password_ref=args.get("registry_password_ref"),
                         accept=args.get("accept") is True,
@@ -611,6 +621,21 @@ class Container:
                         "type": "validation_error",
                         "detail": str(error),
                     }
+                }
+        if command in {"superres run", "matting run"} or command.startswith("watermark "):
+            conflict = None
+            if args.get("accept_remote") is not None and not args.get("remote"):
+                conflict = "--accept-remote requires --remote NAME"
+            elif "remote" in args and not args["remote"]:
+                conflict = "--remote requires a non-empty name"
+            elif args.get("remote"):
+                if self.options.async_:
+                    conflict = "--async cannot be combined with --remote"
+                elif any(args.get(key) for key in ("file", "to", "store", "directory")):
+                    conflict = "--remote requires a stored artifact; omit --file, --to and --store"
+            if conflict:
+                return "validation_error", {
+                    "error": {"type": "validation_error", "detail": conflict}
                 }
         if command.startswith("watermark "):
             from jsonschema import validate
@@ -729,15 +754,7 @@ class Container:
                             "detail": str(error),
                         }
                     }
-            if command == "watermark resample":
-                if args.get("remote"):
-                    return "validation_error", {
-                        "error": {
-                            "type": "validation_error",
-                            "detail": "watermark resample runs locally; "
-                                      "it does not accept --remote",
-                        }
-                    }
+            if command == "watermark resample" and not args.get("remote"):
                 try:
                     return watermark_resample.run(
                         self.repositories,
@@ -825,6 +842,23 @@ class Container:
                     "dilate": args.get("dilate"),
                     "source": args.get("source"),
                 }
+                if operation == "watermark.resample":
+                    remote_params = {
+                        "model": args.get("model", watermark_resample.DEFAULT_MODEL),
+                        "factor": args.get("factor"),
+                        "backend": args.get("backend"),
+                        "tile": args.get("tile", watermark_resample.DEFAULT_TILE),
+                        "overlap": args.get("overlap", watermark_resample.DEFAULT_OVERLAP),
+                    }
+                elif operation.startswith("watermark.video."):
+                    remote_params = {
+                        key: tuning[key] for key in (
+                            "mark", "backend", "include_invisible", "noise_std", "long_side",
+                            "fps", "batch_size", "seed", "model", "device",
+                        )
+                    }
+                    if operation == "watermark.video.identify":
+                        remote_params["check_visible"] = True
                 try:
                     return remote_service.run_operation(
                         self.repositories,
@@ -984,18 +1018,6 @@ class Container:
                     )
                     if key in args
                 }
-                if remote_name and args.get("file"):
-                    return "validation_error", {
-                        "error": {
-                            "type": "validation_error",
-                            "detail": i18n.t(
-                                "--provider remote needs a stored artifact; "
-                                "use --provider local with --file instead.",
-                                "--provider remote 需要库内产物；"
-                                "文件请用 --provider local 配 --file。",
-                            ),
-                        }
-                    }
                 if remote_name:
                     from imagen_cli.application import remote_service
 
@@ -1080,6 +1102,26 @@ class Container:
                     for key in ("model", "backend", "tile", "overlap", "accept")
                     if key in args
                 }
+                if args.get("remote"):
+                    from imagen_cli.application import remote_service
+
+                    try:
+                        if params.pop("accept", False):
+                            raise ValueError("--accept cannot authorize a remote model download")
+                        seconds = args.get("max_seconds", args.get("timeout"))
+                        if isinstance(seconds, float) and seconds.is_integer():
+                            seconds = int(seconds)
+                        return remote_service.run_operation(
+                            self.repositories, self.artifact_store, args["artifact"],
+                            args["remote"], "superres", params=params,
+                            accept_remote=args.get("accept_remote"), session=args.get("session"),
+                            max_seconds=seconds,
+                            budget_approval=args.get("budget_approval"),
+                            private_store=self.private_state_store,
+                        )
+                    except (ValueError, remote_service.RemoteError) as error:
+                        status = getattr(error, "status", "validation_error")
+                        return status, {"error": {"type": status, "detail": str(error)}}
                 return postprocess.transform_(
                     self.repositories,
                     self.artifact_store,

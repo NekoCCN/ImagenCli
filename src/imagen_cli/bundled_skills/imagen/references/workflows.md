@@ -41,7 +41,7 @@ imagen models add local --id MANUAL_MODEL_ID --agent
 
 Gemini discovery prefers `models`; it accepts `data[].id` only when that field is absent, without additional requests. Discovery does not prove generation availability. Gemini native supports generation, image editing, and private continuation context, but not masks. Gateway compatibility is not guaranteed.
 
-Updating with `profile set` requires `--revision CURRENT_REVISION`; query `profile show PROFILE` first. `profile update` takes `--config-file`, not individual fields. A user-authorized key-file import uses `profile secret PROFILE --key-file PATH`; never read or display the key yourself.
+For updates, query `profile show PROFILE` first. Repeat the complete `profile set` command above with `--revision CURRENT_REVISION`, even when changing only `--models-path`. Keep the provider, family, base URL, default model and credential reference explicit. `profile update` takes `--config-file`, not individual fields. A user-authorized key-file import uses `profile secret PROFILE --key-file PATH`; never read or display the key yourself.
 
 ## Geometry and model limits
 

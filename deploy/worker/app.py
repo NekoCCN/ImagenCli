@@ -24,6 +24,8 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadF
 from fastapi.responses import JSONResponse, Response
 
 from imagen_cli.contract import JobStatus, reject_client_paths
+from imagen_cli.remote.worker_cli import INFERENCE_PARAMS, validate_inference_params
+from imagen_cli.storage.artifacts import _VIDEO_SUFFIX, _video_type, looks_like_video
 
 SCHEMA_VERSION = 1
 STATE_MODES = {"shared-volume", "queue", "single-replica-sync"}
@@ -34,11 +36,14 @@ SYNC_OPERATIONS = {
     "watermark.erase",
     "watermark.classify",
     "matte",
+    "superres",
+    "watermark.resample",
 }
-# Long diffusion rebuilds: only a queue or shared-volume endpoint can carry them.
-ASYNC_OPERATIONS = {"watermark.invisible", "watermark.all"}
+# Video duration cannot be bounded by upload size, even for identification.
+VIDEO_OPERATIONS = {name for name in INFERENCE_PARAMS if name.startswith("watermark.video.")}
+ASYNC_OPERATIONS = {"watermark.invisible", "watermark.all"} | VIDEO_OPERATIONS
 # Read-only operations return a report and never write an output file.
-READ_ONLY_OPERATIONS = {"watermark.identify", "watermark.classify"}
+READ_ONLY_OPERATIONS = {"watermark.identify", "watermark.classify", "watermark.video.identify"}
 SYNC_MAX_SECONDS = 90
 SYNC_MAX_BYTES = 64 * 1024 * 1024
 
@@ -179,9 +184,15 @@ def _default_execute(job: dict[str, Any], source: bytes) -> dict[str, Any]:
 
     extension = mimetypes.guess_extension(str(job.get("media_type", "image/png"))) or ".png"
     operation = str(job["operation"])
+    if operation in VIDEO_OPERATIONS:
+        if not looks_like_video(source):
+            raise ValueError("video input required")
+        extension = _VIDEO_SUFFIX[_video_type(source)]
+    output_extension = ".png" if operation in {"superres", "watermark.resample"} else extension
     with tempfile.TemporaryDirectory(prefix="imagen-worker-") as directory:
         input_path = Path(directory) / ("input" + extension)
         input_path.write_bytes(source)
+        candidate = Path(directory) / ("output" + output_extension)
         response = handle(
             {
                 "schema_version": SCHEMA_VERSION,
@@ -189,20 +200,24 @@ def _default_execute(job: dict[str, Any], source: bytes) -> dict[str, Any]:
                 "operation": operation,
                 "params": job.get("params") or {},
                 "input": str(input_path),
-                "output": str(Path(directory) / ("output" + extension))
-                if operation not in READ_ONLY_OPERATIONS
-                else None,
+                "output": str(candidate) if operation not in READ_ONLY_OPERATIONS else None,
             }
         )
         output = None
-        if operation not in READ_ONLY_OPERATIONS:
-            candidate = Path(directory) / ("output" + extension)
+        response.pop("output", None)
+        if operation not in READ_ONLY_OPERATIONS and response.get("status") != "failed":
             output = candidate.read_bytes() if candidate.is_file() else None
+            if operation in VIDEO_OPERATIONS and not (
+                operation == "watermark.video.visible" and response.get("status") == "no_watermark"
+            ) and not looks_like_video(output or b""):
+                raise ValueError("worker produced no valid video output")
     response["output_bytes"] = output
     return response
 
 
 def _media_type(data: bytes) -> str:
+    if looks_like_video(data):
+        return _video_type(data)
     if data.startswith(b"\x89PNG"):
         return "image/png"
     if data.startswith(b"\xff\xd8"):
@@ -305,8 +320,14 @@ def create_app(config: WorkerConfig, execute: Executor | None = None) -> FastAPI
             if payload.get("schema_version") != SCHEMA_VERSION:
                 raise ValueError("unsupported schema_version")
             operation = payload.get("operation")
-            if operation not in SYNC_OPERATIONS | ASYNC_OPERATIONS:
+            if not isinstance(operation, str) or operation not in (
+                SYNC_OPERATIONS | ASYNC_OPERATIONS
+            ):
                 raise ValueError("unknown operation")
+            params = payload.get("params", {})
+            if not isinstance(params, dict) or "text_manifest" in params:
+                raise ValueError("invalid remote parameters")
+            validate_inference_params(operation, params)
             digest = payload.get("job_digest")
             if not isinstance(digest, str) or len(digest) != 64:
                 raise ValueError("job_digest is required")
@@ -369,7 +390,7 @@ def create_app(config: WorkerConfig, execute: Executor | None = None) -> FastAPI
             try:
                 record["status"] = JobStatus.RUNNING.value
                 result = runner(job_id, payload, source)
-                output = result.pop("output_bytes", None)
+                output: bytes | None = result.pop("output_bytes", None)
                 record.update(result)
                 reported = str(result.get("status", JobStatus.SUCCEEDED.value))
                 record["report_status"] = reported
@@ -402,11 +423,11 @@ def create_app(config: WorkerConfig, execute: Executor | None = None) -> FastAPI
             threading.Thread(target=execute, daemon=True).start()
             return JSONResponse({"job_id": job_id, "status": record["status"]}, status_code=202)
 
-        output = execute()
-        if output is not None:
+        inline = execute()
+        if inline is not None:
             record["output"] = {
                 **record.get("output", {}),
-                "base64": base64.b64encode(output).decode(),
+                "base64": base64.b64encode(inline).decode(),
             }
         return record
 

@@ -722,7 +722,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
         validate(parameters, schema)
         return command, parameters, options
     if command == "transform":
-        if "file" in parameters:
+        if "file" in parameters or "artifact" in parameters:
             if words:
                 raise _no_positional(command, words)
         else:

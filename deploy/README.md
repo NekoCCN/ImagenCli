@@ -92,6 +92,39 @@ curl -fsS -H "Authorization: Bearer $token" \
   https://ghcr.io/v2/nekoccn/imagen-worker/manifests/dev >/dev/null
 ```
 
+## Existing workers and Colab
+
+Skip deployment for an existing compatible endpoint. Register it with
+`imagen remote add worker --endpoint https://worker.example --credential-ref env:IMAGEN_WORKER_TOKEN`.
+For Salad Container Gateway add `--gateway-credential-ref env:SALAD_API_KEY`;
+this API key does not replace the worker bearer token.
+
+For Colab, install the [official CLI](https://github.com/googlecolab/google-colab-cli)
+locally. Run `colab sessions` in your terminal to complete OAuth if prompted and
+check the session name. Imagen reuses that login; it never asks for a Google token.
+Use an existing session with the matching Imagen wheel installed in the kernel:
+
+```bash
+imagen remote colab notebook --session existing-gpu
+imagen remote status notebook
+```
+
+This is a session name, not an Imagen session ID or an HTTP endpoint. Do not pass
+tokens. Registration does not provision a GPU, install dependencies, keep a session
+alive or provide durable storage. Recheck availability after runtime resets.
+Each Colab input and output is limited to 64 MiB. The bridge uses temporary files
+under `/content`; after a disconnect check the runtime for leftover `imagen-*`
+files. A timeout is not proof of cancellation. Check the session before retrying.
+Video jobs on HTTP workers require asynchronous mode, not `single-replica-sync`.
+
+Provision the operation's dependencies before use: compatible runtime and pinned
+weights for super-resolution/resampling or matting, and the relevant raiw extras,
+video codecs and model files for video processing. Registration alone does not
+guarantee those capabilities. Check worker metadata and resource/time limits.
+Only send individual artifacts after reviewing the destination, model license and
+`data.job_digest`; `--accept-remote DIGEST` approves that request. Directory batches
+stay local. Hosted API model routing is separate from worker inference.
+
 ## Modal
 
 Authentication is interactive and belongs to your browser session. Check for an

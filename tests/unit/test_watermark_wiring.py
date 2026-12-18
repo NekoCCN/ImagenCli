@@ -162,18 +162,27 @@ def test_resample_is_discoverable_with_its_own_schema():
     schema = discover("watermark resample")["input_schema"]
     assert schema["required"] == ["artifact"]
     assert schema["properties"]["model"]["default"] == "realesrgan-x2plus"
-    assert "remote" not in schema["properties"]
+    assert "remote" in schema["properties"]
+    assert "default" not in schema["properties"]["remote"]
+    assert schema["properties"]["accept_remote"]["pattern"] == "^[0-9a-f]{64}$"
 
 
-def test_resample_rejects_remote(tmp_path):
+def test_resample_rejects_invalid_and_unregistered_remotes(tmp_path, monkeypatch):
     from jsonschema import ValidationError
 
-    # The schema has no `remote`, so the request dies before any work starts.
+    monkeypatch.setattr(remote_service, "remotes", lambda: {})
+    monkeypatch.setattr(remote_service, "_submit", lambda *a: pytest.fail("unexpected upload"))
     with Container(workspace=str(tmp_path / "ws")) as container:
         with pytest.raises(ValidationError):
             container.execute("watermark resample", {
-                "artifact": ARTIFACT, "remote": "modal",
+                "artifact": ARTIFACT, "remote": "https://not-a-registration.example",
             })
+        status, data = container.execute("watermark resample", {
+            "artifact": ARTIFACT, "remote": "modal",
+        })
+        assert status == "validation_error"
+        assert "not registered" in data["error"]["detail"]
+        assert container.repositories.list("remote_jobs") == []
 
 
 def test_resample_carries_its_choices_into_the_local_path(tmp_path, monkeypatch):

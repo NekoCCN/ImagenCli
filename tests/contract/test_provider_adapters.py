@@ -204,6 +204,14 @@ def test_imagineart_refuses_before_sending_and_never_follows_redirects() -> None
     assert calls == ["POST"]
 
 
+@pytest.mark.parametrize("field", ["aspect_ratio", "style"])
+def test_imagineart_rejects_object_in_string_parameters(field: str) -> None:
+    target = profile("imagineart", "image", "https://api.imagine.art", "imagineart-1.5")
+    adapter = ImagineArtAdapter(target, resolve_credential=lambda _: pytest.fail("credential read"))
+    with pytest.raises(ProviderFailure, match="validation_error"):
+        adapter.create(request(target, parameters={field: {}}))
+
+
 def test_imagineart_base_url_accepts_root_or_v1_and_refuses_the_rest() -> None:
     calls: list[str] = []
 

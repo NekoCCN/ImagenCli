@@ -2261,21 +2261,38 @@ class ProvidersScreen(Modal[bool]):
         if action is not None:
             action()
 
-    def action_add(self) -> None:
-        def done(values: dict[str, str] | None) -> None:
-            if not values or self.deps.profile_set is None:
-                return
-            try:
+    def _save_profile(
+        self, values: dict[str, str] | None, original: dict[str, Any] | None = None,
+    ) -> None:
+        if not values or self.deps.profile_set is None:
+            return
+        try:
+            identity = values["profile"]
+            revision = int(values["revision"])
+            # Hold the write lock across the check and upsert, before storing any key.
+            with self.deps.repositories.transaction():
+                current = self.deps.repositories.get("profiles", identity)
+                if original is None:
+                    if current is not None or revision != 1:
+                        raise ValueError("conflict")
+                elif (
+                    identity != original["id"] or revision != original["revision"]
+                    or not current or current["revision"] != revision
+                ):
+                    raise ValueError("conflict")
                 parameters = self._with_secret(values)
-                status, data = self.deps.profile_set(
-                    {**parameters, "revision": int(values.get("revision", "1"))}
-                )
-            except (ValueError, OSError) as error:
-                self.status.update(_sanitize(error))
-                return
-            self.status.update(f"{status}: {_sanitize(data.get('profile', {}).get('id', ''))}")
-            self.refresh_rows()
+                status, data = self.deps.profile_set({**parameters, "revision": revision})
+        except (ValueError, OSError) as error:
+            self.status.update(_sanitize(error))
+            return
+        saved = data.get("profile", {})
+        detail = _sanitize(saved.get("id", "")) if original is None else (
+            f"revision {saved.get('revision', '')}"
+        )
+        self.status.update(f"{status}: {detail}")
+        self.refresh_rows()
 
+    def action_add(self) -> None:
         self.app.push_screen(
             ProviderForm(
                 t("Add profile", "新增 profile"),
@@ -2285,7 +2302,7 @@ class ProvidersScreen(Modal[bool]):
                 ],
                 fetch_models=self._fetch_draft_models,
             ),
-            done,
+            self._save_profile,
         )
 
     def action_update(self) -> None:
@@ -2316,27 +2333,13 @@ class ProvidersScreen(Modal[bool]):
             ]
         ]
 
-        def done(values: dict[str, str] | None) -> None:
-            if not values or self.deps.profile_set is None:
-                return
-            try:
-                parameters = self._with_secret(values)
-                status, data = self.deps.profile_set(
-                    {**parameters, "revision": int(profile["revision"])}
-                )
-            except (ValueError, OSError) as error:
-                self.status.update(_sanitize(error))
-                return
-            self.status.update(f"{status}: revision {data.get('profile', {}).get('revision', '')}")
-            self.refresh_rows()
-
         self.app.push_screen(
             ProviderForm(
                 t("Update profile", "更新 profile"),
                 defaults,
                 fetch_models=self._fetch_draft_models,
             ),
-            done,
+            lambda values: self._save_profile(values, profile),
         )
 
     def action_refresh_models(self) -> None:
@@ -2413,7 +2416,7 @@ class ProvidersScreen(Modal[bool]):
         self.dismiss(False)
 
 
-class PlanScreen(Modal[bool]):
+class PlanScreen(Modal[str]):
     """Show a frozen plan; approval and execution are separate keys."""
 
     AUTO_FOCUS = ""
@@ -2425,10 +2428,11 @@ class PlanScreen(Modal[bool]):
         Binding("escape", "cancel", "取消"),
     ]
 
-    def __init__(self, deps: Deps, plan: dict[str, Any]) -> None:
+    def __init__(self, deps: Deps, plan: dict[str, Any], timeout: int | None = None) -> None:
         super().__init__()
         self.deps = deps
         self.plan = plan
+        self.timeout = timeout
         self.approved = False
         self.running = False
         self.status = Static("")
@@ -2571,7 +2575,8 @@ class PlanScreen(Modal[bool]):
             def progress(value: dict[str, Any]) -> None:
                 self.app.call_from_thread(self._plan_progress, value)
 
-            status, data = _executor(self.deps, progress=progress)(
+            options = SharedOptions(timeout=self.timeout) if self.timeout is not None else None
+            status, data = _executor(self.deps, options, progress)(
                 "plan execute",
                 {"plan_id": self.plan["id"]},
             )
@@ -2594,9 +2599,9 @@ class PlanScreen(Modal[bool]):
                     f"Execution finished: {job.get('state')} · {job.get('id')}",
                     f"执行完成：{job.get('state')} · {job.get('id')}",
                 ),
-                "ok",
+                "info" if status == "partial_success" else "ok",
             )
-            self.dismiss(True)
+            self.dismiss(status)
         else:
             reason = error_message(job.get("error") or data.get("error"))
             identity = job.get("id")
@@ -2620,7 +2625,7 @@ class PlanScreen(Modal[bool]):
             return
         plan = data.get("plan") or {}
         if plan.get("id"):
-            self.app.push_screen(PlanScreen(self.deps, plan))
+            self.app.push_screen(PlanScreen(self.deps, plan, self.timeout))
         else:
             self._say(t(f"Retry result: {status}", f"重试结果：{status}"), "error")
 
@@ -2628,7 +2633,7 @@ class PlanScreen(Modal[bool]):
         if self.running:
             self._say(t("Executing, please wait…", "执行中，请稍候…"), "info")
             return
-        self.dismiss(False)
+        self.dismiss(None)
 
 
 def _boolean(raw: str) -> bool:
@@ -4229,7 +4234,13 @@ class WorkbenchApp(App[None]):
         self._render_film()
         self._render_preview()
 
-    def _push_plan(self, status: str, data: dict[str, Any], label: str | None = None) -> None:
+    def _push_plan(
+        self,
+        status: str,
+        data: dict[str, Any],
+        label: str | None = None,
+        timeout: int | None = None,
+    ) -> None:
         label = label or t("Generate", "生成")
         plan = data.get("plan") or {}
         if status not in {"approval_required", "planned"} or not plan.get("id"):
@@ -4242,17 +4253,26 @@ class WorkbenchApp(App[None]):
             )
             return
 
-        def finished(changed: bool | None) -> None:
-            if changed:
+        def finished(outcome: str | None) -> None:
+            if outcome:
                 self.refresh_rows()
                 self.show_detail()
                 self._select_artifact(len(self.film_items) - 1)
+                if outcome == "partial_success":
+                    self._say(
+                        t(
+                            "partial_success · some outputs failed",
+                            "partial_success · 部分产物失败",
+                        ),
+                        "info",
+                    )
+                    return
                 self._say(
                     t("Execution finished · latest artifacts loaded", "执行完成 · 已载入最新产物"),
                     "ok",
                 )
 
-        self.push_screen(PlanScreen(self.deps, plan), finished)
+        self.push_screen(PlanScreen(self.deps, plan, timeout), finished)
 
     def action_more(self) -> None:
         no_image = self._current_artifact() is None
@@ -4333,8 +4353,10 @@ class WorkbenchApp(App[None]):
             return
         self._open_command_form(command)
 
-    def _open_command_form(self, command: str) -> None:
+    def _open_command_form(self, command: str, initial: dict[str, str] | None = None) -> None:
         fields, optional = command_fields(command)
+        if initial:
+            fields = [(key, hint, initial.get(key, value)) for key, hint, value in fields]
         controls = _control_fields(command)
         control_names = {name for name, _, _ in controls}
         fields = [field for field in fields if field[0] not in control_names] + controls
@@ -4522,11 +4544,15 @@ class WorkbenchApp(App[None]):
         """
         multiple: dict[str, list[str]] = {}
         custom: set[str] = set()
+        if "remote" in names:
+            from imagen_cli.application.remote_service import remotes
+
+            choices["remote"] = [(t("Local", "本地"), ""), *[(n, n) for n in sorted(remotes())]]
         for name, candidates in (
             ("session", self._session_choices),
             ("artifact", self._artifact_choices),
         ):
-            if name in names:
+            if name in names and command != "remote colab":
                 known = candidates()
                 if known:  # an empty list would leave nothing to pick and nothing to type
                     choices[name] = known
@@ -4550,6 +4576,8 @@ class WorkbenchApp(App[None]):
             choices["artifacts"] = []
             multiple["artifacts"] = []
         if command in _EXISTING_PROFILE_COMMANDS:
+            if command == "profile set":
+                custom.add("profile")
             choices["profile"] = [
                 (
                     f"{row.get('name') or row['id']} · {row.get('provider', '')} ({row['id']})",
@@ -4587,7 +4615,9 @@ class WorkbenchApp(App[None]):
         except Exception as error:  # noqa: BLE001 - surfaced in the panel
             self.call_from_thread(self._command_failed, command, _sanitize(error))
             return
-        self.call_from_thread(self._command_done, command, status, data)
+        self.call_from_thread(
+            self._command_done, command, status, data, options.timeout if options else None
+        )
 
     def _command_failed(self, command: str, message: str) -> None:
         self.push_screen(ResultScreen(command, "failed", {"message": message}))
@@ -4597,10 +4627,11 @@ class WorkbenchApp(App[None]):
         command: str,
         status: str,
         data: dict[str, Any],
+        timeout: int | None = None,
     ) -> None:
         plan = data.get("plan") or {}
         if plan.get("id") and status in {"approval_required", "planned"}:
-            self._push_plan(status, data, t("Command", "命令"))
+            self._push_plan(status, data, t("Command", "命令"), timeout)
             return
         if status == "approval_required" and plan:
             self._say(
@@ -4611,10 +4642,10 @@ class WorkbenchApp(App[None]):
                 "info",
             )
         reason = error_message(data_error(data))
-        self._say(
-            f"{command} · {status}" + (f" · {reason}" if reason else ""),
-            "ok" if status in {"succeeded", "accepted"} else "error",
-        )
+        tone = "ok" if status in {"succeeded", "accepted", "approved", "planned"} else "error"
+        if status == "partial_success":
+            tone = "info"
+        self._say(f"{command} · {status}" + (f" · {reason}" if reason else ""), tone)
         self.push_screen(ResultScreen(command, status, data))
         if command.startswith(("session ", "profile ", "plan ")) or command in {
             "transform",
@@ -4720,6 +4751,8 @@ class WorkbenchApp(App[None]):
     def _pixel_default(self, identity: str, model: str) -> str:
         """Prefill a pixel size only where the route actually has that field."""
         row = self.deps.repositories.get("profiles", identity) if identity else None
+        if row and row.get("provider") == "novelai":
+            return ""
         table = (
             vocabulary.specs(
                 str((row or {}).get("provider", "")),
@@ -4774,15 +4807,19 @@ class WorkbenchApp(App[None]):
         except Exception as error:  # noqa: BLE001 - surfaced in the panel
             self.call_from_thread(self._plan_failed, label, _sanitize(error))
             return
-        self.call_from_thread(self._plan_ready, status, data, label)
+        self.call_from_thread(
+            self._plan_ready, status, data, label, options.timeout if options else None
+        )
 
     def _plan_failed(self, label: str, message: str) -> None:
         self.planning = False
         self._say(t(f"{label} failed: {message}", f"{label}失败：{message}"), "error")
 
-    def _plan_ready(self, status: str, data: dict[str, Any], label: str) -> None:
+    def _plan_ready(
+        self, status: str, data: dict[str, Any], label: str, timeout: int | None = None
+    ) -> None:
         self.planning = False
-        self._push_plan(status, data, label)
+        self._push_plan(status, data, label, timeout)
 
     def action_generate(self) -> None:
         if self.current is None:

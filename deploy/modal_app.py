@@ -33,7 +33,8 @@ image = (
     modal.Image.from_registry(WORKER_IMAGE, force_build=FORCE_BUILD)
     .run_commands(
         "pip uninstall -y onnxruntime",
-        "pip install --no-cache-dir 'onnxruntime-gpu[cuda,cudnn]>=1.20'",
+        "pip install --no-cache-dir 'onnxruntime-gpu[cuda,cudnn]>=1.20' "
+        "'remove-ai-watermarks[video]>=0.53,<0.54'",
     )
     .add_local_file(
         "src/imagen_cli/application/matting.py",
@@ -52,6 +53,21 @@ image = (
         copy=True,
     )
     .add_local_file(
+        "src/imagen_cli/application/watermark_resample.py",
+        "/usr/local/lib/python3.12/site-packages/imagen_cli/application/watermark_resample.py",
+        copy=True,
+    )
+    .add_local_file(
+        "src/imagen_cli/application/model_weights.py",
+        "/usr/local/lib/python3.12/site-packages/imagen_cli/application/model_weights.py",
+        copy=True,
+    )
+    .add_local_file(
+        "src/imagen_cli/application/progress.py",
+        "/usr/local/lib/python3.12/site-packages/imagen_cli/application/progress.py",
+        copy=True,
+    )
+    .add_local_file(
         "src/imagen_cli/application/matting_fp16.py",
         "/usr/local/lib/python3.12/site-packages/imagen_cli/application/matting_fp16.py",
         copy=True,
@@ -59,6 +75,7 @@ image = (
     # Overridable so an acceptance run can force the inline, bounded state mode.
     .env({
         "IMAGEN_MODAL_GPU": GPU,
+        "HF_HUB_OFFLINE": "1",
         **({"IMAGEN_WORKER_STATE_MODE": os.environ["IMAGEN_WORKER_STATE_MODE"]}
            if os.environ.get("IMAGEN_WORKER_STATE_MODE") else {}),
     })

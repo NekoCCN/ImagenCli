@@ -31,7 +31,7 @@ Pin `--workspace DIR` if uncertain. The default is the user's workspace, not the
 2. For a new profile, follow the [configuration examples](references/workflows.md). Use credential references such as `env:IMAGEN_API_KEY`. Never print credentials or inspect secret files to find a key. Reuse the intended session or create one with `session create`.
 3. Only refresh a catalog with network authorization. `models refresh` contacts the endpoint; `--send-credential` needs separate permission. A listing doesn't prove generation support. Never probe alternate paths automatically.
 
-`profile set PROFILE --models-path PATH` sets a same-origin catalog path independent of generation. New profiles default to `/v1/models`; Google's native catalog needs `/v1beta/models`. Omitting the path on update preserves it. Agents use the CLI. The TUI offers selectors and text fallbacks with the same validation and execution.
+Add `--models-path PATH` to a [complete `profile set` command](references/workflows.md) to select a same-origin catalog independently of generation. New profiles default to `/v1/models`; Google's native catalog needs `/v1beta/models`. Updates require `--revision CURRENT_REVISION` and all required profile fields. Omitting the path on update preserves it.
 
 ## Prepare one request
 
@@ -41,7 +41,7 @@ Confirm the prompt, inputs, destination, model, and count. Choose fields by the 
 |---|---|---|
 | `openai` / `images` (primary) | `size`: `WIDTHxHEIGHT` or `auto`. Omit `aspect_ratio` and `image_size`. | 1 to 10 |
 | `gemini` / `generate_content` (optional) | `aspect_ratio` such as `16:9`, `image_size` with uppercase `K`. Omit `size`. | 1 |
-| `novelai` / `generate_image` | Read [references/novelai.md](references/novelai.md) before configuration or dispatch. | Per declared capability |
+| `novelai` / `generate_image` | `size` (WIDTHxHEIGHT). Tested offline. Read [references/novelai.md](references/novelai.md) before configuration or dispatch. | 1 only |
 
 Keep geometry and `count` at the top level and OpenAI `quality` in `provider_params`. Omit unspecified values rather than sending empty strings, `null`, or a universal `1024x1024`. Check [model limits and offline example](references/workflows.md#geometry-and-model-limits), not just the generic schema maximum.
 

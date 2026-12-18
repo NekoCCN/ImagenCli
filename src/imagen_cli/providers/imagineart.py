@@ -128,10 +128,10 @@ class ImagineArtAdapter:
         check_inputs(request.inputs, request.mask)
         if request.inputs or request.mask is not None or request.references:
             raise ProviderFailure("validation_error")
-        if request.normalized_parameters.get("aspect_ratio") not in {None, *ratios}:
-            raise ProviderFailure("validation_error")
-        if request.normalized_parameters.get("style") not in {None, *_STYLES}:
-            raise ProviderFailure("validation_error")
+        for name, choices in (("aspect_ratio", ratios), ("style", _STYLES)):
+            value = request.normalized_parameters.get(name)
+            if value is not None and (not isinstance(value, str) or value not in choices):
+                raise ProviderFailure("validation_error")
         self._base()
 
     def _token(self) -> str:

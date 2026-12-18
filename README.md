@@ -95,7 +95,7 @@ These commands don’t send image-generation requests. In the TUI, use `?` for s
 
 ### 2. Configure an endpoint and plan an image
 
-The example below assumes an **already running** OpenAI-compatible Images endpoint at `http://127.0.0.1:8000/v1`. Replace the URL and default model with values your endpoint supports; Imagen does not start a server. Use [Gemini native](#gemini-native) for Google's protocol. For NovelAI, see [configuration and Vibe approval](#novelai-compatible-offline-tested-not-live-verified).
+The example below assumes an **already running** OpenAI-compatible Images endpoint at `http://127.0.0.1:8000/v1`. Replace the URL and default model with values your endpoint supports; Imagen does not start a server. Use [Gemini native](#gemini-native) for Google's protocol. For NovelAI, see [configuration and Vibe approval](#novelai-compatible-tested).
 
 Supply your key through the environment, then save its reference rather than the secret itself:
 
@@ -185,7 +185,7 @@ The workbench has Import and Save as buttons. More (or `F10`) opens the remainin
 | Model restoration / upscaling | `u` (current image, or external file when none is open); More → Process external file; `s` manages runtimes and weights | `superres run`, `superres models`, `superres install`, `superres fetch`, `superres benchmark`, `superres doctor` |
 | Local matting / cutouts | transform page preset; `s` lists the model | `matting run`, `matting models`, `matting install`, `matting fetch`, `matting doctor`, `transform --preset '抠图贴纸 (Cutout Sticker)'` |
 | Watermark inspect / remove | command palette; no dedicated page | `watermark identify`, `watermark metadata`, `watermark visible`, `watermark erase`, `watermark invisible`, `watermark all`, `watermark classify`, `watermark resample`, `watermark batch`, `watermark video ...`, `watermark status` |
-| Remote GPU job | command palette; no dedicated page | `remote ...`, `watermark ... --remote NAME` |
+| Remote GPU job | command palette; artifact model processing → Run | `remote ...`, `superres run` / `matting run` / `watermark ... --remote NAME` |
 | Open image / folder | `o` / `O` | `asset open [--folder]` |
 | Import image / save a copy | `i` / `S` | `session import-image`, `asset save` |
 | Fork / export / delete session | `f`, `e`, `x` | `session fork`, `session export`, `session delete` |
@@ -285,7 +285,9 @@ Gemini catalog parsing prefers `models[].name`; only when `models` is absent doe
 
 Use `"profile": "gemini"` in the [generation or edit request](#generate-and-edit). Model discovery sends credentials only with `--send-credential`; the TUI fetch button explicitly sends the selected credential to the configured endpoint.
 
-### NovelAI-compatible (offline-tested, not live-verified)
+### NovelAI-compatible (tested)
+
+Offline tests cover the CLI, TUI, request format and reference workflows. Check model availability with your endpoint before approving a paid request.
 
 Use `novelai / generate_image` for text-to-image, single-image img2img, Vibe inspiration,
 and precise character or character-and-style references. Model capabilities must be declared;
@@ -307,8 +309,8 @@ path. There are no credential-bearing probes, host fallbacks, or automatic retri
 Img2img requires exactly one primary `inputs` image, no mask, and explicit strength/noise.
 Ordered `references` and aligned `reference_options` select Vibe or precise guidance;
 these roles are not interchangeable, and Vibe/precise mixing is refused. Precise references
-record deterministic fit/pad transformations. Count defaults to one; larger counts require
-declared capability and are never split into hidden calls.
+record deterministic fit/pad transformations. This build accepts only `count: 1` for NovelAI.
+Use either top-level `size` or `provider_params.width` and `provider_params.height`, not both.
 
 Encoded Vibe has a separate approval: `vibe plan`, review, then `vibe execute --digest`.
 Encoding may be charged separately; pricing is unknown. Status only observes. Exact cache
@@ -728,7 +730,7 @@ imagen watermark all ARTIFACT_ID --pipeline sdxl-zimage --accept-license
 
 ### Downscale, then upscale
 
-`watermark resample` is a local-only image operation. It does not support `--remote`, does not use the isolated raiw environment, and makes no claim that a watermark is verified as removed. The TUI command palette (open with `:`) exposes the same command.
+`watermark resample` uses super-resolution weights locally or on a registered worker (`--remote NAME`). It does not verify watermark removal. The TUI command palette (`:`) exposes the same command.
 
 ```bash
 imagen superres fetch --model realesrgan-x2plus --accept
@@ -784,15 +786,21 @@ Image batch modes are `visible`, `metadata`, `all`, and `invisible`; video batch
 
 ## Remote GPU endpoints
 
-Watermark work can run on a registered remote worker instead of the local GPU:
+Inference defaults to local. Register an existing Modal or Salad endpoint with a worker token reference (Salad Gateway also needs `--gateway-credential-ref env:SALAD_API_KEY`), or sign in with the official Colab CLI and register an **existing** session. `remote colab` takes no credentials, creates no runtime and installs nothing. Both names must match `[a-z][a-z0-9-]{0,31}`. See [worker requirements](deploy/README.md#existing-workers-and-colab).
 
 ```bash
 imagen remote add worker --endpoint https://worker.example --credential-ref env:WORKER_TOKEN
+imagen remote colab notebook --session existing-gpu
 imagen remote status worker
+imagen superres run ARTIFACT_ID --model realesrgan-x2plus --remote notebook
+imagen watermark resample ARTIFACT_ID --remote worker
+imagen watermark video identify ARTIFACT_ID --remote worker --max-seconds 60
 imagen watermark invisible ARTIFACT_ID --remote worker --pipeline sdxl-zimage --accept-license
 ```
 
-`remote add` probes `/v1/meta` and stores nothing if the probe fails. Before anything is uploaded, gates resolve in order. For `invisible`/`all`, confirm license (`data.license` → `--accept-license`), then budget when capped (`data.budget.digest` → `--budget-approval DIGEST`), then the upload itself (`data.job_digest` → `--accept-remote DIGEST`). Review the destination and rerun the identical command, retaining every flag already added. Credentials stay as `env:`, `keyring:`, or `private:` references and are never printed.
+`remote add` probes `/v1/meta` and stores nothing if the probe fails. Keep secrets out of arguments; use `env:` or `private:` references. For image `invisible`/`all`, confirm license (`data.license` → `--accept-license`), then budget when capped (`data.budget.digest` → `--budget-approval DIGEST`), then the upload itself (`data.job_digest` → `--accept-remote DIGEST`). Review the destination and rerun the identical command, retaining every flag already added.
+
+Single-video `identify`, `metadata`, `visible`, `all` and `invisible` also require upload approval, even for inspection. Directory batches remain local. Use stored artifacts and worker-installed models, not hosted API model IDs. Selecting a registered target in the TUI opens settings; it does not authorize a transfer.
 
 Inspect and recover recorded jobs with `remote jobs list`, `remote job get`, `remote job resume`, `remote job retry-interrupted`, and `remote job cancel`. `resume` re-reads a queued, running, or succeeded job; `retry-interrupted` reuses the same digest only for an interrupted job. An `unknown` outcome is recorded, not retried automatically. `--max-seconds` bounds polling for queue and shared-volume endpoints; a sync endpoint answers within its own short limit.
 
@@ -979,7 +987,7 @@ Also available:
 - **Explicit gateway transport:** Vibe encoding uses official JSON by default, with opt-in multipart for documented gateways. Generation remains JSON.
 - **Updated bundled skills:** NovelAI workflows and batch inspection guidance.
 
-Compatibility has been tested offline, not against live or paid services. Hosted matting, local watermark resampling, and remote-job cleanup remain available.
+NovelAI workflows passed offline tests. Hosted matting, local watermark resampling, and remote-job cleanup remain available.
 
 The watermark workbench also includes:
 

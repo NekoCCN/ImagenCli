@@ -95,7 +95,7 @@ imagen tui
 
 ### 2. 配置端点并规划一张图片
 
-以下示例假设 `http://127.0.0.1:8000/v1` 上**已有运行中的** OpenAI-compatible Images 端点。请把 URL 和默认模型替换成端点实际支持的值；Imagen 不会启动服务器。Google 协议配置见 [Gemini 原生接口](#gemini-原生接口)。 使用 NovelAI 时，请先看[端点配置与 Vibe 审批](#novelai-兼容接口仅离线测试未验证实际服务)。
+以下示例假设 `http://127.0.0.1:8000/v1` 上**已有运行中的** OpenAI-compatible Images 端点。请把 URL 和默认模型替换成端点实际支持的值；Imagen 不会启动服务器。Google 协议配置见 [Gemini 原生接口](#gemini-原生接口)。使用 NovelAI 时，请先看[端点配置与 Vibe 审批](#novelai-兼容接口已测试)。
 
 通过环境变量提供密钥，profile 只保存引用，不保存这段命令中的密钥值：
 
@@ -185,7 +185,7 @@ request ──► plan (review) ──► approve ──► execute ──► jo
 | 模型恢复／超分 | `u`（当前图片，无图时选外部文件）；更多 → 处理外部文件；`s` 管理运行时与权重 | `superres run`、`superres models`、`superres install`、`superres fetch`、`superres benchmark`、`superres doctor` |
 | 本地抠图／透明底 | 变换页预设；`s` 列出对应模型 | `matting run`、`matting models`、`matting install`、`matting fetch`、`matting doctor`、`transform --preset '抠图贴纸 (Cutout Sticker)'` |
 | 水印检查／移除 | 命令面板；无独立页面 | `watermark identify`、`watermark metadata`、`watermark visible`、`watermark erase`、`watermark invisible`、`watermark all`、`watermark classify`、`watermark resample`、`watermark batch`、`watermark video ...`、`watermark status` |
-| 远程 GPU 任务 | 命令面板；无独立页面 | `remote ...`、`watermark ... --remote NAME` |
+| 远程 GPU 任务 | 命令面板；产物模型处理 → 执行 | `remote ...`、`superres run` / `matting run` / `watermark ... --remote NAME` |
 | 打开图片／目录 | `o` / `O` | `asset open [--folder]` |
 | 导入图片／另存副本 | `i` / `S` | `session import-image`、`asset save` |
 | 分支／导出／删除会话 | `f`、`e`、`x` | `session fork`、`session export`、`session delete` |
@@ -285,7 +285,9 @@ Gemini 目录优先解析 `models[].name`，只有不存在 `models` 字段时�
 
 在[生成与编辑](#生成与编辑)的 JSON 请求中使用 `"profile": "gemini"` 即可。CLI 查询目录只有加 `--send-credential` 才发送凭据；TUI 的获取列表按钮会明确向配置端点发送所选凭据。
 
-### NovelAI 兼容接口（仅离线测试，未验证实际服务）
+### NovelAI 兼容接口（已测试）
+
+离线测试覆盖 CLI、TUI、请求格式和参考图流程。批准付费请求前，请确认所选端点支持目标模型。
 
 `novelai / generate_image` 支持文生图、单图 img2img、Vibe 灵感参考和精确角色／角色与风格参考。
 模型能力需明确声明，不能根据模型名推断；不会自动添加标签或负面提示词、替换模型／采样器，或静默修正无效参数。
@@ -304,7 +306,8 @@ imagen schema vibe plan
 
 img2img 的主输入 `inputs` 必须恰好一张、无蒙版，并显式设置 strength/noise。
 有序的 `references` 与对齐的 `reference_options` 用于 Vibe 或精确参考，角色不能互换，也不能混用。
-精确参考会记录确定性的缩放与填边变换。默认数量为一，更高数量需声明能力，不拆分成隐藏请求。
+精确参考会记录确定性的缩放与填边变换。当前版本的 NovelAI 每次仅支持一张图（`count: 1`）。
+尺寸可用顶层 `size`，也可在 `provider_params` 中同时指定 `width` 和 `height`，两种写法不能混用。
 
 编码 Vibe 需单独批准：先 `vibe plan`，审阅后再 `vibe execute --digest`。
 编码可能单独收费，价格未知；status 仅查看状态。缓存仅在端点／配置身份、源图哈希、
@@ -709,7 +712,7 @@ imagen watermark all ARTIFACT_ID --pipeline sdxl-zimage --accept-license
 
 ### 先降采样再超分
 
-`watermark resample` 只在本地运行，不接受 `--remote`，不需要隔离的 raiw 环境，且始终报告 `verified: false`。它不能证明水印已被移除。在 TUI 中按 `:` 打开命令面板也能找到该命令。
+`watermark resample` 可使用本地或已登记 worker（`--remote NAME`）上的超分权重，不能证明水印已被移除。在 TUI 中按 `:` 打开命令面板也能找到该命令。
 
 ```bash
 imagen superres fetch --model realesrgan-x2plus --accept
@@ -754,15 +757,21 @@ imagen watermark video batch ./videos --mode all --to ./videos_clean
 
 ## 远程 GPU 端点
 
-水印任务可以改在已登记的远程 worker 上运行，而不是本地 GPU：
+推理默认在本地运行。已有 Modal 或 Salad 端点用 `remote add` 登记（Salad Gateway 另加 `--gateway-credential-ref env:SALAD_API_KEY`）。Colab 请先用官方 CLI 登录，再登记**已有**会话。`remote colab` 不接收凭据，不新建运行时，也不安装软件。登记名和会话名均须符合 `[a-z][a-z0-9-]{0,31}`。详见 [worker 环境要求](deploy/README.md#existing-workers-and-colab)。
 
 ```bash
 imagen remote add worker --endpoint https://worker.example --credential-ref env:WORKER_TOKEN
+imagen remote colab notebook --session existing-gpu
 imagen remote status worker
+imagen superres run ARTIFACT_ID --model realesrgan-x2plus --remote notebook
+imagen watermark resample ARTIFACT_ID --remote worker
+imagen watermark video identify ARTIFACT_ID --remote worker --max-seconds 60
 imagen watermark invisible ARTIFACT_ID --remote worker --pipeline sdxl-zimage --accept-license
 ```
 
-`remote add` 先探测 `/v1/meta`，探测失败不会写入登记。上传发生之前，审批门按顺序处理，对 `invisible`/`all`：许可（`data.license` → `--accept-license`），设上限且超限时预算（`data.budget.digest` → `--budget-approval DIGEST`），然后才是上传本身（`data.job_digest` → `--accept-remote DIGEST`）。确认目标端点后，用完全相同的命令重跑，并保留已加的每个旗标。凭据只以 `env:`、`keyring:` 或 `private:` 引用保存，不会打印。
+`remote add` 先探测 `/v1/meta`，探测失败不会写入登记。凭据只传 `env:` 或 `private:` 引用，不要把密钥写入参数。图片 `invisible`/`all` 先确认许可（`data.license` → `--accept-license`），设上限且超限时再确认预算（`data.budget.digest` → `--budget-approval DIGEST`），最后确认上传（`data.job_digest` → `--accept-remote DIGEST`）。核对目标端点后，用相同命令重跑，保留之前的参数。
+
+单视频 `identify`、`metadata`、`visible`、`all`、`invisible` 即使只检查也须授权上传。目录批处理仍只在本地执行。请使用已入库产物和 worker 已安装的模型，不要传托管 API 模型 ID。TUI 选择已登记的目标只会打开设置，不代表同意上传。
 
 用 `remote jobs list`、`remote job get`、`remote job resume`、`remote job retry-interrupted` 和 `remote job cancel` 查看与恢复已记录的 job。`resume` 重新读取 queued、running 或 succeeded 的任务；`retry-interrupted` 只对 interrupted 任务复用同一摘要。`unknown` 结果会被记录，但不会自动重试。`--max-seconds` 限制队列与共享卷端点的轮询时长；sync 端点在其自身的较短上限内直接返回。
 
@@ -949,7 +958,7 @@ imagen tui
 - **显式网关传输方式**：Vibe 编码默认采用官方 JSON，按网关文档可选择 multipart；生成请求仍用 JSON。
 - **更新随包 Skills**：补充 NovelAI 工作流与批量任务检查指引。
 
-兼容性仅经离线测试，未经实际或付费服务验证。托管抠图、本地水印重采样和远程任务清理仍可使用。
+NovelAI 工作流已通过离线测试。托管抠图、本地水印重采样和远程任务清理仍可使用。
 
 水印工作台还包括：
 

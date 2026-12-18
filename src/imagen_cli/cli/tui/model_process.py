@@ -16,7 +16,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, DataTable, Input, ProgressBar, Select, Static
 
-from imagen_cli.application import superres
+from imagen_cli.application import remote_service, superres
 from imagen_cli.cli.options import SharedOptions
 from imagen_cli.cli.progress import label
 from imagen_cli.cli.registry import discover
@@ -96,8 +96,9 @@ class ModelProcessScreen(Modal[bool]):
             *[(name.upper(), name) for name in superres.PROVIDERS],
         ], value="auto", allow_blank=False, id="model-backend")
         self.mode = Select([
-            (t("Foreground", "前台"), "foreground"),
-            (t("Background", "后台"), "background"),
+            (t("Local · foreground", "本地 · 前台"), "foreground"),
+            (t("Local · background", "本地 · 后台"), "background"),
+            *[(f"↗ {name}", f"remote:{name}") for name in sorted(remote_service.remotes())],
         ], value="foreground", allow_blank=False, id="model-mode")
         destinations = [(t("File only", "仅文件"), "file")]
         if session is not None:
@@ -303,20 +304,30 @@ class ModelProcessScreen(Modal[bool]):
         return args
 
     def action_apply(self) -> None:
-        from .app import ConfirmScreen
+        from .app import ConfirmScreen, WorkbenchApp
 
         if self.running or self.app.screen is not self:
             return
         row = self._selected()
         if row is None:
             return
-        if not row["downloaded"]:
+        remote = str(self.mode.value).removeprefix("remote:")
+        use_remote = self.artifact is not None and str(self.mode.value).startswith("remote:")
+        if not use_remote and not row["downloaded"]:
             self.status.update(t("Download the selected weights first", "请先下载所选权重"))
             return
         try:
             args = self._arguments()
         except ValueError as error:
             self.status.update(str(error))
+            return
+
+        if use_remote:
+            # Opening the form is not consent to upload or accept a model licence.
+            if isinstance(self.app, WorkbenchApp):
+                initial = {key: str(value) for key, value in args.items() if value is not None}
+                initial["remote"] = remote
+                self.app._open_command_form("superres run", initial)
             return
 
         def confirmed(answer: bool | None) -> None:
