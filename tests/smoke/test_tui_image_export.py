@@ -194,7 +194,10 @@ async def choose_local(app, pilot):
 
 async def submit(app, pilot):
     form = app.screen
-    await pilot.click("#submit")
+    button = form.query_one("#submit", Button)
+    # Textual ignores another mouse click while the previous press is active.
+    await until(pilot, lambda: not button.has_class("-active"))
+    assert await pilot.click(button)
     await until(pilot, lambda: app.screen is not form)
     await app.workers.wait_for_complete()
     await until(pilot, lambda: isinstance(app.screen, ResultScreen))
@@ -427,7 +430,7 @@ def test_frame_mask_opacity_and_hidden_timing(app, animation, tmp_path):
             form.query_one("#to", Input).value = str(target)
             form.query_one("#animated", Select).value = "true"
             form.query_one("#duration_ms", Input).value = "0"
-            await pilot.click("#submit")
+            assert await pilot.click("#submit")
             assert form.focused is form.query_one("#duration_ms")
             form.query_one("#animated", Select).value = "frame"
             form.query_one("#frame", Input).value = "1"
