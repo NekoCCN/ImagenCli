@@ -53,6 +53,7 @@ def test_more_export_interaction_and_layout(app, size, language):
             assert await pilot.click(button, offset=(3, 0))
             await until(pilot, lambda: bool(app.screen.query("#source")))
             form = app.screen
+            await until(pilot, lambda: form.focused is form.query_one("#source"))
             assert form.focused is form.query_one("#source")
             assert i18n.t("Source", "来源") in str(form.query_one("#label-source", Static).render())
             assert {name for name, _, _ in form.fields} == set(
@@ -329,6 +330,7 @@ def test_video_more_fields_and_validation(app, size, language):
             assert await pilot.click("#more-video_export", offset=(3, 0))
             await until(pilot, lambda: bool(app.screen.query("#video-export")))
             form = app.screen
+            await until(pilot, lambda: form.focused is form.query_one("#file"))
             assert form.focused is form.query_one("#file")
             assert i18n.t("Export video", "导出视频") in form.heading
             for key in discover("video export")["input_schema"]["properties"]:
