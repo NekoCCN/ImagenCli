@@ -7,16 +7,14 @@ rewrites pixel statistics, so the report carries ``verified: false``.
 
 from __future__ import annotations
 
-import hashlib
 import io
-from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from PIL import Image
 
-from imagen_cli.application import superres, watermark_service
-from imagen_cli.domain.primitive import new_id
+from imagen_cli.application import superres, watermark_locations, watermark_service
 
 SUPPORTED_MODES = frozenset({"RGB", "RGBA", "L", "LA"})
 DEFAULT_MODEL = "realesrgan-x2plus"
@@ -46,8 +44,11 @@ def plan_size(size: tuple[int, int], model: str, factor: float | None) -> dict[s
 def run(
     repositories: Any,
     store: Any,
-    artifact: str,
+    artifact: str | None,
     *,
+    file: str | None = None,
+    to: str | None = None,
+    store_result: bool = False,
     session: str | None = None,
     model: str = DEFAULT_MODEL,
     factor: float | None = None,
@@ -60,14 +61,9 @@ def run(
 ) -> tuple[str, dict[str, Any]]:
     from imagen_cli.application.postprocess_service import budget_preflight
 
-    row = repositories.get("artifacts", artifact)
-    path = store.get(artifact)
-    if row is None or path is None or row["save_state"] != "published":
-        raise ValueError("watermark source must be a published artifact")
-    data = path.read_bytes()
-    digest = hashlib.sha256(data).hexdigest()
-    if digest != row["sha256"]:
-        raise ValueError("source artifact bytes changed")
+    media = watermark_locations.load_source(repositories, store, artifact, file)
+    if media.media_type.startswith("video/"):
+        raise ValueError("watermark resample requires an image")
 
     if not superres.weights_path(model).is_file():
         raise watermark_service.WatermarkError(
@@ -75,7 +71,7 @@ def run(
             "the super-resolution weights are not installed; run: "
             f"imagen superres fetch --model {model} --accept",
         )
-    with Image.open(path) as opened:
+    with Image.open(io.BytesIO(media.data)) as opened:
         opened.load()
         size = opened.size
         mode = opened.mode
@@ -86,25 +82,39 @@ def run(
         source_image = opened.convert("RGBA" if "A" in mode else "RGB")
 
     # Resolve the destination before any expensive work or publication.
-    session_id = watermark_service._session(repositories, artifact, session)
-    budget = budget_preflight(
-        Path(path),
-        [
-            {"op": "linear_resize", "params": {"scale": plan["factor"]}},
-            {"op": "superres", "params": {"model": model}},
-        ],
-        budget_approval,
+    session_id = watermark_locations.resolve_session(
+        repositories,
+        artifact,
+        session,
+        to,
+        store_result,
     )
+    with TemporaryDirectory(prefix="imagen-resample-") as directory:
+        snapshot = Path(directory) / "input"
+        snapshot.write_bytes(media.data)
+        budget = budget_preflight(
+            snapshot,
+            [
+                {"op": "linear_resize", "params": {"scale": plan["factor"]}},
+                {"op": "superres", "params": {"model": model}},
+            ],
+            budget_approval,
+        )
 
     lock = watermark_service._LOCAL_RUN_LOCK
     if not lock.acquire(blocking=False):
-        raise watermark_service.WatermarkError(
-            "conflict", "another local watermark run is active"
-        )
+        raise watermark_service.WatermarkError("conflict", "another local watermark run is active")
     try:
         produced, engine = _render(
-            source_image, mode, plan, model=model, backend=backend,
-            tile=tile, overlap=overlap, runner=runner, progress=progress,
+            source_image,
+            mode,
+            plan,
+            model=model,
+            backend=backend,
+            tile=tile,
+            overlap=overlap,
+            runner=runner,
+            progress=progress,
         )
     finally:
         lock.release()
@@ -115,30 +125,27 @@ def run(
     if profile:
         options["icc_profile"] = profile
     produced.save(buffer, **options)
-    identity = new_id("art")
-    store.stage(identity, buffer.getvalue(), origin_manifest={
-        "kind": "watermark",
-        "operation": "watermark.resample",
-        "source": artifact,
-        "source_sha256": digest,
-        "model": model,
-        "factor": plan["factor"],
-        "scale": plan["scale"],
-        "backend": backend,
-        "provider_used": engine.get("provider"),
-        "tile": engine.get("tile", tile),
-        "overlap": engine.get("overlap", overlap),
-        "verified": False,
-    })
-    store.publish(identity)
-    repositories.insert("artifact_links", {
-        "session_id": session_id,
-        "artifact_id": identity, "role": "output",
-        "created_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-    })
+    saved = watermark_locations.publish(
+        repositories,
+        store,
+        media,
+        session_id,
+        to,
+        buffer.getvalue(),
+        {
+            "operation": "watermark.resample",
+            "model": model,
+            "factor": plan["factor"],
+            "scale": plan["scale"],
+            "backend": backend,
+            "provider_used": engine.get("provider"),
+            "tile": engine.get("tile", tile),
+            "overlap": engine.get("overlap", overlap),
+            "verified": False,
+        },
+    )
     return "succeeded", {
-        "artifact": repositories.get("artifacts", identity),
-        "source": artifact,
+        **saved,
         "report": {
             "plan": plan,
             "engine": engine,
@@ -161,13 +168,17 @@ def _render(
     runner: Any,
     progress: Any,
 ) -> tuple[Image.Image, dict[str, Any]]:
-    intermediate = image.resize(
-        tuple(plan["intermediate_size"]), Image.Resampling.LANCZOS
-    )
+    intermediate = image.resize(tuple(plan["intermediate_size"]), Image.Resampling.LANCZOS)
     try:
         produced, engine = superres.upscale(
-            intermediate, model=model, backend=backend, tile=tile, overlap=overlap,
-            accept=False, runner=runner, progress=progress,
+            intermediate,
+            model=model,
+            backend=backend,
+            tile=tile,
+            overlap=overlap,
+            accept=False,
+            runner=runner,
+            progress=progress,
         )
     except FileNotFoundError as error:
         raise watermark_service.WatermarkError(

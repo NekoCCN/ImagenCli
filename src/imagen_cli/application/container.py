@@ -252,7 +252,8 @@ class Container:
             def resolve_session(identity: str) -> str | None:
                 # Use the same ID-first lookup as creation preflight.
                 status, snapshot = show_session(
-                    SessionService(self.repositories, self.artifact_store), identity,
+                    SessionService(self.repositories, self.artifact_store),
+                    identity,
                 )
                 return str(snapshot["session"]["id"]) if status == "succeeded" else None
 
@@ -294,7 +295,10 @@ class Container:
 
             return batch.submit(
                 BatchService(
-                    self.repositories, prepare=prepare, approve=approve, run=run,
+                    self.repositories,
+                    prepare=prepare,
+                    approve=approve,
+                    run=run,
                     resolve_session=resolve_session,
                 ),
                 args["requests"],
@@ -397,11 +401,15 @@ class Container:
                 profile=row["target_snapshot"]["profile_identity"],
                 model=row["model"],
                 inputs=["artifact:" + item for item in context.get("input_artifact_ids", [])],
-                references=["artifact:" + item["artifact_id"]
-                            for item in context.get("references", [])],
-                reference_options=[ReferenceOptions.model_validate(
-                    {"kind": item["kind"], "settings": item["settings"]},
-                ) for item in context.get("references", [])],
+                references=[
+                    "artifact:" + item["artifact_id"] for item in context.get("references", [])
+                ],
+                reference_options=[
+                    ReferenceOptions.model_validate(
+                        {"kind": item["kind"], "settings": item["settings"]},
+                    )
+                    for item in context.get("references", [])
+                ],
                 count=count,
                 provider_params=parameters,
                 **({"size": size} if size is not None else {}),
@@ -455,19 +463,10 @@ class Container:
         if command in {"image export", "video export"}:
             from jsonschema import validate
 
+            from imagen_cli.application.media_export import export_media
+
             validate(args, discover(command)["input_schema"])
-            if command == "video export":
-                from imagen_cli.application.video_export import export_video
-
-                return export_video(args)
-            from imagen_cli.application.image_export import export_images
-
-            source_path = None
-            if "artifact" in args:
-                source_path = self.artifact_store.get(args["artifact"])
-                if source_path is None:
-                    return "not_found", {}
-            return export_images(args, source_path)
+            return export_media(self.repositories, self.artifact_store, command, args)
         if command == "transform":
             from jsonschema import validate
 
@@ -778,7 +777,10 @@ class Container:
                     return watermark_resample.run(
                         self.repositories,
                         self.artifact_store,
-                        args["artifact"],
+                        args.get("artifact"),
+                        file=args.get("file"),
+                        to=args.get("to"),
+                        store_result=args.get("store", False),
                         session=args.get("session"),
                         model=args.get("model", "realesrgan-x2plus"),
                         factor=args.get("factor"),
@@ -795,6 +797,10 @@ class Container:
                     }
                 except watermark_service.WatermarkError as error:
                     return failed(error)
+                except FileExistsError:
+                    return "conflict", {}
+                except FileNotFoundError:
+                    return "not_found", {}
                 except ValueError as error:
                     return "validation_error", {
                         "error": {
@@ -871,9 +877,18 @@ class Container:
                     }
                 elif operation.startswith("watermark.video."):
                     remote_params = {
-                        key: tuning[key] for key in (
-                            "mark", "backend", "include_invisible", "noise_std", "long_side",
-                            "fps", "batch_size", "seed", "model", "device",
+                        key: tuning[key]
+                        for key in (
+                            "mark",
+                            "backend",
+                            "include_invisible",
+                            "noise_std",
+                            "long_side",
+                            "fps",
+                            "batch_size",
+                            "seed",
+                            "model",
+                            "device",
                         )
                     }
                     if operation == "watermark.video.identify":
@@ -916,8 +931,11 @@ class Container:
                 return watermark_service.run_operation(
                     self.repositories,
                     self.artifact_store,
-                    args["artifact"],
+                    args.get("artifact"),
                     operation,
+                    file=args.get("file"),
+                    to=args.get("to"),
+                    store_result=args.get("store", False),
                     session=args.get("session"),
                     pipeline=args.get("pipeline"),
                     visible_backend=args.get("backend"),
@@ -948,6 +966,10 @@ class Container:
                 }
             except watermark_service.WatermarkError as error:
                 return failed(error)
+            except FileExistsError:
+                return "conflict", {}
+            except FileNotFoundError:
+                return "not_found", {}
         if command.startswith("matting "):
             from jsonschema import validate
 
@@ -959,9 +981,10 @@ class Container:
                 from imagen_cli.cli.commands import postprocess
 
                 model = str(args.get("model", "birefnet-lite"))
-                provider = str(args.get("provider") or (
-                    "api" if "/" in model else "remote" if args.get("remote") else "local"
-                ))
+                provider = str(
+                    args.get("provider")
+                    or ("api" if "/" in model else "remote" if args.get("remote") else "local")
+                )
                 api_model = provider == "api"
                 remote_name = args.get("remote")
                 if provider == "remote" and not remote_name:
@@ -1133,10 +1156,15 @@ class Container:
                         if isinstance(seconds, float) and seconds.is_integer():
                             seconds = int(seconds)
                         return remote_service.run_operation(
-                            self.repositories, self.artifact_store, args["artifact"],
-                            args["remote"], "superres", params=params,
+                            self.repositories,
+                            self.artifact_store,
+                            args["artifact"],
+                            args["remote"],
+                            "superres",
+                            params=params,
                             remote_gpu=args.get("remote_gpu"),
-                            accept_remote=args.get("accept_remote"), session=args.get("session"),
+                            accept_remote=args.get("accept_remote"),
+                            session=args.get("session"),
                             max_seconds=seconds,
                             budget_approval=args.get("budget_approval"),
                             private_store=self.private_state_store,
@@ -1244,8 +1272,11 @@ class Container:
             from imagen_cli.application.sheet_service import build as build_sheet
 
             validate(args, discover(command)["input_schema"])
-            sources = [item.strip() for item in args["artifacts"].split(",") if item.strip()] \
-                if args.get("artifacts") else []
+            sources = (
+                [item.strip() for item in args["artifacts"].split(",") if item.strip()]
+                if args.get("artifacts")
+                else []
+            )
             return "succeeded", build_sheet(
                 self.repositories,
                 self.artifact_store,
@@ -1264,9 +1295,12 @@ class Container:
 
             validate(args, discover(command)["input_schema"])
             return "succeeded", compare(
-                self.repositories, self.artifact_store,
-                args.get("first"), args.get("second"),
-                first_file=args.get("file"), second_file=args.get("second_file"),
+                self.repositories,
+                self.artifact_store,
+                args.get("first"),
+                args.get("second"),
+                first_file=args.get("file"),
+                second_file=args.get("second_file"),
             )
         if command.startswith("models "):
             from jsonschema import validate

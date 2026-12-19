@@ -37,17 +37,29 @@ def test_remote_watermark_forwards_pipeline_backend_and_session(tmp_path, monkey
 
     monkeypatch.setattr(remote_service, "run_operation", fake)
     with Container(workspace=str(tmp_path / "ws")) as container:
-        container.execute("watermark invisible", {
-            "artifact": ARTIFACT, "remote": "modal", "pipeline": "sdxl-zimage",
-            "session": SESSION, "max_seconds": 600, "cpu_offload": True,
-        })
+        container.execute(
+            "watermark invisible",
+            {
+                "artifact": ARTIFACT,
+                "remote": "modal",
+                "pipeline": "sdxl-zimage",
+                "session": SESSION,
+                "max_seconds": 600,
+                "cpu_offload": True,
+            },
+        )
         assert captured["pipeline"] == "sdxl-zimage"
         assert captured["session"] == SESSION
         assert captured["max_seconds"] == 600
         assert captured["params"]["pipeline"] == "sdxl-zimage"
-        container.execute("watermark visible", {
-            "artifact": ARTIFACT, "remote": "modal", "backend": "lama",
-        })
+        container.execute(
+            "watermark visible",
+            {
+                "artifact": ARTIFACT,
+                "remote": "modal",
+                "backend": "lama",
+            },
+        )
         assert captured["params"]["backend"] == "lama"
 
 
@@ -60,20 +72,35 @@ def test_local_watermark_uses_max_seconds_as_the_timeout(tmp_path, monkeypatch):
 
     monkeypatch.setattr(watermark_service, "run_operation", fake)
     with Container(workspace=str(tmp_path / "ws")) as container:
-        container.execute("watermark invisible", {
-            "artifact": ARTIFACT, "max_seconds": 1500, "accept_license": True,
-        })
+        container.execute(
+            "watermark invisible",
+            {
+                "artifact": ARTIFACT,
+                "max_seconds": 1500,
+                "accept_license": True,
+            },
+        )
         assert captured["timeout"] == 1500
-        container.execute("watermark invisible", {
-            "artifact": ARTIFACT, "accept_license": True,
-        })
+        container.execute(
+            "watermark invisible",
+            {
+                "artifact": ARTIFACT,
+                "accept_license": True,
+            },
+        )
         assert captured["timeout"] == 900
 
 
 def test_mark_takes_a_value():
-    command, args = _parsed([
-        "watermark", "visible", ARTIFACT, "--mark", "logo",
-    ])
+    command, args = _parsed(
+        [
+            "watermark",
+            "visible",
+            ARTIFACT,
+            "--mark",
+            "logo",
+        ]
+    )
     assert command == "watermark visible"
     assert args["mark"] == "logo"
 
@@ -89,44 +116,78 @@ def test_an_ambiguous_session_publishes_nothing(tmp_path, monkeypatch):
         first = service.create_session("first")
         second = service.create_session("second")
         turn = service.create_turn(
-            first.id, instruction="source", operation="generate",
-            resolved_profile_snapshot={}, model="fixture", parameters={},
+            first.id,
+            instruction="source",
+            operation="generate",
+            resolved_profile_snapshot={},
+            model="fixture",
+            parameters={},
         )
         source = service.save_artifact(turn.id, _png(), origin_manifest={"kind": "fixture"})
-        container.repositories.insert("artifact_links", {
-            "session_id": second.id, "artifact_id": source.id,
-            "role": "output", "created_at": source.created_at,
-        })
+        container.repositories.insert(
+            "artifact_links",
+            {
+                "session_id": second.id,
+                "artifact_id": source.id,
+                "role": "output",
+                "created_at": source.created_at,
+            },
+        )
         before = len(container.repositories.list("artifacts"))
         with pytest.raises(ValueError, match="--session"):
             watermark_service.run_operation(
-                container.repositories, container.artifact_store,
-                source.id, "watermark.visible",
+                container.repositories,
+                container.artifact_store,
+                source.id,
+                "watermark.visible",
             )
         assert len(container.repositories.list("artifacts")) == before
 
 
 def test_new_commands_advertise_their_own_data_schema():
-    for name in ("remote list", "remote job get", "watermark invisible",
-                 "watermark status", "superres doctor"):
+    for name in (
+        "remote list",
+        "remote job get",
+        "watermark invisible",
+        "watermark status",
+        "superres doctor",
+    ):
         schema = discover(name)["data_schema"]
         assert "commands" not in schema["properties"], name
 
 
 def test_watermark_accepts_an_explicit_session():
-    command, args = _parsed([
-        "watermark", "visible", ARTIFACT, "--session", SESSION,
-    ])
+    command, args = _parsed(
+        [
+            "watermark",
+            "visible",
+            ARTIFACT,
+            "--session",
+            SESSION,
+        ]
+    )
     assert command == "watermark visible"
     assert args["session"] == SESSION
 
 
 def test_erase_parses_repeated_regions_and_fill_options():
-    command, args = _parsed([
-        "watermark", "erase", ARTIFACT,
-        "--region", "4,8,16,12", "--region", "40,8,16,12",
-        "--backend", "lama", "--inpaint-method", "ns", "--dilate", "5",
-    ])
+    command, args = _parsed(
+        [
+            "watermark",
+            "erase",
+            ARTIFACT,
+            "--region",
+            "4,8,16,12",
+            "--region",
+            "40,8,16,12",
+            "--backend",
+            "lama",
+            "--inpaint-method",
+            "ns",
+            "--dilate",
+            "5",
+        ]
+    )
     assert command == "watermark erase"
     assert args["regions"] == ["4,8,16,12", "40,8,16,12"]
     assert args["backend"] == "lama"
@@ -135,11 +196,24 @@ def test_erase_parses_repeated_regions_and_fill_options():
 
 
 def test_all_and_classify_parse_their_options():
-    command, args = _parsed([
-        "watermark", "all", ARTIFACT, "--backend", "migan",
-        "--sensitivity", "strict", "--pipeline", "sdxl-zimage",
-        "--strength", "0.35", "--seed", "7", "--force",
-    ])
+    command, args = _parsed(
+        [
+            "watermark",
+            "all",
+            ARTIFACT,
+            "--backend",
+            "migan",
+            "--sensitivity",
+            "strict",
+            "--pipeline",
+            "sdxl-zimage",
+            "--strength",
+            "0.35",
+            "--seed",
+            "7",
+            "--force",
+        ]
+    )
     assert command == "watermark all"
     assert args["sensitivity"] == "strict"
     assert args["strength"] == 0.35
@@ -160,7 +234,8 @@ def test_setup_and_update_carry_the_requested_extras(monkeypatch, tmp_path):
 
 def test_resample_is_discoverable_with_its_own_schema():
     schema = discover("watermark resample")["input_schema"]
-    assert schema["required"] == ["artifact"]
+    assert schema["required"] == []
+    assert schema["oneOf"] == [{"required": ["artifact"]}, {"required": ["file"]}]
     assert schema["properties"]["model"]["default"] == "realesrgan-x2plus"
     assert "remote" in schema["properties"]
     assert "default" not in schema["properties"]["remote"]
@@ -174,12 +249,20 @@ def test_resample_rejects_invalid_and_unregistered_remotes(tmp_path, monkeypatch
     monkeypatch.setattr(remote_service, "_submit", lambda *a: pytest.fail("unexpected upload"))
     with Container(workspace=str(tmp_path / "ws")) as container:
         with pytest.raises(ValidationError):
-            container.execute("watermark resample", {
-                "artifact": ARTIFACT, "remote": "https://not-a-registration.example",
-            })
-        status, data = container.execute("watermark resample", {
-            "artifact": ARTIFACT, "remote": "modal",
-        })
+            container.execute(
+                "watermark resample",
+                {
+                    "artifact": ARTIFACT,
+                    "remote": "https://not-a-registration.example",
+                },
+            )
+        status, data = container.execute(
+            "watermark resample",
+            {
+                "artifact": ARTIFACT,
+                "remote": "modal",
+            },
+        )
         assert status == "validation_error"
         assert "not registered" in data["error"]["detail"]
         assert container.repositories.list("remote_jobs") == []
@@ -192,15 +275,22 @@ def test_resample_carries_its_choices_into_the_local_path(tmp_path, monkeypatch)
 
     def fake(repositories, store, artifact, **kwargs):
         captured.update(kwargs, artifact=artifact)
-        return "succeeded", {"artifact": {"id": "art_x"}, "source": artifact,
-                             "report": {}}
+        return "succeeded", {"artifact": {"id": "art_x"}, "source": artifact, "report": {}}
 
     monkeypatch.setattr(watermark_resample, "run", fake)
     with Container(workspace=str(tmp_path / "ws")) as container:
-        status, _ = container.execute("watermark resample", {
-            "artifact": ARTIFACT, "model": "realesrgan-x2plus", "factor": 0.25,
-            "backend": "cuda", "tile": 512, "overlap": 8, "session": SESSION,
-        })
+        status, _ = container.execute(
+            "watermark resample",
+            {
+                "artifact": ARTIFACT,
+                "model": "realesrgan-x2plus",
+                "factor": 0.25,
+                "backend": "cuda",
+                "tile": 512,
+                "overlap": 8,
+                "session": SESSION,
+            },
+        )
     assert status == "succeeded"
     assert captured["artifact"] == ARTIFACT
     assert captured["model"] == "realesrgan-x2plus"
@@ -220,10 +310,16 @@ def test_erase_carries_regions_to_a_remote(tmp_path, monkeypatch):
 
     monkeypatch.setattr(remote_service, "run_operation", fake)
     with Container(workspace=str(tmp_path / "ws")) as container:
-        container.execute("watermark erase", {
-            "artifact": ARTIFACT, "remote": "modal", "regions": ["4,8,16,12"],
-            "dilate": 5, "inpaint_method": "ns",
-        })
+        container.execute(
+            "watermark erase",
+            {
+                "artifact": ARTIFACT,
+                "remote": "modal",
+                "regions": ["4,8,16,12"],
+                "dilate": 5,
+                "inpaint_method": "ns",
+            },
+        )
     assert captured["operation"] == "watermark.erase"
     assert captured["params"]["regions"] == ["4,8,16,12"]
     assert captured["params"]["dilate"] == 5

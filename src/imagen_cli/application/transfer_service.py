@@ -42,7 +42,18 @@ def import_image(
     limit = MAX_VIDEO_BYTES if looks_like_video(head) else MAX_BYTES
     if path.stat().st_size > limit:
         raise ValueError("image byte limit exceeded")
-    data = path.read_bytes()
+    return import_bytes(repositories, store, session_id, path.read_bytes())
+
+
+def import_bytes(
+    repositories: Repositories,
+    store: ArtifactStore,
+    session_id: str,
+    data: bytes,
+) -> dict[str, Any]:
+    session = repositories.get("sessions", session_id)
+    if session is None or session.get("deleted_at") is not None:
+        raise KeyError(session_id)
     identity = new_id("art")
     store.stage(identity, data, origin_manifest={"kind": "imported"})
     store.publish(identity)
@@ -63,6 +74,41 @@ def import_image(
         "path": str(store.get(identity)),
     }
 
+
+def destination_session(repositories: Repositories, session: str | None) -> str:
+    if not session:
+        raise ValueError("--store requires --session ID")
+    row = repositories.get("sessions", session)
+    if row is None:
+        active = [s for s in repositories.list("sessions", name=session) if not s.get("deleted_at")]
+        row = active[0] if len(active) == 1 else None
+    if row is None or row.get("deleted_at"):
+        raise KeyError(session)
+    return str(row["id"])
+
+
+def save_processed(
+    repositories: Repositories | None,
+    store: ArtifactStore | None,
+    session: str | None,
+    source: Path,
+    to: str | Path | None,
+    data: bytes,
+) -> dict[str, Any]:
+    if session is None:
+        destination = to if to is not None else default_output_path(source, data)
+        return {**write_new_file(destination, data), "stored": False}
+    if repositories is None or store is None:
+        raise ValueError("--store requires a workspace")
+    written = write_new_file(to, data) if to is not None else {}
+    imported = import_bytes(repositories, store, session, data)
+    return {
+        **imported,
+        "stored": True,
+        "bytes": len(data),
+        "sha256": imported["artifact"]["sha256"],
+        **written,
+    }
 
 
 def default_output_path(source: str | Path, data: bytes | None = None) -> Path:
@@ -135,12 +181,7 @@ def save_artifact_copy(
     if hashlib.sha256(data).hexdigest() != row["sha256"]:
         raise ValueError("artifact bytes do not match its record")
     target = Path(destination)
-    if (
-        not target.name
-        or target.is_dir()
-        or "\x00" in str(target)
-        or not target.parent.is_dir()
-    ):
+    if not target.name or target.is_dir() or "\x00" in str(target) or not target.parent.is_dir():
         raise ValueError("destination must name a file inside an existing directory")
     fd = os.open(
         target,

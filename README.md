@@ -182,13 +182,13 @@ The workbench has Import and Save as buttons. More (or `F10`) opens the remainin
 | Browse sessions and images | session list, preview, `[` / `]` | `session list`, `session show`, `asset show` |
 | Generate / edit | `g` / `m` | `generate`, `edit` |
 | Approve / execute / retry a plan | plan page: `a`, `enter`, `r` | `plan approve`, `plan execute`, `plan retry` |
-| Ordinary image processing | `t`; `p` edits parameters | `ops`, `transform`, `compare`, `sheet` |
-| Model restoration / upscaling | `u` (current image, or external file when none is open); More → Process external file; `s` manages runtimes and weights | `superres run`, `superres models`, `superres install`, `superres fetch`, `superres benchmark`, `superres doctor` |
+| Ordinary image processing | `t` → choose input (Local / Library) → choose output location → studio; `p` edits parameters | `ops`, `transform`, `compare`, `sheet` |
+| Model restoration / upscaling | `u` → choose input (Local / Library) → choose output location → model studio; `s` manages runtimes and weights | `superres run`, `superres models`, `superres install`, `superres fetch`, `superres benchmark`, `superres doctor` |
 | Local matting / cutouts | transform page preset; `s` lists the model | `matting run`, `matting models`, `matting install`, `matting fetch`, `matting doctor`, `transform --preset '抠图贴纸 (Cutout Sticker)'` |
 | Watermark inspect / remove | command palette; no dedicated page | `watermark identify`, `watermark metadata`, `watermark visible`, `watermark erase`, `watermark invisible`, `watermark all`, `watermark classify`, `watermark resample`, `watermark batch`, `watermark video ...`, `watermark status` |
 | Remote GPU job | command palette; artifact model processing → Run | `remote ...`, `superres run` / `matting run` / `watermark ... --remote NAME` |
 | Open image / folder | `o` / `O` | `asset open [--folder]` |
-| Import image / save a copy | `i` / `S` | `session import-image`, `asset save` |
+| Open a local file / save a copy | `i` → pick a file → copy the original to the current session or choose an operation; `S` saves a copy | `session import-image` for explicit import, `asset save` |
 | Fork / export / delete session | `f`, `e`, `x` | `session fork`, `session export`, `session delete` |
 | Delete image | `d` | `session remove-artifact`, `asset delete` |
 | Profiles and endpoint models | `v` | `profile ...`, `models ...`, `providers` |
@@ -428,7 +428,7 @@ imagen cache purge --plan DIGEST --yes
 
 `asset delete` removes the artifact entity and its local file. `session remove-artifact` detaches the image from a session and, by default, reclaims the file when no other session references it. `session import-image` copies an external image into a session as a new artifact without changing the source file. This is the explicit opt-in for storage; one-off local processing uses `--file` instead and stores nothing. `asset save` writes a verified copy to a new path and never replaces an existing file. Soft-deleting a session frees its name for reuse; exports and imports remap identities, and exports do not include private credentials.
 
-TUI equivalents: `n` creates a session, `f` forks the current turn, `e` exports, `x` deletes with Yes/No confirmation, `d` removes the current image, `o` / `O` open the image or folder, `i` imports an image and `S` saves a copy, and `c` opens cache cleanup. In the cache page, review the list and click Purge (or press `p`), then answer Yes/No. The app checks the confirmed list before deleting; if the list changes, it refreshes and asks you to confirm again. Cleanup results and any failed items remain visible. CLI cleanup still uses `--plan ... --yes`.
+TUI equivalents: `n` creates a session, `f` forks the current turn, `e` exports, `x` deletes with Yes/No confirmation, `d` removes the current image, `o` / `O` open the image or folder, `i` opens a file for you to choose an operation, `S` saves a copy, and `c` opens cache cleanup. In the cache page, review the list and click Purge (or press `p`), then answer Yes/No. The app checks the confirmed list before deleting; if the list changes, it refreshes and asks you to confirm again. Cleanup results and any failed items remain visible. CLI cleanup still uses `--plan ... --yes`.
 
 ## Jobs
 
@@ -490,7 +490,9 @@ Batch submission sends real requests. In the CLI, `batch submit` approves and ex
 
 ## Convert, compress and resize images
 
-In `imagen tui`, press `:` and choose `image export`. Select a local file, session image or directory. Set the output, choose a format and resize mode, then select **Export**. The form shows **Max bytes** for lossy JPEG, WebP and AVIF.
+In `imagen tui`, press `i` (Import) to open a file, then choose what to do with it. Opening a file doesn't add it to the library. **Local** means files on disk. **Library** means the current session only. If there's no current session, select one or explicitly create one before saving there.
+
+The CLI won't ask where to save. For a new file, use `--file` and `--to`. No session is needed.
 
 ```bash
 imagen image export --file photo.png --format webp --percent 50
@@ -501,7 +503,16 @@ imagen image export --directory originals --recursive --to previews --format web
 
 The first command halves both dimensions and writes `photo.imagen.webp`. The second caps file size at half the original. Choose either `--max-percent` or `--max-bytes`. Both lower quality only. If the target is too small, reduce the dimensions or raise the cap. A single width or height keeps proportions. `--max-edge` only shrinks.
 
-Export runs locally, corrects orientation and strips metadata. It writes new files only. For a session image use `imagen image export ARTIFACT_ID --to copy.png`. For an unchanged copy use `asset save`. Choose PNG or WebP to keep alpha, or `--alpha extract` for a grayscale mask. JPEG and BMP default to white.
+To save a single image or video to the library, replace `--to` with `--store --session SESSION_ID --format FMT`. Use the current session's existing ID. For a library source, replace `--file PATH` with `--artifact ARTIFACT_ID`. Directory exports, PDF and QOI require local output.
+
+```bash
+imagen image export --file photo.png --store --session SESSION_ID --format webp
+imagen image export --artifact ARTIFACT_ID --to copy.png
+imagen video export --file clip.mp4 --store --session SESSION_ID --format mp4
+imagen video export --artifact ARTIFACT_ID --to sample.gif
+```
+
+Image export corrects orientation and strips metadata. For an unchanged copy use `asset save`. Choose PNG or WebP to keep alpha, or `--alpha extract` for a grayscale mask. JPEG and BMP default to white.
 
 For GIF, animated WebP or APNG, use `imagen image export --file clip.gif --animated --to clip.webp --loop 0` or replace `--animated` and `--loop 0` with `--frame 0` to extract the first frame.
 
@@ -518,7 +529,7 @@ Keep input and output directories separate. Agents can add `--agent` and check `
 
 ## Local postprocessing
 
-In the workbench, press `i` to pick a file. If a session is open, choose **No** to preview the file, **Yes** to import a copy, or Esc to cancel. With no session, the preview opens directly. Press `S` in the external preview to copy that file to a new path.
+Press `i` to pick a local file. You can copy the original into the current session or choose an operation without importing it. **More → Process external file** also offers a choice of operations.
 
 In the `sheet` form, enter comma-separated paths or a JSON array in `files`. This disables the saved-image checklist. Clear `files` to use the checked images again.
 
@@ -551,13 +562,15 @@ What each transform may change:
 - Frequency suppression can delete intentional halftone patterns.
 - Difference metrics report numbers; open the images to judge the result.
 
-For `transform`, `superres run`, and `matting run`, give `--file PATH` instead of an artifact ID to write a new file (default sibling `<stem>.imagen<ext>`, or `--to PATH`). Imagen never overwrites the source or any existing file. Add `--store --session SES` to also save the result in the workspace. Stored inputs produce a new artifact.
+For local `transform`, `superres run` and `matting run`, `--to PATH` writes a new file from either source. Without `--to`, `--file PATH` writes a sibling `<stem>.imagen<ext>` unless you specify `--store --session SES`, which saves only the result in that session. An artifact input without `--to` produces a new artifact. Imagen never overwrites an existing file.
 
 `compare` returns metrics only, whether you supply two files or two artifact IDs. For `sheet`, repeat `--files` for each input file or use `--artifacts` for stored images.
 
 `Metadata Cleanup` (`--preset 'Metadata Cleanup'` or `--op strip_metadata`) applies EXIF orientation, re-encodes, and drops EXIF, XMP, IPTC, C2PA and PNG text chunks; the ICC color profile is kept. PNG-to-PNG output keeps the exact pixels. It does not remove pixel-level watermarks such as SynthID. The result is a new file or artifact and the source stays untouched.
 
-TUI: `t` opens ordinary image processing; `p` edits parameters; `enter` applies. `u` opens the model workbench for the active image, or opens a file picker for an external file when no image is open (including in an empty workspace); **More → Process external file** opens the same external-file picker anytime. The model workbench offers actual model entries, ACG/restoration filters, original preview, expected output dimensions, and backend/tile/overlap/timeout controls. Stored artifacts can run in the foreground or background; external-file runs default to **File only** (writing a sibling file without storing it, with **File + store** opt-in when a session is open) and run synchronously with the same license and budget confirmations. Download weights and confirm each run separately; `s` manages local weights and runtimes. The import action (`i`) opens a picked file in place by default; only an explicit Yes stores a copy in the current session.
+Press `t` for ordinary processing or `u` for model restoration and upscaling. Choose an input from **Local** (disk) or **Library** (current session only), then choose where to save the result. The studio opens after both choices. **Local** is the default. Saving only to **Library** stores the result in the current session without writing a file beside the source.
+
+In the ordinary studio, press `p` to edit parameters and `enter` to apply them. In the model studio, filter models by ACG or restoration, preview the original, check output dimensions, and adjust the backend, tile size, overlap and timeout. Stored artifacts support foreground and background runs. External files run synchronously with the same license and budget confirmations. Press `s` to manage local weights and runtimes. Downloading weights and confirming each run are separate steps.
 
 ### Blocking, background jobs, and progress
 
@@ -590,7 +603,7 @@ If processing exceeds the default pixel or working-buffer budget, Imagen reports
 
 <p align="center"><img src="assets/screenshots-0.1.10/imagen-tui-models.png" alt="Dedicated model-processing page" width="960"></p>
 
-`u` opens model processing. The preview shows a local sample image.
+After pressing `u` and choosing the input and output location, you'll see the model studio. This preview uses a local sample image.
 
 <p align="center"><img src="assets/screenshots-0.1.10/imagen-tui-model-manager.png" alt="Local model manager showing weights not downloaded" width="960"></p>
 
@@ -677,7 +690,7 @@ Imagen installs the upscaling runtime and weights only when you run the install 
 
 ## Local matting
 
-By default, matting predicts an alpha channel locally and writes a new RGBA file with `--file` (not stored unless `--store --session` is added), or a new RGBA artifact for stored inputs; the source is never modified. It is what makes the alpha-only operators usable: `sticker_outline` and `background_blur` both refuse an ordinary RGB image.
+Local matting predicts an alpha channel and writes a new RGBA file with `--to` or a new RGBA artifact with `--store --session SES`. The source stays intact. Both `sticker_outline` and `background_blur` require an alpha channel and reject ordinary RGB images.
 
 ```bash
 imagen matting models
@@ -728,7 +741,7 @@ A matte is a prediction, not a guarantee. Thin strands, glass and semi-transpare
 
 ## Watermark removal
 
-Except for the local `watermark resample` operation, watermark processing runs in a separate, isolated `remove-ai-watermarks` environment. Read-only inspection publishes no artifact; processing writes a new artifact without modifying the source image. Start read-only:
+Except for `watermark resample`, local watermark processing runs in a separate `remove-ai-watermarks` environment. For a single image or video use `--file PATH` or `--artifact ID`. Save a new file with `--to PATH` or save the result in the library with `--store --session ID`. Remote operations require a published artifact. Read-only checks take no destination. Start read-only:
 
 ```bash
 imagen watermark status
@@ -1007,7 +1020,7 @@ imagen tui
 
 ## What's new
 
-The current release is [v0.1.39](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.39).
+The current release is [v0.1.40](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.40).
 
 - **Image export** converts individual images or whole folders. Use `--percent 50` to halve dimensions or `--max-percent 50` to cap the file size at half the original.
 - **Animation and video**: map alpha, extract frames, convert GIF, APNG and animated WebP, or trim video in **More → Export video / GIF**.

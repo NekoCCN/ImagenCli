@@ -6,6 +6,46 @@ from imagen_cli.application.video_export import INTEGER_FIELDS, LIMITS, MUXERS
 from imagen_cli.i18n import t
 
 
+def library_options() -> dict[str, Any]:
+    return {
+        "artifact": {
+            "type": "string",
+            "pattern": "^art_[0-9a-f]{32}$",
+            "description": t("Published artifact instead of --file.", "库内产物，与 --file 互斥。"),
+        },
+        "session": {
+            "type": "string",
+            "minLength": 1,
+            "description": t("Destination session ID.", "目标会话 ID。"),
+        },
+        "store": {
+            "type": "boolean",
+            "description": t(
+                "Use --store --session ID --format FMT instead of --to.",
+                "入库用 --store --session ID --format 格式，与 --to 互斥。",
+            ),
+        },
+    }
+
+
+def destinations(image: bool = False) -> list[dict[str, Any]]:
+    local: list[dict[str, Any]] = [{"required": ["to"]}]
+    if image:
+        local.append({"required": ["file", "format"]})
+    return [
+        {
+            "required": ["store", "session", "format"],
+            "properties": {"store": {"const": True}},
+            "not": {"required": ["to"]},
+        },
+        {
+            "properties": {"store": {"const": False}},
+            "not": {"required": ["session"]},
+            "anyOf": local,
+        },
+    ]
+
+
 def input_schema() -> dict[str, Any]:
     descriptions = {
         "width": t("Fit within this width (px).", "限制宽度（像素）。"),
@@ -18,6 +58,7 @@ def input_schema() -> dict[str, Any]:
         "duration": t("Clip length in seconds.", "截取时长（秒）。"),
     }
     properties: dict[str, Any] = {
+        **library_options(),
         "file": {"type": "string", "minLength": 1, "description": t("Local video.", "本地视频。")},
         "to": {
             "type": "string",
@@ -42,7 +83,8 @@ def input_schema() -> dict[str, Any]:
     return {
         "type": "object",
         "properties": properties,
-        "required": ["file", "to"],
+        "oneOf": [{"required": ["file"]}, {"required": ["artifact"]}],
+        "anyOf": destinations(),
         "additionalProperties": False,
     }
 
@@ -51,7 +93,7 @@ def output_schema() -> dict[str, Any]:
     properties = {
         "mode": {"type": "string", "const": "file"},
         "provider": {"type": "string", "const": "local"},
-        "stored": {"type": "boolean", "const": False},
+        "stored": {"type": "boolean"},
         "source": {"type": "string", "description": t("Source path.", "源路径。")},
         "path": {"type": "string", "description": t("Output path.", "输出路径。")},
         "bytes": {"type": "integer", "minimum": 1},
@@ -62,7 +104,9 @@ def output_schema() -> dict[str, Any]:
     }
     return {
         "type": "object",
-        "properties": properties,
+        "properties": {**properties, "artifact": {"type": "object"}, "session": {"type": "string"}},
         "required": list(properties),
+        "if": {"properties": {"stored": {"const": True}}},
+        "then": {"required": ["session", "artifact"]},
         "additionalProperties": False,
     }

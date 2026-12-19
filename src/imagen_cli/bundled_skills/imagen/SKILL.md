@@ -1,6 +1,6 @@
 ---
 name: imagen
-version: 1.5.3
+version: 1.5.4
 description: Use when configuring image endpoints or models, generating or editing images, managing image tasks, or maintaining the bundled Imagen skills with the Imagen CLI.
 ---
 
@@ -13,7 +13,7 @@ Imagen keeps the workspace locally. Execution sends the prompt and required imag
 | Continue an existing attempt | `plan show` for a pending plan, [inspect the job](#recover-an-existing-job) after dispatch. Don't create another request. |
 | Configure a provider or plan one generation or edit | [Check the workspace and profile](#check-the-workspace-and-profile), then [prepare the request](#prepare-one-request). Repeat sequentially for a conversation. |
 | Submit independent requests or check a partial batch | `imagen-batch`. Each child needs a different session. |
-| Convert, compress or resize images, animations or video | `imagen-assets` covers `image export` for files, directories and session images and `video export` for local clips. No provider needed. |
+| Convert, compress or resize images, animations or video | `imagen-assets` covers `image export` and `video export`. Prefer `--file` and `--to`. Use the current session library only on request. |
 | Browse sessions, save, export, transform, upscale, cut out, compare, make sheets, or reclaim space | `imagen-assets`. It also covers watermark directory batches and remote GPU workers on Modal or Salad. |
 | Install, update, or remove agent skills | [Manage installed copies](#manage-installed-copies). No image profile needed. |
 

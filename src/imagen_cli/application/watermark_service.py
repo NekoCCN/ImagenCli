@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from imagen_cli import settings
-from imagen_cli.domain.primitive import new_id
+from imagen_cli.application import watermark_locations
 from imagen_cli.storage.artifacts import ArtifactStore
 from imagen_cli.storage.repositories import Repositories
 
@@ -26,8 +26,18 @@ PIPELINES = ("qwen-zimage", "qwen21-zimage", "sdxl-zimage", "chroma-zimage")
 VISIBLE_BACKENDS = ("cv2", "migan", "lama")
 # Optional dependency groups the isolated interpreter may install.
 EXTRAS = (
-    "visible", "migan", "lama", "qwen-zimage", "classify", "source-classify",
-    "pixels", "detect", "heif", "trustmark", "diffusion", "video",
+    "visible",
+    "migan",
+    "lama",
+    "qwen-zimage",
+    "classify",
+    "source-classify",
+    "pixels",
+    "detect",
+    "heif",
+    "trustmark",
+    "diffusion",
+    "video",
 )
 DEFAULT_EXTRAS = "visible"
 PIPELINE_LICENSES = {
@@ -113,7 +123,8 @@ def _invoke(python: Path, request: dict[str, Any], *, timeout: float) -> dict[st
     if response.get("status") in {"failed", "incompatible_worker", "incompatible_raiw"}:
         detail = response.get("error") or {}
         raise WatermarkError(
-            str(response["status"]), str(detail.get("message", "the isolated worker failed")),
+            str(response["status"]),
+            str(detail.get("message", "the isolated worker failed")),
             response,
         )
     return response
@@ -125,8 +136,7 @@ def run(request: dict[str, Any], *, timeout: float = 900) -> dict[str, Any]:
     if python is None:
         raise WatermarkError(
             "missing",
-            "the isolated raiw environment is not installed; run: "
-            "imagen watermark setup --accept",
+            "the isolated raiw environment is not installed; run: imagen watermark setup --accept",
         )
     return _invoke(python, request, timeout=timeout)
 
@@ -177,8 +187,9 @@ def effective_limit(memory_mb: int | None = None) -> int | None:
     return configured if configured is not None else _total_memory_bytes()
 
 
-def estimate_bytes(pipeline: str, pixels: int, *, tile: bool = False,
-                   cpu_offload: bool = False) -> int:
+def estimate_bytes(
+    pipeline: str, pixels: int, *, tile: bool = False, cpu_offload: bool = False
+) -> int:
     if pipeline not in ESTIMATE_GIB:
         raise ValueError("unknown watermark pipeline: " + pipeline)
     estimated = ESTIMATE_GIB[pipeline] * 1024**3
@@ -189,9 +200,16 @@ def estimate_bytes(pipeline: str, pixels: int, *, tile: bool = False,
     return estimated + pixels * BYTES_PER_PIXEL
 
 
-def budget_preflight(source_sha256: str, size: tuple[int, int], pipeline: str, *,
-                     approval: str | None = None, memory_mb: int | None = None,
-                     tile: bool = False, cpu_offload: bool = False) -> dict[str, Any]:
+def budget_preflight(
+    source_sha256: str,
+    size: tuple[int, int],
+    pipeline: str,
+    *,
+    approval: str | None = None,
+    memory_mb: int | None = None,
+    tile: bool = False,
+    cpu_offload: bool = False,
+) -> dict[str, Any]:
     from imagen_cli.application.postprocess_service import BudgetApprovalRequired
 
     pixels = size[0] * size[1]
@@ -200,8 +218,13 @@ def budget_preflight(source_sha256: str, size: tuple[int, int], pipeline: str, *
     if limit is None or limit == 0 or estimated <= limit:
         return {"estimated_bytes": estimated, "limit": limit}
     payload = {
-        "source_sha256": source_sha256, "pipeline": pipeline, "pixels": pixels,
-        "tile": tile, "cpu_offload": cpu_offload, "estimated_bytes": estimated, "limit": limit,
+        "source_sha256": source_sha256,
+        "pipeline": pipeline,
+        "pixels": pixels,
+        "tile": tile,
+        "cpu_offload": cpu_offload,
+        "estimated_bytes": estimated,
+        "limit": limit,
     }
     digest = hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
@@ -221,8 +244,12 @@ def budget_preflight(source_sha256: str, size: tuple[int, int], pipeline: str, *
 
 _EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
 _VIDEO_EXTENSIONS = {
-    "video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm",
-    "video/x-matroska": ".mkv", "video/x-msvideo": ".avi", "video/x-flv": ".flv",
+    "video/mp4": ".mp4",
+    "video/quicktime": ".mov",
+    "video/webm": ".webm",
+    "video/x-matroska": ".mkv",
+    "video/x-msvideo": ".avi",
+    "video/x-flv": ".flv",
 }
 
 
@@ -233,7 +260,8 @@ def _extras(value: str | None) -> str:
         raise ValueError(
             "unknown dependency extra: "
             + ", ".join(unknown or ["(none)"])
-            + "; choose from " + ", ".join(EXTRAS)
+            + "; choose from "
+            + ", ".join(EXTRAS)
         )
     return ",".join(dict.fromkeys(named))
 
@@ -252,32 +280,23 @@ def _regions(values: list[str], size: tuple[int, int]) -> list[str]:
         if w <= 0 or h <= 0:
             raise ValueError(f"region width/height must be positive: {raw}")
         if x < 0 or y < 0 or x + w > width or y + h > height:
-            raise ValueError(
-                f"region lies outside the {width}x{height} image: {raw}"
-            )
+            raise ValueError(f"region lies outside the {width}x{height} image: {raw}")
     return list(values)
 
 
 def _session(repositories: Repositories, artifact: str, session: str | None) -> str:
-    from imagen_cli.storage import queries
-
-    if session is not None:
-        if repositories.get("sessions", session) is None:
-            raise ValueError("destination session was not found")
-        return session
-    holders = queries.live_sessions(repositories)
-    shared = queries.reference_sessions(repositories).get(artifact, set()) & holders
-    if len(shared) != 1:
-        raise ValueError("source artifact has no single live session; pass --session")
-    return next(iter(shared))
+    return watermark_locations.artifact_session(repositories, artifact, session)
 
 
 def run_operation(
     repositories: Repositories,
     store: ArtifactStore,
-    artifact: str,
+    artifact: str | None,
     operation: str,
     *,
+    file: str | None = None,
+    to: str | None = None,
+    store_result: bool = False,
     session: str | None = None,
     pipeline: str | None = None,
     visible_backend: str | None = None,
@@ -294,35 +313,31 @@ def run_operation(
     regions: list[str] | None = None,
     options: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    from PIL import Image
-
-    row = repositories.get("artifacts", artifact)
-    path = store.get(artifact)
-    if row is None or path is None or row["save_state"] != "published":
-        raise ValueError("watermark source must be a published artifact")
-    data = path.read_bytes()
-    digest = hashlib.sha256(data).hexdigest()
-    if digest != row["sha256"]:
-        raise ValueError("source artifact bytes changed")
-    video = str(row.get("media_type") or "").startswith("video/")
-    video_operation = operation.startswith("watermark.video.")
-    if video != video_operation:
+    media = watermark_locations.load_source(repositories, store, artifact, file)
+    digest, size = media.digest, media.size
+    video = media.media_type.startswith("video/")
+    if video != operation.startswith("watermark.video."):
         raise ValueError(
             "video artifacts need watermark video commands"
-            if video else "that command only accepts video artifacts"
+            if video
+            else "that command only accepts video artifacts"
         )
-    size = (int(row["width"]), int(row["height"]))
-    if not video:
-        with Image.open(path) as opened:
-            size = opened.size
-    read_only = operation in {"watermark.identify", "watermark.classify",
-                              "watermark.video.identify"}
-    # Resolve the destination before any expensive work or publication.
-    session_id = None if read_only else _session(
-        repositories, artifact, session,
+    read_only = operation in {
+        "watermark.identify",
+        "watermark.classify",
+        "watermark.video.identify",
+    }
+    session_id = watermark_locations.resolve_session(
+        repositories,
+        artifact,
+        session,
+        to,
+        store_result,
+        read_only=read_only,
     )
     extension = (_VIDEO_EXTENSIONS if video else _EXTENSIONS).get(
-        row.get("media_type"), ".mp4" if video else ".png",
+        media.media_type,
+        ".mp4" if video else ".png",
     )
     tuning = {key: value for key, value in (options or {}).items() if value is not None}
     params: dict[str, Any] = {}
@@ -337,13 +352,20 @@ def run_operation(
             if key in tuning:
                 params[key] = tuning[key]
     elif operation == "watermark.video.all":
-        for key in ("mark", "backend", "include_invisible", "noise_std", "long_side",
-                    "fps", "batch_size", "seed"):
+        for key in (
+            "mark",
+            "backend",
+            "include_invisible",
+            "noise_std",
+            "long_side",
+            "fps",
+            "batch_size",
+            "seed",
+        ):
             if key in tuning:
                 params[key] = tuning[key]
     elif operation == "watermark.video.invisible":
-        for key in ("noise_std", "long_side", "fps", "batch_size", "seed",
-                    "model", "device"):
+        for key in ("noise_std", "long_side", "fps", "batch_size", "seed", "model", "device"):
             if key in tuning:
                 params[key] = tuning[key]
     elif operation == "watermark.erase":
@@ -364,25 +386,40 @@ def run_operation(
                 "approval_required",
                 f"pipeline {pipeline} uses {PIPELINE_LICENSES[pipeline]}; "
                 "rerun with --accept-license after reviewing it",
-                {"license": {"pipeline": pipeline,
-                             "license": PIPELINE_LICENSES[pipeline]}},
+                {"license": {"pipeline": pipeline, "license": PIPELINE_LICENSES[pipeline]}},
             )
-        params.update(pipeline=pipeline, tile=tile, tile_size=tile_size,
-                      cpu_offload=cpu_offload, force=force)
+        params.update(
+            pipeline=pipeline, tile=tile, tile_size=tile_size, cpu_offload=cpu_offload, force=force
+        )
         if max_resolution is not None:
             params["max_resolution"] = max_resolution
         if strength is not None:
             params["strength"] = strength
-        for key in ("vendor", "seed", "humanize", "unsharp",
-                    "controlnet_conditioning_scale", "tile_overlap",
-                    "adaptive_polish", "text_manifest", "fidelity_anchor"):
+        for key in (
+            "vendor",
+            "seed",
+            "humanize",
+            "unsharp",
+            "controlnet_conditioning_scale",
+            "tile_overlap",
+            "adaptive_polish",
+            "text_manifest",
+            "fidelity_anchor",
+        ):
             if key in tuning:
                 params[key] = tuning[key]
         if operation == "watermark.all":
             params["backend"] = visible_backend or tuning.get("backend", "auto")
             params["sensitivity"] = tuning.get("sensitivity", "auto")
-        budget_preflight(digest, size, pipeline, approval=budget_approval,
-                         memory_mb=memory_mb, tile=tile, cpu_offload=cpu_offload)
+        budget_preflight(
+            digest,
+            size,
+            pipeline,
+            approval=budget_approval,
+            memory_mb=memory_mb,
+            tile=tile,
+            cpu_offload=cpu_offload,
+        )
     if operation == "watermark.visible":
         if visible_backend is not None:
             params["backend"] = visible_backend
@@ -390,68 +427,68 @@ def run_operation(
             if key in tuning:
                 params[key] = tuning[key]
     exclusive = operation in {
-        "watermark.visible", "watermark.invisible", "watermark.all",
-        "watermark.video.visible", "watermark.video.all", "watermark.video.invisible",
+        "watermark.visible",
+        "watermark.invisible",
+        "watermark.all",
+        "watermark.video.visible",
+        "watermark.video.all",
+        "watermark.video.invisible",
     }
     if exclusive and not _LOCAL_RUN_LOCK.acquire(blocking=False):
         raise WatermarkError("conflict", "another local watermark run is active")
     try:
         with tempfile.TemporaryDirectory(prefix="imagen-watermark-") as directory:
             source = Path(directory) / ("input" + extension)
-            source.write_bytes(data)
-            output = (
-                Path(directory) / ("output" + extension)
-                if not read_only else None
-            )
+            source.write_bytes(media.data)
+            output = Path(directory) / ("output" + extension) if not read_only else None
             request: dict[str, Any] = {
-                "operation": operation, "input": str(source), "params": params,
+                "operation": operation,
+                "input": str(source),
+                "params": params,
             }
             if output is not None:
                 request["output"] = str(output)
             response = run(request, timeout=timeout)
             if output is not None and not output.is_file():
-                if operation == "watermark.video.visible" \
-                        and response.get("status") == "no_watermark":
+                if (
+                    operation == "watermark.video.visible"
+                    and response.get("status") == "no_watermark"
+                ):
                     produced = None
                 else:
-                    raise WatermarkError(
-                        "failed", "the worker did not produce an output image"
-                    )
+                    raise WatermarkError("failed", "the worker did not produce an output image")
             else:
                 produced = output.read_bytes() if output is not None else None
     finally:
         if exclusive:
             _LOCAL_RUN_LOCK.release()
     if read_only:
-        return "succeeded", {"report": response.get("report", {}),
-                             "raiw_version": response.get("raiw_version")}
+        return "succeeded", {
+            "report": response.get("report", {}),
+            "raiw_version": response.get("raiw_version"),
+        }
     if produced is None:
         return "succeeded", {
             "status": response.get("status", "no_watermark"),
             "report": response.get("report", {}),
             "raiw_version": response.get("raiw_version"),
         }
-    assert produced is not None
-    assert session_id is not None
-    identity = new_id("art")
-    store.stage(identity, produced, origin_manifest={
-        "kind": "watermark",
-        "operation": operation,
-        "source": artifact,
-        "source_sha256": digest,
-        "pipeline": pipeline,
-        "raiw_version": response.get("raiw_version"),
-        "status": response.get("status"),
-    })
-    store.publish(identity)
-    repositories.insert("artifact_links", {
-        "session_id": session_id,
-        "artifact_id": identity, "role": "output",
-        "created_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-    })
+    saved = watermark_locations.publish(
+        repositories,
+        store,
+        media,
+        session_id,
+        to,
+        produced,
+        {
+            "operation": operation,
+            "pipeline": pipeline,
+            "raiw_version": response.get("raiw_version"),
+            "status": response.get("status"),
+        },
+    )
     return "succeeded", {
-        "artifact": repositories.get("artifacts", identity),
-        "source": artifact,
+        **saved,
         "status": response.get("status"),
         "report": response.get("report", {}),
         "raiw_version": response.get("raiw_version"),
@@ -480,17 +517,23 @@ def batch_directory(
             "approval_required",
             f"pipeline {pipeline} uses {PIPELINE_LICENSES[pipeline]}; "
             "rerun with --accept-license after reviewing it",
-            {"license": {"pipeline": pipeline,
-                         "license": PIPELINE_LICENSES[pipeline]}},
+            {"license": {"pipeline": pipeline, "license": PIPELINE_LICENSES[pipeline]}},
         )
     params = {
-        "mode": mode, "pipeline": pipeline, "backend": backend,
-        "sensitivity": sensitivity, "force": force,
+        "mode": mode,
+        "pipeline": pipeline,
+        "backend": backend,
+        "sensitivity": sensitivity,
+        "force": force,
         **{key: value for key, value in (options or {}).items() if value is not None},
     }
     response = run(
-        {"operation": "watermark.batch", "directory": str(source),
-         "output_directory": str(target), "params": params},
+        {
+            "operation": "watermark.batch",
+            "directory": str(source),
+            "output_directory": str(target),
+            "params": params,
+        },
         timeout=timeout,
     )
     report = response.get("report", {})
@@ -511,11 +554,17 @@ def video_batch_directory(
     source, target = _batch_paths(directory, to)
     if mode not in {"all", "visible", "metadata"}:
         raise ValueError("unknown video batch mode: " + mode)
-    params = {"mode": mode, **{key: value for key, value in
-                               (options or {}).items() if value is not None}}
+    params = {
+        "mode": mode,
+        **{key: value for key, value in (options or {}).items() if value is not None},
+    }
     response = run(
-        {"operation": "watermark.video.batch", "directory": str(source),
-         "output_directory": str(target), "params": params},
+        {
+            "operation": "watermark.video.batch",
+            "directory": str(source),
+            "output_directory": str(target),
+            "params": params,
+        },
         timeout=timeout,
     )
     report = response.get("report", {})
@@ -528,8 +577,7 @@ def _batch_paths(directory: str | Path, to: str | Path | None) -> tuple[Path, Pa
     source = Path(directory).expanduser()
     if not source.is_dir():
         raise FileNotFoundError(str(source))
-    target = (Path(to).expanduser() if to is not None
-              else source.parent / (source.name + "_clean"))
+    target = Path(to).expanduser() if to is not None else source.parent / (source.name + "_clean")
     if target == source or source in target.parents:
         raise ValueError("the output directory must be outside the source directory")
     if target.exists() and not target.is_dir():
@@ -564,15 +612,23 @@ def _provision(target: Path, package: str, *, accept: bool, extras: str) -> dict
             python = target / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
             subprocess.run(
                 [uv, "pip", "install", "--python", str(python), imagen_spec, package],
-                check=True, capture_output=True, timeout=3600,
+                check=True,
+                capture_output=True,
+                timeout=3600,
             )
         else:
-            subprocess.run([sys.executable, "-m", "venv", str(target)],
-                           check=True, capture_output=True, timeout=600)
+            subprocess.run(
+                [sys.executable, "-m", "venv", str(target)],
+                check=True,
+                capture_output=True,
+                timeout=600,
+            )
             python = target / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
             subprocess.run(
                 [str(python), "-m", "pip", "install", imagen_spec, package],
-                check=True, capture_output=True, timeout=3600,
+                check=True,
+                capture_output=True,
+                timeout=3600,
             )
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
         raise WatermarkError(
@@ -589,7 +645,8 @@ def _provision(target: Path, package: str, *, accept: bool, extras: str) -> dict
         plan["environment"] = str(target)
         plan["hint"] = f"set IMAGEN_RAIW_PYTHON={python}"
     plan.update(
-        installed=True, python=str(python),
+        installed=True,
+        python=str(python),
         raiw_version=probe.get("raiw_version"),
         capabilities=probe.get("capabilities", {}),
     )
@@ -601,18 +658,19 @@ def setup(accept: bool = False, extras: str | None = None) -> dict[str, Any]:
     selected = _extras(extras)
     return _provision(
         environment_root() / f"raiw-{KNOWN_GOOD}",
-        _package(selected, SUPPORTED_RANGE), accept=accept, extras=selected,
+        _package(selected, SUPPORTED_RANGE),
+        accept=accept,
+        extras=selected,
     )
 
 
-def update(accept: bool = False, to: str | None = None,
-           extras: str | None = None) -> dict[str, Any]:
+def update(
+    accept: bool = False, to: str | None = None, extras: str | None = None
+) -> dict[str, Any]:
     """Install a new raiw environment and switch only after its probe passes."""
     if to is not None and not any(char.isdigit() for char in to):
         raise ValueError("--to must be a version such as 0.53.1")
     selected = _extras(extras)
-    package = (_package(selected, f"=={to}") if to
-               else _package(selected, SUPPORTED_RANGE))
+    package = _package(selected, f"=={to}") if to else _package(selected, SUPPORTED_RANGE)
     name = to or f"next-{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}"
-    return _provision(environment_root() / f"raiw-{name}", package, accept=accept,
-                      extras=selected)
+    return _provision(environment_root() / f"raiw-{name}", package, accept=accept, extras=selected)

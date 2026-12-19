@@ -34,16 +34,24 @@ _PATTERN_SAMPLES = {
     r"^[a-z][a-z0-9-]{0,31}$": "modal",
     r"^https?://": "https://worker.example",
     r"^env:[A-Za-z_][A-Za-z0-9_]*$": "env:IMAGEN_WORKER_TOKEN",
-    r"^(env:[A-Za-z_][A-Za-z0-9_]*|private:[A-Za-z][A-Za-z0-9_-]{0,127})$":
-        "env:IMAGEN_WORKER_TOKEN",
+    (r"^(env:[A-Za-z_][A-Za-z0-9_]*|private:" r"[A-Za-z][A-Za-z0-9_-]{0,127})$"): (
+        "env:IMAGEN_WORKER_TOKEN"
+    ),
     r"^[A-Za-z_][A-Za-z0-9_]*=.*$": "IMAGEN_WORKER_VERSION=0.1.20",
     r"^[0-9][0-9A-Za-z.+-]{0,31}$": "0.53.1",
     r"^rmt_[0-9a-f]{32}$": "rmt_" + "0" * 32,
     r"^-?\d+,-?\d+,\d+,\d+$": "4,8,16,12",
 }
 _CONSTRAINTS = (
-    "const", "enum", "pattern", "minLength", "maxLength",
-    "minimum", "maximum", "minItems", "maxItems",
+    "const",
+    "enum",
+    "pattern",
+    "minLength",
+    "maxLength",
+    "minimum",
+    "maximum",
+    "minItems",
+    "maxItems",
 )
 
 
@@ -90,8 +98,10 @@ def _apply_conditionals(example: dict[str, Any], schema: dict[str, Any]) -> None
                 example[key] = _sample({**base, **spec}, schema)
         for key in consequence.get("required", []):
             if key not in example:
-                spec = {**(schema.get("properties") or {}).get(key, {}),
-                        **((consequence.get("properties") or {}).get(key, {}))}
+                spec = {
+                    **(schema.get("properties") or {}).get(key, {}),
+                    **((consequence.get("properties") or {}).get(key, {})),
+                }
                 example[key] = _sample(spec, schema)
 
 
@@ -119,16 +129,12 @@ def _sample(spec: dict[str, Any], root: dict[str, Any]) -> Any:
         return [_sample(spec.get("items", {}), root) for _ in range(count)]
     if kind == "object":
         properties = spec.get("properties") or {}
-        example = {
-            key: _sample(properties[key], root) for key in spec.get("required", [])
-        }
+        example = {key: _sample(properties[key], root) for key in spec.get("required", [])}
         _apply_conditionals(example, spec)
         for branch in spec.get("anyOf", []):
             missing = [key for key in branch.get("required", []) if key not in example]
             if missing:
-                example.update(
-                    {key: _sample(properties.get(key, {}), root) for key in missing}
-                )
+                example.update({key: _sample(properties.get(key, {}), root) for key in missing})
                 break
         return example
     if kind == "null":
@@ -139,6 +145,18 @@ def _sample(spec: dict[str, Any], root: dict[str, Any]) -> Any:
 def example_input(name: str) -> dict[str, Any]:
     """A minimal value that validates against the command's advertised input schema."""
     schema = discover(name)["input_schema"]
+    properties = schema["properties"]
+    if {"file", "artifact"} <= properties.keys():
+        # Choose the local source and destination together, not unrelated schema branches.
+        video = name == "video export" or name.startswith("watermark video ")
+        suffix = ".mp4" if video else ".png"
+        local = {key: _sample(properties[key], schema) for key in schema.get("required", [])}
+        local["file"] = "input" + suffix
+        if "to" in properties and "remove" not in properties:
+            local["to"] = "output" + suffix
+        if name == "transform":
+            local["op"] = "invert"
+        return local
     value = _sample(schema, schema)
     if not isinstance(value, dict):
         raise ValueError("command input examples must be objects")
@@ -164,7 +182,8 @@ def _parameter_rows(name: str) -> list[str]:
         spec = raw if isinstance(raw, dict) else {}
         constraints = "; ".join(
             f"{key}={json.dumps(spec[key], ensure_ascii=False)}"
-            for key in _CONSTRAINTS if key in spec
+            for key in _CONSTRAINTS
+            if key in spec
         )
         default = json.dumps(spec["default"], ensure_ascii=False) if "default" in spec else ""
         rows.append(
@@ -194,9 +213,11 @@ def command_help(name: str) -> str:
     for parameter, raw in properties.items():
         spec = raw if isinstance(raw, dict) else {}
         marker = "required" if parameter in required else "optional"
-        default = f", default={json.dumps(spec['default'], ensure_ascii=False)}" if (
-            "default" in spec
-        ) else ""
+        default = (
+            f", default={json.dumps(spec['default'], ensure_ascii=False)}"
+            if ("default" in spec)
+            else ""
+        )
         lines.append(f"  {parameter}: {_type_label(spec)} ({marker}{default})")
     return "\n".join(lines)
 

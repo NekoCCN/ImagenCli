@@ -50,17 +50,13 @@ MODELS: dict[str, dict[str, Any]] = {
         "version": "35f7c78ef6338bf4cb94b41a83407ab44e2de7b436b8feafba547235d366a2bb",
         "parameter_style": "mask",
         "parameters": {
-            "resolution": {"type": "integer", "minimum": 512, "maximum": 2048,
-                           "default": 1024},
-            "mask_blur": {"type": "integer", "minimum": 0, "maximum": 128,
-                          "default": 0},
-            "mask_offset": {"type": "integer", "minimum": -64, "maximum": 64,
-                            "default": 0},
+            "resolution": {"type": "integer", "minimum": 512, "maximum": 2048, "default": 1024},
+            "mask_blur": {"type": "integer", "minimum": 0, "maximum": 128, "default": 0},
+            "mask_offset": {"type": "integer", "minimum": -64, "maximum": 64, "default": 0},
             "refine_fg": {"type": "boolean", "default": False},
         },
         "billing": "per-run",
-        "cost_note": "vendor-priced per run; a 1 MP cutout typically costs "
-                     "a few tenths of a cent",
+        "cost_note": "vendor-priced per run; a 1 MP cutout typically costs a few tenths of a cent",
     },
     "sprited/birefnet": {
         "task": "matting",
@@ -68,17 +64,14 @@ MODELS: dict[str, dict[str, Any]] = {
         "license": "MIT",
         "source": "https://replicate.com/sprited/birefnet",
         "note": "Official variant set; this command always uses variant=general, "
-                "precision=fp32, output_format=cutout",
+        "precision=fp32, output_format=cutout",
         "implemented": True,
         "version": "21f2c4a9159af128ab9b9126401eebe7f8c5310841ed628b74a4c462df00da67",
         "parameter_style": "mask",
         "parameters": {
-            "resolution": {"type": "integer", "minimum": 512, "maximum": 2048,
-                           "default": 1024},
-            "mask_blur": {"type": "integer", "minimum": 0, "maximum": 128,
-                          "default": 0},
-            "mask_offset": {"type": "integer", "minimum": -64, "maximum": 64,
-                            "default": 0},
+            "resolution": {"type": "integer", "minimum": 512, "maximum": 2048, "default": 1024},
+            "mask_blur": {"type": "integer", "minimum": 0, "maximum": 128, "default": 0},
+            "mask_offset": {"type": "integer", "minimum": -64, "maximum": 64, "default": 0},
             "refine_fg": {"type": "boolean", "default": False},
         },
         "billing": "per-run",
@@ -94,8 +87,7 @@ MODELS: dict[str, dict[str, Any]] = {
         "version": "f74986db0355b58403ed20963af156525e2891ea3c2d499bfbfb2a28cd87c5d7",
         "parameter_style": "resolution_label",
         "parameters": {
-            "resolution": {"type": "integer", "minimum": 512, "maximum": 2048,
-                           "default": 1024},
+            "resolution": {"type": "integer", "minimum": 512, "maximum": 2048, "default": 1024},
         },
         "billing": "per-run",
         "cost_note": "vendor-priced per run",
@@ -106,7 +98,7 @@ MODELS: dict[str, dict[str, Any]] = {
         "license": "MIT",
         "source": "https://replicate.com/m-kunz/birefnet_portrait",
         "note": "Portrait-tuned BiRefNet; only the image is sent, the model's own "
-                "defaults decide masks and sizing",
+        "defaults decide masks and sizing",
         "implemented": True,
         "version": "67e9d8d9e625ad68308740f5a0ed2b7dd1b5a94daa6c46eca1d08ea9313f4486",
         "parameter_style": "none",
@@ -143,8 +135,7 @@ def digest(source_sha256: str, model: str, parameters: Mapping[str, Any]) -> str
     payload = {
         "source_sha256": source_sha256,
         "model": model,
-        "parameters": {key: value for key, value in parameters.items()
-                       if value is not None},
+        "parameters": {key: value for key, value in parameters.items() if value is not None},
         "target": REPLICATE_API_HOST,
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
@@ -160,9 +151,11 @@ def translate_parameters(model: str, parameters: Mapping[str, Any]) -> dict[str,
     if style == "resolution_label":
         resolution = given.get("resolution")
         return {} if resolution is None else {"resolution": f"{resolution}x{resolution}"}
-    return {key: given[key] for key in
-            ("resolution", "mask_blur", "mask_offset", "refine_fg")
-            if key in given}
+    return {
+        key: given[key]
+        for key in ("resolution", "mask_blur", "mask_offset", "refine_fg")
+        if key in given
+    }
 
 
 def _png_bytes(image: Image.Image) -> bytes:
@@ -211,55 +204,76 @@ def run(
 
     entry = MODELS.get(model)
     if entry is None:
-        return "validation_error", _failure("validation_error", i18n.t(
-            f"Unknown matting model {model!r}; API models: "
-            f"{', '.join(sorted(MODELS))}",
-            f"未知抠图模型 {model!r}；API 模型可选：{', '.join(sorted(MODELS))}",
-        ))
+        return "validation_error", _failure(
+            "validation_error",
+            i18n.t(
+                f"Unknown matting model {model!r}; API models: {', '.join(sorted(MODELS))}",
+                f"未知抠图模型 {model!r}；API 模型可选：{', '.join(sorted(MODELS))}",
+            ),
+        )
     if not entry["implemented"]:
-        return "unsupported_capability", _failure("unsupported_capability", i18n.t(
-            "Video matting is not implemented; only image cutouts run through the API.",
-            "视频抠图尚未实现；API 路径只处理静态图。",
-        ))
+        return "unsupported_capability", _failure(
+            "unsupported_capability",
+            i18n.t(
+                "Video matting is not implemented; only image cutouts run through the API.",
+                "视频抠图尚未实现；API 路径只处理静态图。",
+            ),
+        )
 
     file_mode = file is not None
     file_path: Path | None = Path(file) if file is not None else None
     if file_mode and artifact is not None:
-        return "validation_error", _failure("validation_error", i18n.t(
-            "Give either an artifact id or --file, not both.",
-            "只能给产物标识或 --file，其一即可。",
-        ))
+        return "validation_error", _failure(
+            "validation_error",
+            i18n.t(
+                "Give either an artifact id or --file, not both.",
+                "只能给产物标识或 --file，其一即可。",
+            ),
+        )
     if file_mode:
         assert file_path is not None
         source_path = file_path
         if not source_path.is_file():
-            return "not_found", _failure("not_found", i18n.t(
-                "The source file was not found.",
-                "源文件不存在。",
-            ))
+            return "not_found", _failure(
+                "not_found",
+                i18n.t(
+                    "The source file was not found.",
+                    "源文件不存在。",
+                ),
+            )
         data = source_path.read_bytes()
         row = None
     else:
         row = repositories.get("artifacts", artifact)
         stored_path = store.get(artifact) if artifact else None
         if row is None or stored_path is None or row["save_state"] != "published":
-            return "validation_error", _failure("validation_error", i18n.t(
-                "The source must be a published artifact.",
-                "源必须是已发布的产物。",
-            ))
+            return "validation_error", _failure(
+                "validation_error",
+                i18n.t(
+                    "The source must be a published artifact.",
+                    "源必须是已发布的产物。",
+                ),
+            )
         artifact_data = stored_path.read_bytes() if _inside_store(stored_path, store) else None
         if artifact_data is None:
-            return "validation_error", _failure("validation_error", i18n.t(
-                "The source path is outside the artifact store.",
-                "源路径不在产物仓库内。",
-            ))
+            return "validation_error", _failure(
+                "validation_error",
+                i18n.t(
+                    "The source path is outside the artifact store.",
+                    "源路径不在产物仓库内。",
+                ),
+            )
+        source_path = stored_path
         data = artifact_data
         source_sha256 = hashlib.sha256(data).hexdigest()
         if source_sha256 != row["sha256"]:
-            return "validation_error", _failure("validation_error", i18n.t(
-                "The source artifact bytes changed.",
-                "源产物字节已变化。",
-            ))
+            return "validation_error", _failure(
+                "validation_error",
+                i18n.t(
+                    "The source artifact bytes changed.",
+                    "源产物字节已变化。",
+                ),
+            )
     source_sha256 = hashlib.sha256(data).hexdigest()
 
     requested: dict[str, Any] = {
@@ -269,23 +283,35 @@ def run(
         "refine_fg": refine_fg,
     }
     session_id: str | None = None
-    if not file_mode:
+    if not file_mode and to is None:
         assert artifact is not None
         try:
             session_id = watermark_service._session(repositories, artifact, session)
         except ValueError as error:
             return "validation_error", _failure("validation_error", str(error))
     elif store_result:
+        if not file_mode:
+            return "validation_error", _failure("validation_error", "Choose --to or --store")
         if repositories is None or store is None:
-            return "validation_error", _failure("validation_error", i18n.t(
-                "--store needs a workspace; file mode has no database to store into.",
-                "--store 需要工作区；文件模式没有可存入的数据库。",
-            ))
+            return "validation_error", _failure(
+                "validation_error",
+                i18n.t(
+                    "--store needs a workspace; file mode has no database to store into.",
+                    "--store 需要工作区；文件模式没有可存入的数据库。",
+                ),
+            )
         if session is None:
-            return "validation_error", _failure("validation_error", i18n.t(
-                "--store needs --session to file the result under.",
-                "--store 需要 --session 指定归档会话。",
-            ))
+            return "validation_error", _failure(
+                "validation_error",
+                i18n.t(
+                    "--store needs --session to file the result under.",
+                    "--store 需要 --session 指定归档会话。",
+                ),
+            )
+
+        from imagen_cli.application.transfer_service import destination_session
+
+        session_id = destination_session(repositories, session)
 
     wanted = digest(source_sha256, model, requested)
     if accept_api != wanted:
@@ -318,31 +344,41 @@ def run(
     try:
         token = resolve_credential(key_ref)
     except (OSError, ValueError) as error:
-        return "unsupported_capability", _failure("unsupported_capability", i18n.t(
-            f"Replicate credentials are unavailable ({error}); set "
-            f"{key_ref.split(':', 1)[-1]} in this shell.",
-            f"Replicate 凭据不可用（{error}）；请在本 shell 设置 "
-            f"{key_ref.split(':', 1)[-1]}。",
-        ))
+        return "unsupported_capability", _failure(
+            "unsupported_capability",
+            i18n.t(
+                f"Replicate credentials are unavailable ({error}); set "
+                f"{key_ref.split(':', 1)[-1]} in this shell.",
+                f"Replicate 凭据不可用（{error}）；请在本 shell 设置 {key_ref.split(':', 1)[-1]}。",
+            ),
+        )
 
     try:
         with Image.open(io.BytesIO(data)) as source_image:
             expected = source_image.size
     except (OSError, ValueError) as error:
-        return "validation_error", _failure("validation_error", i18n.t(
-            f"The source image cannot be decoded: {error}",
-            f"源图片无法解码：{error}",
-        ))
+        return "validation_error", _failure(
+            "validation_error",
+            i18n.t(
+                f"The source image cannot be decoded: {error}",
+                f"源图片无法解码：{error}",
+            ),
+        )
 
     inputs = {"image": replicate.data_uri(data), **translate_parameters(model, requested)}
     started = time.monotonic()
     try:
         prediction = (predictor or replicate.predict)(
-            model, inputs, token=token, version=entry["version"],
-            timeout=timeout, transport=transport,
+            model,
+            inputs,
+            token=token,
+            version=entry["version"],
+            timeout=timeout,
+            transport=transport,
         )
-        payload = (fetch or (lambda url: replicate.download(
-            url, token=token, transport=transport)))(prediction.output[0])
+        payload = (
+            fetch or (lambda url: replicate.download(url, token=token, transport=transport))
+        )(prediction.output[0])
     except replicate.ReplicateError as error:
         return "failed", _failure(error.kind, error.detail)
     latency = round(time.monotonic() - started, 3)
@@ -352,106 +388,97 @@ def run(
             opened.load()
             produced = opened.convert("RGBA")
     except (OSError, ValueError) as error:
-        return "failed", _failure("failed", i18n.t(
-            f"Replicate returned an image that cannot be decoded: {error}",
-            f"Replicate 返回的图片无法解码：{error}",
-        ))
+        return "failed", _failure(
+            "failed",
+            i18n.t(
+                f"Replicate returned an image that cannot be decoded: {error}",
+                f"Replicate 返回的图片无法解码：{error}",
+            ),
+        )
 
     if produced.size != expected:
-        return "failed", _failure("failed", i18n.t(
-            f"Replicate returned {produced.size[0]}x{produced.size[1]} but the "
-            f"source is {expected[0]}x{expected[1]}; nothing was published.",
-            f"Replicate 返回 {produced.size[0]}x{produced.size[1]}，而源为 "
-            f"{expected[0]}x{expected[1]}；未发布任何产物。",
-        ))
-
-    if file_mode:
-        from imagen_cli.application.transfer_service import (
-            default_output_path,
-            write_new_file,
+        return "failed", _failure(
+            "failed",
+            i18n.t(
+                f"Replicate returned {produced.size[0]}x{produced.size[1]} but the "
+                f"source is {expected[0]}x{expected[1]}; nothing was published.",
+                f"Replicate 返回 {produced.size[0]}x{produced.size[1]}，而源为 "
+                f"{expected[0]}x{expected[1]}；未发布任何产物。",
+            ),
         )
 
-        assert file_path is not None
-        destination = Path(to) if to is not None else default_output_path(
-            file_path, _png_bytes(produced),
-        )
+    if file_mode or to is not None:
+        from imagen_cli.application.transfer_service import save_processed
+
         try:
-            written = write_new_file(destination, _png_bytes(produced))
-        except FileExistsError:
-            return "conflict", _failure("conflict", i18n.t(
-                f"Destination already exists: {destination}. "
-                "Choose a new --to path; existing files are never overwritten.",
-                f"目标已存在：{destination}。请换一个 --to 路径；已有文件永不覆盖。",
-            ))
+            written = save_processed(
+                repositories, store, session_id, source_path, to, _png_bytes(produced)
+            )
+        except FileExistsError as exc:
+            destination = str(exc)
+            return "conflict", _failure(
+                "conflict",
+                i18n.t(
+                    f"Destination already exists: {destination}. "
+                    "Choose a new --to path; existing files are never overwritten.",
+                    f"目标已存在：{destination}。请换一个 --to 路径；已有文件永不覆盖。",
+                ),
+            )
         result: dict[str, Any] = {
             "mode": "file",
             "provider": "api",
-            "source": str(file_path.absolute()),
+            "source": artifact or str(source_path.absolute()),
             "source_sha256": source_sha256,
-            "path": written["path"],
-            "bytes": written["bytes"],
-            "sha256": written["sha256"],
-            "stored": False,
+            **written,
             "report": {
                 "model": model,
                 "api_job": prediction.id,
                 "latency_s": latency,
-                "engine": {"backend": "api:replicate", "model": model,
-                           "version": entry["version"]},
+                "engine": {"backend": "api:replicate", "model": model, "version": entry["version"]},
                 "uploads_to": REPLICATE_API_HOST,
                 "verified": False,
             },
         }
-        if store_result:
-            assert session is not None
-            from imagen_cli.application.transfer_service import import_image
-
-            target_session: str = session
-            if repositories.get("sessions", target_session) is None:
-                found = [
-                    row for row in repositories.list("sessions", name=target_session)
-                    if row.get("deleted_at") is None
-                ]
-                matches: list[str] = [str(row["id"]) for row in found]
-                if len(matches) != 1:
-                    raise KeyError(target_session)
-                target_session = matches[0]
-            imported = import_image(repositories, store, target_session, written["path"])
-            result["stored"] = True
-            result["session"] = target_session
-            result["artifact"] = imported["artifact"]
         return "succeeded", result
 
     identity = new_id("art")
-    store.stage(identity, _png_bytes(produced), origin_manifest={
-        "kind": "matting",
-        "operation": "matting.api",
-        "backend": "api:replicate",
-        "model": model,
-        "version": entry["version"],
-        "api_job": prediction.id,
-        "source": artifact,
-        "source_sha256": source_sha256,
-        "parameters": translate_parameters(model, requested),
-        "latency_s": latency,
-        "verified": False,
-    })
+    store.stage(
+        identity,
+        _png_bytes(produced),
+        origin_manifest={
+            "kind": "matting",
+            "operation": "matting.api",
+            "backend": "api:replicate",
+            "model": model,
+            "version": entry["version"],
+            "api_job": prediction.id,
+            "source": artifact,
+            "source_sha256": source_sha256,
+            "parameters": translate_parameters(model, requested),
+            "latency_s": latency,
+            "verified": False,
+        },
+    )
     store.publish(identity)
-    repositories.insert("artifact_links", {
-        "session_id": session_id,
-        "artifact_id": identity,
-        "role": "output",
-        "created_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-    })
+    repositories.insert(
+        "artifact_links",
+        {
+            "session_id": session_id,
+            "artifact_id": identity,
+            "role": "output",
+            "created_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        },
+    )
     return "succeeded", {
         "artifact": repositories.get("artifacts", identity),
+        "stored": True,
+        "session": session_id,
         "source": artifact,
         "report": {
             "model": model,
             "api_job": prediction.id,
             "latency_s": latency,
-            "engine": {"backend": "api:replicate", "model": model,
-                       "version": entry["version"]},
+            "engine": {"backend": "api:replicate", "model": model, "version": entry["version"]},
             "uploads_to": REPLICATE_API_HOST,
             "verified": False,
         },

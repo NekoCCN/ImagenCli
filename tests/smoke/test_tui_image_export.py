@@ -31,6 +31,167 @@ def app(tmp_path):
         )
 
 
+@pytest.mark.parametrize("size", [(80, 24), (100, 30), (140, 40)])
+@pytest.mark.parametrize("language", ["en", "zh-CN"])
+def test_file_first_import(app, tmp_path, monkeypatch, size, language):
+    from pathlib import Path
+
+    from imagen_cli.cli.tui.app import FilePickerScreen
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    source = tmp_path / "outside.png"
+    target = tmp_path / "outside.jpg"
+    Image.new("RGB", (24, 16), "red").save(source)
+    original = source.read_bytes()
+
+    async def run():
+        async with app.run_test(size=size) as pilot:
+            await pilot.press("i")
+            await until(pilot, lambda: isinstance(app.screen, FilePickerScreen))
+            picker = app.screen
+            picker.table.move_cursor(row=picker.entries().index(source))
+            await pilot.press("enter")
+            await until(pilot, lambda: bool(app.screen.query("#more-convert")))
+            await pilot.wait_for_scheduled_animations()
+            assert await pilot.click("#more-convert")
+            await until(pilot, lambda: bool(app.screen.query("#location-local")))
+            assert app.screen.query_one("#location-library", Button).disabled
+            await until(pilot, lambda: app.screen.query_one("#location-local").region.height == 1)
+            await pilot.press("enter")
+            await until(pilot, lambda: bool(app.screen.query("#image-export")))
+            assert app.screen.field_value("source") == "file"
+            assert app.screen.field_value("file") == str(source)
+            app.screen.query_one("#to", Input).value = str(target)
+            await pilot.press("ctrl+enter")
+            await until(pilot, lambda: isinstance(app.screen, ResultScreen))
+            assert app.screen.status == "succeeded"
+            with Image.open(target) as result:
+                assert result.format == "JPEG" and result.size == (24, 16)
+            assert source.read_bytes() == original
+            assert not app._session_rows()
+            assert not app.deps.repositories.list("artifacts")
+
+    token = i18n.set_language(language)
+    try:
+        asyncio.run(run())
+    finally:
+        i18n.reset_language(token)
+
+
+@pytest.mark.parametrize("library_input", [False, True])
+@pytest.mark.parametrize("library_output", [False, True])
+def test_export_locations(app, tmp_path, library_input, library_output):
+    local, stored, target = (tmp_path / name for name in ("local.png", "stored.png", "out.png"))
+    Image.new("RGB", (18, 12), "red").save(local)
+    Image.new("RGB", (30, 20), "green").save(stored)
+    session = "ses_" + "1" * 32
+    app.deps.repositories.insert(
+        "sessions",
+        {
+            "id": session,
+            "name": "media",
+            "version": 1,
+            "created_at": "2026-10-24T00:00:00Z",
+        },
+    )
+    assert app.deps.import_image(session, str(stored))[0] == "succeeded"
+
+    async def run():
+        async with app.run_test(size=(80, 24)) as pilot:
+            await until(pilot, lambda: app.current == session)
+            app.action_image_export()
+            for library in (library_input, library_output):
+                await pilot.wait_for_scheduled_animations()
+                assert not app.screen.query_one("#location-library", Button).disabled
+                if library:
+                    await pilot.press("right", "enter")
+                else:
+                    assert await pilot.click("#location-local")
+            await until(pilot, lambda: bool(app.screen.query("#image-export")))
+            form = app.screen
+            if library_input:
+                assert form.field_value("artifact") == app._current_artifact()[0]
+            else:
+                form.query_one("#file", Input).value = str(local)
+            if library_output:
+                assert not form.query("#to")
+                form.query_one("#format", Select).value = "png"
+            else:
+                form.query_one("#to", Input).value = str(target)
+            form.query_one("#resize", Select).value = "percent"
+            form.query_one("#percent", Input).value = "50"
+            await pilot.press("ctrl+enter")
+            await until(pilot, lambda: isinstance(app.screen, ResultScreen))
+            assert app.screen.status == "succeeded", app.screen.data
+            assert app.screen.data["stored"] is library_output
+            assert len(app._load_artifacts(session)) == 1 + int(library_output)
+            if library_output:
+                assert not target.exists()
+                result = app.deps.store.get(app.screen.data["artifact"]["id"])
+            else:
+                result = target
+            with Image.open(result) as image:
+                assert image.size == ((15, 10) if library_input else (9, 6))
+            assert not (tmp_path / "local.imagen.png").exists()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "library_input,library_output", [(False, False), (False, True), (True, False)]
+)
+def test_transform_studio_locations(app, tmp_path, library_input, library_output):
+    from imagen_cli.cli.tui.app import FilePickerScreen, TransformScreen
+
+    source = tmp_path / "source.png"
+    target = tmp_path / "result.png"
+    Image.new("RGB", (48, 32), "blue").save(source)
+    session = "ses_" + "2" * 32
+    if library_input or library_output:
+        app.deps.repositories.insert(
+            "sessions",
+            {
+                "id": session,
+                "name": "studio",
+                "version": 1,
+                "created_at": "2026-10-24T00:00:00Z",
+            },
+        )
+    if library_input:
+        assert app.deps.import_image(session, str(source))[0] == "succeeded"
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            await pilot.press("t", "2" if library_input else "1")
+            if not library_input:
+                await until(pilot, lambda: isinstance(app.screen, FilePickerScreen))
+                await app.screen.dismiss(source)
+            await until(pilot, lambda: bool(app.screen.query("#location-options")))
+            await pilot.press("2" if library_output else "1")
+            if not library_output:
+                await until(pilot, lambda: isinstance(app.screen, FilePickerScreen))
+                await app.screen.dismiss(target)
+            await until(pilot, lambda: isinstance(app.screen, TransformScreen))
+            studio = app.screen
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            assert app.screen is not studio, str(studio.status.render())
+            assert len(app._load_artifacts(session)) == int(library_input) + int(library_output)
+            assert not (tmp_path / "source.imagen.png").exists()
+            result = app._load_artifacts(session)[0]["path"] if library_output else target
+            with Image.open(result) as image:
+                assert image.size == (48, 32)
+
+    asyncio.run(run())
+
+
+async def choose_local(app, pilot):
+    for output in (False, True):
+        await until(pilot, lambda output=output: getattr(app.screen, "output", None) is output)
+        await pilot.press("1")
+    await until(pilot, lambda: bool(app.screen.query("#file")))
+
+
 async def submit(app, pilot):
     form = app.screen
     await pilot.click("#submit")
@@ -51,12 +212,14 @@ def test_more_export_interaction_and_layout(app, size, language):
             button = app.screen.query_one("#more-image_export", Button)
             assert i18n.t("Export image", "导出图片") in str(button.label)
             assert await pilot.click(button, offset=(3, 0))
+            await choose_local(app, pilot)
             await until(pilot, lambda: bool(app.screen.query("#source")))
             form = app.screen
             await until(pilot, lambda: form.focused is form.query_one("#source"))
             assert form.focused is form.query_one("#source")
             assert i18n.t("Source", "来源") in str(form.query_one("#label-source", Static).render())
-            assert {name for name, _, _ in form.fields} == set(
+            assert form.routed and not form.library
+            assert {name for name, _, _ in form.fields} | {"store", "session"} == set(
                 discover("image export")["input_schema"]["properties"]
             )
             await pilot.press("enter", "down", "enter")
@@ -105,6 +268,7 @@ def test_palette_export_file_with_inferred_format(app, tmp_path):
             app.screen.query_one("#palette-filter", Input).value = "image export"
             await pilot.pause()
             await pilot.press("enter")
+            await choose_local(app, pilot)
             await until(pilot, lambda: bool(app.screen.query("#file")))
             form = app.screen
             form.query_one("#file", Input).value = str(source)
@@ -255,6 +419,7 @@ def test_frame_mask_opacity_and_hidden_timing(app, animation, tmp_path):
     async def run():
         async with app.run_test(size=(80, 24)) as pilot:
             app.action_image_export()
+            await choose_local(app, pilot)
             await pilot.pause()
             form = app.screen
             assert form.query("#animated") and form.query("#alpha")
@@ -286,6 +451,7 @@ def test_animated_export_and_size_limits(app, animation, tmp_path):
     async def run():
         async with app.run_test(size=(80, 24)) as pilot:
             app.action_image_export()
+            await choose_local(app, pilot)
             await pilot.pause()
             form = app.screen
             assert form.query("#max_percent")
@@ -329,13 +495,17 @@ def test_video_more_fields_and_validation(app, size, language):
             await pilot.wait_for_scheduled_animations()
             assert app.screen.query("#more-video_export")
             assert await pilot.click("#more-video_export", offset=(3, 0))
+            await choose_local(app, pilot)
             await until(pilot, lambda: bool(app.screen.query("#video-export")))
             form = app.screen
             await until(pilot, lambda: form.focused is form.query_one("#file"))
             assert form.focused is form.query_one("#file")
             assert i18n.t("Export video", "导出视频") in form.heading
             for key in discover("video export")["input_schema"]["properties"]:
-                assert form.query_one("#" + key)
+                if key in {"store", "session", "artifact"}:
+                    assert form.routed and not form.library and not form.query("#" + key)
+                else:
+                    assert form.query_one("#" + key)
             await pilot.press("enter")
             assert form.focused is form.query_one("#to")
             form.query_one("#file", Input).value = "clip.mp4"
@@ -374,6 +544,7 @@ def test_video_conflict_keeps_file_and_explains_error(app, animation, tmp_path, 
     async def run():
         async with app.run_test(size=(80, 24)) as pilot:
             app.action_video_export()
+            await choose_local(app, pilot)
             await pilot.pause()
             app.screen.query_one("#file", Input).value = str(animation)
             app.screen.query_one("#to", Input).value = str(target)
@@ -401,6 +572,7 @@ def test_video_palette_real_export(app, animation, tmp_path):
             app.screen.query_one("#palette-filter", Input).value = "video export"
             await pilot.pause()
             await pilot.press("enter")
+            await choose_local(app, pilot)
             assert app.screen.query("#video-export")
             form = app.screen
             form.query_one("#file", Input).value = str(animation)

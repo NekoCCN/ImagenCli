@@ -355,7 +355,7 @@ _KEYBAR_KEYS: list[tuple[str, tuple[str, str]]] = [
     ("q", ("Quit", "退出")),
 ]
 _KEYBAR_TAIL = [(":", ("Commands", "命令")), ("?", ("Help", "帮助"))]
-_KEYBAR_EMPTY_WORKSPACE = {"u", "n", "v", "s", "c", "l", "q"}
+_KEYBAR_EMPTY_WORKSPACE = {"i", "t", "u", "n", "v", "s", "c", "l", "q"}
 
 
 def _ellipsize(value: str, width: int) -> str:
@@ -460,8 +460,80 @@ class ConfirmScreen(Modal[bool]):
         self.dismiss(False)
 
 
-class ImportDestinationScreen(ConfirmScreen):
-    """No opens the external file. Escape cancels the picker workflow."""
+class LocationScreen(Modal[bool | None]):
+    """False means local, True means current library, None cancels."""
+
+    BINDINGS = [
+        Binding("escape", "cancel", "", show=False),
+        Binding("left", "local", "", show=False),
+        Binding("right", "library", "", show=False),
+        Binding("1", "choose_local", "", show=False),
+        Binding("2", "choose_library", "", show=False),
+    ]
+
+    def __init__(
+        self, heading: str, *, output: bool, unavailable: str = "", importing: bool = False
+    ) -> None:
+        super().__init__()
+        self.heading = heading
+        self.output = output
+        self.unavailable = unavailable
+        self.importing = importing
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="panel", id="location"):
+            yield Static(Text(self.heading), classes="panel-title")
+            with Horizontal(id="location-options"):
+                yield Button(t("1   Local", "1   本机"), id="location-local")
+                yield Button(
+                    t("2   Library", "2   库"),
+                    id="location-library",
+                    disabled=bool(self.unavailable),
+                )
+            with Horizontal(id="location-notes"):
+                yield Static(
+                    t("Save a new file", "另存为新文件")
+                    if self.output
+                    else t("Process without importing", "直接处理，不入库")
+                    if self.importing
+                    else t("Use a local file", "读取本地文件")
+                )
+                yield Static(
+                    self.unavailable
+                    or (
+                        t("Add to current session", "存入当前会话")
+                        if self.output or self.importing
+                        else t("From current session", "读取当前会话产物")
+                    )
+                )
+            yield Static(
+                t(
+                    "← →  Choose    Enter  Confirm    Esc  Cancel",
+                    "← →  选择    Enter  确认    Esc  取消",
+                ),
+                classes="panel-hint",
+            )
+
+    def on_mount(self) -> None:
+        self.action_local()
+
+    def action_local(self) -> None:
+        self.query_one("#location-local", Button).focus()
+
+    def action_library(self) -> None:
+        if not self.unavailable:
+            self.query_one("#location-library", Button).focus()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.dismiss(event.button.id == "location-library")
+
+    def action_choose_local(self) -> None:
+        self.dismiss(False)
+
+    def action_choose_library(self) -> None:
+        if not self.unavailable:
+            self.dismiss(True)
 
     def action_cancel(self) -> None:
         self.dismiss(None)
@@ -551,7 +623,40 @@ class FormScreen(Modal[dict[str, str] | None]):
         self.dismiss(None)
 
 
-_IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"})
+_IMAGE_SUFFIXES = frozenset(
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".gif",
+        ".bmp",
+        ".tif",
+        ".tiff",
+        ".avif",
+        ".apng",
+        ".tga",
+        ".qoi",
+        ".jp2",
+        ".ppm",
+        ".pcx",
+        ".ico",
+    }
+)
+_VIDEO_SUFFIXES = frozenset(
+    {
+        ".mp4",
+        ".m4v",
+        ".mov",
+        ".mkv",
+        ".webm",
+        ".avi",
+        ".mpeg",
+        ".mpg",
+        ".ts",
+        ".3gp",
+    }
+)
 
 
 class FilePickerScreen(Modal[Path | None]):
@@ -563,10 +668,17 @@ class FilePickerScreen(Modal[Path | None]):
     ]
 
     def __init__(
-        self, *, start: Path, mode: str = "open", filename: str = "", title: str | None = None
+        self,
+        *,
+        start: Path,
+        mode: str = "open",
+        filename: str = "",
+        title: str | None = None,
+        suffixes: frozenset[str] = _IMAGE_SUFFIXES | _VIDEO_SUFFIXES,
     ) -> None:
         super().__init__()
         self.mode = mode
+        self.suffixes = suffixes
         self.heading = title or (
             t("Import image or video", "导入图片或视频")
             if mode == "open"
@@ -651,7 +763,7 @@ class FilePickerScreen(Modal[Path | None]):
                 (
                     child
                     for child in children
-                    if child.is_file() and child.suffix.casefold() in _IMAGE_SUFFIXES
+                    if child.is_file() and child.suffix.casefold() in self.suffixes
                 ),
                 key=lambda child: child.name.casefold(),
             )
@@ -666,8 +778,8 @@ class FilePickerScreen(Modal[Path | None]):
             self.table.add_row(item.name + ("/" if item.is_dir() else ""), key=str(item))
         self.status.update(
             t(
-                f"{len(images)} images · {len(folders)} folders",
-                f"{len(images)} 张图片 · {len(folders)} 个目录",
+                f"{len(images)} files · {len(folders)} folders",
+                f"{len(images)} 个文件 · {len(folders)} 个目录",
             )
         )
         if self.table.row_count:
@@ -1116,12 +1228,21 @@ class TransformScreen(Modal[bool]):
         Binding("escape", "cancel", "取消"),
     ]
 
-    def __init__(self, deps: Deps, artifact: str, session: str, path: Path) -> None:
+    def __init__(
+        self,
+        deps: Deps,
+        artifact: str | None,
+        session: str | None,
+        path: Path,
+        *,
+        destination: Path | None = None,
+    ) -> None:
         super().__init__()
         self.deps = deps
         self.artifact = artifact
         self.session = session
         self.path = path
+        self.destination = destination
         self.running = False
         self.cancelled = Event()
         from imagen_cli.application.operator_catalog import browse_entries
@@ -1490,7 +1611,15 @@ class TransformScreen(Modal[bool]):
         if self.deps.execute is None:
             self.status.update(t("CLI execution is unavailable", "CLI 执行器不可用"))
             return
-        args: dict[str, Any] = {"artifact": self.artifact, "model": model}
+        args: dict[str, Any] = {"model": model}
+        if self.artifact is None:
+            args["file"] = str(self.path)
+        else:
+            args["artifact"] = self.artifact
+        if self.destination:
+            args["to"] = str(self.destination)
+        elif self.session:
+            args.update(store=True, session=self.session)
         if approval:
             args["accept_api"] = approval
 
@@ -1521,7 +1650,9 @@ class TransformScreen(Modal[bool]):
             self.app.push_screen(ConfirmScreen(str(detail)), decided)
             return
         if status == "succeeded":
-            self.dismiss(True)
+            self.dismiss(self.destination is None)
+            if self.destination:
+                self.app.push_screen(ResultScreen("matting run", status, result))
         else:
             self.status.update(error_message(data_error(result)) or status)
 
@@ -1551,11 +1682,13 @@ class TransformScreen(Modal[bool]):
             self.status.update(_sanitize(error))
             return
         assert self.deps.transform is not None
-        if self.deps.transform == self.deps._transform:
+        if self.deps.transform == self.deps._transform or self.destination or not self.artifact:
             self.running = True
             self.cancelled.clear()
             self.status.update(
-                t(
+                t("Processing · Esc cancels · saving locally", "处理中 · Esc 取消 · 保存到本机")
+                if self.destination
+                else t(
                     "Processing · Esc cancels; a new artifact is saved on success",
                     "处理中 · Esc 取消，成功后保存新产物",
                 )
@@ -1591,7 +1724,7 @@ class TransformScreen(Modal[bool]):
             # Only file computation leaves the UI thread; SQLite publication stays here.
             steps = postprocess_service.validate(pipeline)
             loop = asyncio.get_running_loop()
-            if self.deps.workspace_root is not None:
+            if self.deps.workspace_root is not None and self.artifact and not self.destination:
                 from imagen_cli.application import local_processing
 
                 job = local_processing.submit(
@@ -1646,6 +1779,31 @@ class TransformScreen(Modal[bool]):
                 self.status.update(
                     t("Processing canceled; no artifact saved", "处理已取消，未保存产物")
                 )
+                return
+            if self.destination is not None:
+                from imagen_cli.application.transfer_service import write_new_file
+
+                written = await asyncio.to_thread(write_new_file, self.destination, data)
+                self.dismiss(False)
+                self.app.push_screen(
+                    ResultScreen(
+                        "transform",
+                        "succeeded",
+                        {
+                            **written,
+                            "mode": "file",
+                            "stored": False,
+                        },
+                    )
+                )
+                return
+            if self.artifact is None:
+                from imagen_cli.application.transfer_service import import_bytes
+
+                if not self.session:
+                    raise ValueError(t("Open a session first", "请先打开会话"))
+                import_bytes(self.deps.repositories, self.deps.store, self.session, data)
+                self.dismiss(True)
                 return
             result = postprocess_service.publish_result(
                 self.deps.repositories,
@@ -2264,7 +2422,9 @@ class ProvidersScreen(Modal[bool]):
             action()
 
     def _save_profile(
-        self, values: dict[str, str] | None, original: dict[str, Any] | None = None,
+        self,
+        values: dict[str, str] | None,
+        original: dict[str, Any] | None = None,
     ) -> None:
         if not values or self.deps.profile_set is None:
             return
@@ -2278,8 +2438,10 @@ class ProvidersScreen(Modal[bool]):
                     if current is not None or revision != 1:
                         raise ValueError("conflict")
                 elif (
-                    identity != original["id"] or revision != original["revision"]
-                    or not current or current["revision"] != revision
+                    identity != original["id"]
+                    or revision != original["revision"]
+                    or not current
+                    or current["revision"] != revision
                 ):
                     raise ValueError("conflict")
                 parameters = self._with_secret(values)
@@ -2288,8 +2450,10 @@ class ProvidersScreen(Modal[bool]):
             self.status.update(_sanitize(error))
             return
         saved = data.get("profile", {})
-        detail = _sanitize(saved.get("id", "")) if original is None else (
-            f"revision {saved.get('revision', '')}"
+        detail = (
+            _sanitize(saved.get("id", ""))
+            if original is None
+            else (f"revision {saved.get('revision', '')}")
         )
         self.status.update(f"{status}: {detail}")
         self.refresh_rows()
@@ -3496,13 +3660,14 @@ class ActionsScreen(Modal[str | None]):
         Binding("down", "next", "", show=False, priority=True),
     ]
 
-    def __init__(self, choices: list[tuple[str, str, bool]]) -> None:
+    def __init__(self, choices: list[tuple[str, str, bool]], *, heading: str = "") -> None:
         super().__init__()
         self.choices = choices
+        self.heading = heading
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="panel", id="more"):
-            yield Static(t("More actions", "更多操作"), classes="panel-title")
+        with Vertical(classes="panel file-actions" if self.heading else "panel", id="more"):
+            yield Static(Text(self.heading or t("More actions", "更多操作")), classes="panel-title")
             with VerticalScroll(id="more-actions"):
                 for action, label, disabled in self.choices:
                     yield Button(label, id=f"more-{action}", disabled=disabled)
@@ -3595,6 +3760,8 @@ class WorkbenchApp(App[None]):
     .narrow-actions #action-transform, .narrow-actions #action-open { display: none; }
     #more, #cache { height: 85%; }
     #more { max-width: 64; }
+    #more.file-actions { height: auto; max-width: 52; }
+    #more.file-actions #more-actions { height: auto; margin-bottom: 1; }
     #more-actions, #cache DataTable { height: 1fr; }
     #image-export, #video-export { height: 90%; max-height: 26; }
     #export-fields { height: 1fr; }
@@ -3609,6 +3776,12 @@ class WorkbenchApp(App[None]):
         width: 80%; max-width: 96; height: auto; max-height: 94%; overflow-y: auto;
     }
     .panel-title { color: $ink; text-style: bold; padding-bottom: 1; }
+    #location { max-width: 62; }
+    #location-options, #location-notes { height: auto; }
+    #location-options Button, #location-notes Static { width: 1fr; margin: 0 1; }
+    #location-options Button { content-align: center middle; }
+    #location-notes Static { text-align: center; color: $ink-soft; }
+    #location .panel-hint { margin-top: 1; text-align: center; }
     #skills { width: 94%; height: 94%; max-height: 31; padding: 0 1; }
     #skills > .panel-title { height: 1; padding: 0; }
     #skills-scope-row { height: 1; }
@@ -3848,7 +4021,7 @@ class WorkbenchApp(App[None]):
         keys = _KEYBAR_KEYS
         if self.current is None:
             keys = [entry for entry in keys if entry[0] in _KEYBAR_EMPTY_WORKSPACE]
-            keys.sort(key=lambda entry: entry[0] != "u")
+            keys.sort(key=lambda entry: {"i": 0, "t": 1, "u": 2}.get(entry[0], 3))
         return [(key, t(*labels)) for key, labels in [*keys, *_KEYBAR_TAIL]]
 
     def _render_keybar(self) -> None:
@@ -3984,8 +4157,8 @@ class WorkbenchApp(App[None]):
             self.preview.update(
                 Text(
                     t(
-                        "No sessions yet\n\nPress n to create one, then v to pick the endpoint",
-                        "尚无会话\n\n按 n 新建，v 选择端点与模型",
+                        "i  Process a file\n\nn  New session  ·  v  Providers",
+                        "i  直接处理本机文件\n\nn  新建会话  ·  v  选择端点与模型",
                     ),
                     justify="center",
                 )
@@ -4025,7 +4198,7 @@ class WorkbenchApp(App[None]):
         self.show_detail()
 
     def _sync_actions(self) -> None:
-        for identity in ("edit", "transform", "open", "save"):
+        for identity in ("edit", "open", "save"):
             self.query_one(f"#action-{identity}", Button).disabled = not self.film_items
         self.query_one("#action-model-process", Button).disabled = (
             not self.film_items and self.deps.execute is None
@@ -4308,7 +4481,7 @@ class WorkbenchApp(App[None]):
                 "",
                 self.deps.execute is None,
             ),
-            ("transform", t("Transform", "变换"), "t", no_image),
+            ("transform", t("Transform", "变换"), "t", False),
             (
                 "image_export",
                 t("Export image / batch", "导出图片 / 批量"),
@@ -4351,14 +4524,99 @@ class WorkbenchApp(App[None]):
         self.push_screen(SkillsScreen(self.deps), lambda _done: None)
 
     def action_image_export(self) -> None:
-        self._open_command("image export")
+        self._choose_input("image export")
 
     def action_video_export(self) -> None:
-        self._open_command("video export")
+        self._choose_input("video export")
+
+    def _choose_input(self, command: str) -> None:
+        session = self.current
+        video = command == "video export" or command.startswith("watermark video ")
+        items = [
+            item
+            for item in self._load_artifacts(session)
+            if str(item.get("media_type", "")).startswith("video/") == video
+        ]
+        current = self._current_artifact()
+        selected = next((item for item in items if current and item["id"] == current[0]), None)
+
+        def chosen(library: bool | None) -> None:
+            if library is None:
+                return
+            source = {"artifact": str((selected or items[-1])["id"])} if library else {"file": ""}
+            if command == "compare":
+                self._open_command_form(command, source, routed=True)
+                return
+            if command in {"watermark metadata", "watermark video metadata"}:
+
+                def metadata(action: str | None) -> None:
+                    if action == "inspect":
+                        self._open_command_form(command, {**source, "remove": "false"}, routed=True)
+                    elif action == "remove":
+                        self._choose_output(command, {**source, "remove": "true"}, session)
+
+                self.push_screen(
+                    ActionsScreen(
+                        [
+                            ("inspect", t("Inspect only", "只读检查"), False),
+                            ("remove", t("Remove from a copy", "从副本移除"), False),
+                        ],
+                        heading=t("Metadata", "元数据"),
+                    ),
+                    metadata,
+                )
+                return
+            if command in {"watermark identify", "watermark classify", "watermark video identify"}:
+                self._open_command_form(command, source, routed=True)
+                return
+            self._choose_output(command, source, session)
+
+        self.push_screen(
+            LocationScreen(
+                t("Choose input", "选择输入来源"),
+                output=False,
+                unavailable="" if items else t("No matching media", "暂无匹配的产物"),
+            ),
+            chosen,
+        )
+
+    def _choose_output(self, command: str, source: dict[str, str], session: str | None) -> None:
+        def chosen(library: bool | None) -> None:
+            if library is None:
+                return
+            initial = dict(source)
+            if library and session:
+                initial.update(store="true", session=session)
+            self._open_command_form(command, initial, routed=True)
+
+        self.push_screen(
+            LocationScreen(
+                t("Save result to", "选择输出位置"),
+                output=True,
+                unavailable="" if session else t("Open a session first", "请先打开会话"),
+            ),
+            chosen,
+        )
 
     def action_commands(self) -> None:
         def chosen(command: str | None) -> None:
-            if command is not None:
+            if (
+                command
+                and command.startswith("watermark ")
+                and "artifact" in discover(command)["input_schema"]["properties"]
+            ):
+                self._choose_input(command)
+            elif command in {
+                "image export",
+                "video export",
+                "transform",
+                "superres run",
+                "matting run",
+                "sheet",
+                "compare",
+            }:
+                self._choose_input(command)
+            elif command is not None:
                 self._open_command(command)
 
         self.push_screen(CommandPaletteScreen(), chosen)
@@ -4388,8 +4646,45 @@ class WorkbenchApp(App[None]):
             return
         self._open_command_form(command)
 
-    def _open_command_form(self, command: str, initial: dict[str, str] | None = None) -> None:
+    def _open_command_form(
+        self, command: str, initial: dict[str, str] | None = None, *, routed: bool = False
+    ) -> None:
         fields, optional = command_fields(command)
+        if command in _MEDIA_EXPORTS:
+            fields = [field for field in fields if field[0] not in {"session", "store"}]
+        fixed: dict[str, str] = {}
+        if routed and initial:
+            if initial.get("store"):
+                fixed = {"store": "true", "session": initial["session"]}
+            omit = {"store", "session"}
+            if "remove" in initial:
+                omit.add("remove")
+                if initial["remove"] == "true":
+                    fixed["remove"] = "true"
+                else:
+                    omit.add("to")
+            if "store" in fixed:
+                omit.add("to")
+            if command not in _MEDIA_EXPORTS:
+                omit.add("artifact" if "file" in initial else "file")
+                optional.discard("file" if "file" in initial else "artifact")
+                if "file" in initial or (
+                    "store" not in fixed
+                    and "to" not in omit
+                    and any(k == "to" for k, _, _ in fields)
+                ):
+                    omit.update({"remote", "remote_gpu", "accept_remote", "max_seconds"})
+                if command == "compare":
+                    omit.update(
+                        ("first", "second") if "file" in initial else ("file", "second_file")
+                    )
+                    optional.difference_update({"first", "second", "file", "second_file"})
+                if command == "sheet":
+                    omit.add("artifacts" if "file" in initial else "files")
+                    optional.discard("files" if "file" in initial else "artifacts")
+                if "store" not in fixed:
+                    optional.discard("to")
+            fields = [field for field in fields if field[0] not in omit]
         if initial:
             fields = [(key, hint, initial.get(key, value)) for key, hint, value in fields]
         controls = _control_fields(command)
@@ -4403,6 +4698,10 @@ class WorkbenchApp(App[None]):
         def done(values: dict[str, str] | None) -> None:
             if values is None:
                 return
+            values = {**values, **fixed}
+            if values.get("remote") and "artifact" in values:
+                # Remote jobs publish to the selected session, never a local file.
+                values.pop("store", None)
             try:
                 arguments = _convert_arguments(
                     command,
@@ -4465,8 +4764,33 @@ class WorkbenchApp(App[None]):
             choices[name] = [("true", "true"), ("false", "false")]
         names = {name for name, _, _ in fields}
         choices, multiple, custom = self._command_choices(command, choices, names)
+        if routed and "artifact" in names:
+            video = command == "video export" or command.startswith("watermark video ")
+            allowed = {
+                item["id"]
+                for item in self._load_artifacts()
+                if str(item.get("media_type", "")).startswith("video/") == video
+            }
+            choices["artifact"] = [
+                pair for pair in choices.get("artifact", []) if pair[1] in allowed
+            ]
+            custom.discard("artifact")
         title = t(f"Command {command}", f"命令 {command}")
-        if command == "sheet":
+        if routed and ("store" in fixed or "to" in names):
+            title += "  →  " + (t("Library", "库") if "store" in fixed else t("Local", "本机"))
+        if routed and ("artifacts" in names or command == "compare" and "first" in names):
+            images = {
+                row["id"]
+                for row in self._load_artifacts()
+                if not str(row.get("media_type", "")).startswith("video/")
+            }
+            pairs = [pair for pair in self._artifact_choices() if pair[1] in images]
+            if command == "compare":
+                choices["first"] = choices["second"] = pairs
+            else:
+                choices["artifacts"] = pairs
+                multiple["artifacts"] = [pair[1] for pair in pairs]
+        if command == "sheet" and not routed:
             self.push_screen(
                 SheetForm(
                     title,
@@ -4503,9 +4827,17 @@ class WorkbenchApp(App[None]):
             from imagen_cli.cli.usage import describe_validation
 
             arguments = _convert_arguments(
-                command, {key: value for key, value in values.items() if key not in control_names}
+                command,
+                {
+                    key: value
+                    for key, value in {**values, **fixed}.items()
+                    if key not in control_names
+                },
             )
             from imagen_cli.cli.usage import describe_pydantic
+
+            if arguments.get("remote") and "artifact" in arguments:
+                arguments.pop("store", None)
 
             try:
                 converted = _convert_controls(
@@ -4524,7 +4856,7 @@ class WorkbenchApp(App[None]):
 
         if command in _MEDIA_EXPORTS:
             video = command == "video export"
-            current = None if video else self._current_artifact()
+            current = None if video or routed else self._current_artifact()
             if current and current[0] in {key for _, key in choices.get("artifact", [])}:
                 fields = [
                     (key, hint, current[0] if key == "artifact" else value)
@@ -4537,6 +4869,8 @@ class WorkbenchApp(App[None]):
                     if video
                     else t("Export image / batch", "导出图片 / 批量"),
                     fields,
+                    routed=routed,
+                    library="store" in fixed,
                     choices=choices,
                     custom=custom,
                     optional=optional,
@@ -4743,14 +5077,19 @@ class WorkbenchApp(App[None]):
         )
         self._say(title + (f" · {reason}" if reason else ""), tone)
         self.push_screen(ResultScreen(command, status, data))
-        if command.startswith(("session ", "profile ", "plan ")) or command in {
-            "transform",
-            "superres run",
-            "sheet",
-            "job wait",
-            "job get",
-            "job reconcile",
-        }:
+        if (
+            data.get("stored")
+            or command.startswith(("session ", "profile ", "plan "))
+            or command
+            in {
+                "transform",
+                "superres run",
+                "sheet",
+                "job wait",
+                "job get",
+                "job reconcile",
+            }
+        ):
             self.refresh_rows()
             self.show_detail()
 
@@ -5047,22 +5386,18 @@ class WorkbenchApp(App[None]):
         )
 
     def _import_destination(self, chosen: Path | None, session: str | None = None) -> None:
-        """Default is file-first: open the file in place without touching the database.
-
-        Only an explicit Yes stores a copy in the current session.
-        """
+        """Keep the original external unless explicitly imported."""
         if chosen is None:
             return
         if session is None or self.deps.import_image is None:
             self._open_external_file(chosen, session)
             return
-        prompt = t(
-            f"Open {chosen.name} in place (not stored) by default.\n"
-            "Press Yes to store a copy in the current session instead.",
-            f"{chosen.name} 默认原地打开（不入库）。\n按是则把副本存入当前会话。",
-        )
         self.push_screen(
-            ImportDestinationScreen(prompt),
+            LocationScreen(
+                t("Open locally or import a copy?", "本机处理或将原件加入库？"),
+                output=False,
+                importing=True,
+            ),
             lambda store: self._import_confirmed(chosen, session, store),
         )
 
@@ -5103,7 +5438,41 @@ class WorkbenchApp(App[None]):
         if found is None or self.deps.save_artifact is None:
             self._say(t("No image to save", "没有可另存的图片"), "info")
             return
-        identity, _ = found
+        identity, path = found
+        session = self.current
+
+        def chosen(library: bool | None) -> None:
+            if library and session:
+                import hashlib
+
+                from imagen_cli.application.transfer_service import import_bytes
+
+                try:
+                    data = path.read_bytes()
+                    row = self.deps.repositories.get("artifacts", identity)
+                    if not row or hashlib.sha256(data).hexdigest() != row["sha256"]:
+                        raise ValueError(t("Source changed", "原件已发生变化"))
+                    import_bytes(self.deps.repositories, self.deps.store, session, data)
+                except (OSError, KeyError, ValueError) as error:
+                    self._say(_sanitize(error), "error")
+                    return
+                if session == self.current:
+                    self.show_detail()
+                    self._select_artifact(len(self.film_items) - 1)
+                self._say(t("Copy saved in Library", "副本已保存到库"), "ok")
+            elif library is False:
+                self._save_local_copy(identity)
+
+        self.push_screen(
+            LocationScreen(
+                t("Save a copy", "另存副本"),
+                output=True,
+                unavailable="" if session else t("Open a session first", "请先打开会话"),
+            ),
+            chosen,
+        )
+
+    def _save_local_copy(self, identity: str) -> None:
         row = self.deps.repositories.get("artifacts", identity) or {}
         extension = mimetypes.guess_extension(str(row.get("media_type") or "")) or ".png"
         root = self.deps.workspace_root or self.deps.store.root.parent
@@ -5299,10 +5668,7 @@ class WorkbenchApp(App[None]):
         )
 
     def action_model_process(self) -> None:
-        if self.current is not None and self._current_artifact() is not None:
-            self.action_transform(model_processing=True)
-        else:
-            self.action_model_process_file()
+        self._studio_input(model=True)
 
     def action_model_process_file(self) -> None:
         if self.deps.execute is None:
@@ -5311,20 +5677,77 @@ class WorkbenchApp(App[None]):
         session = self.current
 
         self.push_screen(
-            FilePickerScreen(
-                start=Path.home(),
-                title=t("Choose an image to process", "选择要处理的图片"),
-            ),
+            FilePickerScreen(start=Path.home()),
             lambda path: self._open_external_file(path, session),
         )
 
     def _open_external_file(self, path: Path | None, session: str | None) -> None:
         if path is None:
             return
-        try:
-            screen = ModelProcessScreen(self.deps, None, session, path)
-        except (OSError, ValueError, Image.DecompressionBombError) as error:
-            self._say(t("Cannot open image: ", "无法打开图片：") + _sanitize(error), "error")
+        if path.suffix.casefold() in _VIDEO_SUFFIXES:
+            self._choose_output("video export", {"file": str(path)}, session)
+            return
+        choices = [
+            ("convert", t("Convert / compress / resize", "转换格式 · 压缩 · 缩放"), False),
+            ("transform", t("Transform / filters", "变换 · 滤镜"), False),
+            ("model", t("Upscale with a model", "模型超分"), False),
+            ("matte", t("Remove background", "智能抠图"), False),
+        ]
+        if path.suffix.casefold() == ".gif":
+            choices.append(("video", t("Video / GIF", "视频 · GIF"), False))
+
+        def selected(action: str | None) -> None:
+            if action is None:
+                return
+            if action in {"model", "transform"}:
+                self._studio_output(path, None, session, model=action == "model")
+                return
+            commands = {
+                "convert": "image export",
+                "matte": "matting run",
+                "video": "video export",
+            }
+            self._choose_output(commands[action], {"file": str(path)}, session)
+
+        self.push_screen(ActionsScreen(choices, heading=path.name), selected)
+
+    def action_transform(self) -> None:
+        self._studio_input(model=False)
+
+    def _studio_input(self, *, model: bool) -> None:
+        session = self.current
+        current = self._current_artifact()
+        if current:
+            row = self.deps.repositories.get("artifacts", current[0]) or {}
+            if str(row.get("media_type", "")).startswith("video/"):
+                current = None
+
+        def chosen(library: bool | None) -> None:
+            if library and current:
+                self._studio_output(current[1], current[0], session, model=model)
+            elif library is False:
+                self.push_screen(
+                    FilePickerScreen(
+                        start=Path.home(),
+                        suffixes=_IMAGE_SUFFIXES,
+                        title=t("Choose an image", "选择图片"),
+                    ),
+                    lambda path: self._studio_output(path, None, session, model=model),
+                )
+
+        self.push_screen(
+            LocationScreen(
+                t("Choose input", "选择输入来源"),
+                output=False,
+                unavailable="" if current else t("No selected image", "未选中会话图片"),
+            ),
+            chosen,
+        )
+
+    def _studio_output(
+        self, path: Path | None, artifact: str | None, session: str | None, *, model: bool
+    ) -> None:
+        if path is None:
             return
 
         def finished(stored: bool | None) -> None:
@@ -5332,21 +5755,50 @@ class WorkbenchApp(App[None]):
                 self.show_detail()
                 self._select_artifact(len(self.film_items) - 1)
 
-        self.push_screen(screen, finished)
+        def open_studio(library: bool, destination: Path | None = None) -> None:
+            if not library and not destination and (not model or artifact):
+                return
+            if destination and destination.suffix.lower() != ".png":
+                self._say(t("Choose a new .png file", "请选择新的 .png 文件"), "error")
+                return
+            try:
+                if model:
+                    screen = ModelProcessScreen(self.deps, artifact, session, path)
+                    screen.local_target = destination
+                    if library and not artifact:
+                        screen.destination.value = "store"
+                    self.push_screen(screen, finished)
+                else:
+                    self.push_screen(
+                        TransformScreen(
+                            self.deps, artifact, session, path, destination=destination
+                        ),
+                        finished,
+                    )
+            except (OSError, ValueError, Image.DecompressionBombError) as error:
+                self._say(t("Cannot open image: ", "无法打开图片：") + _sanitize(error), "error")
 
-    def action_transform(self, model_processing: bool = False) -> None:
-        if self.current is None or self.deps.transform is None:
-            return
-        found = self._current_artifact()
-        if found is None:
-            self._say(t("No artifact to transform", "没有可变换的产物"), "info")
-            return
-        identity, path = found
+        def chosen(library: bool | None) -> None:
+            if library is None:
+                return
+            if library or (model and not artifact):
+                open_studio(library)
+                return
+            self.push_screen(
+                FilePickerScreen(
+                    start=Path.home() if artifact else path.parent,
+                    mode="save",
+                    filename=f"{path.stem}.imagen.png",
+                    title=t("Save PNG as", "另存 PNG"),
+                ),
+                lambda destination: open_studio(False, destination),
+            )
 
-        def finished(changed: bool | None) -> None:
-            if changed:
-                self.show_detail()
-                self._select_artifact(len(self.film_items) - 1)
-
-        screen_type = ModelProcessScreen if model_processing else TransformScreen
-        self.push_screen(screen_type(self.deps, identity, self.current, path), finished)
+        self.push_screen(
+            LocationScreen(
+                t("Save result to", "选择输出位置"),
+                output=True,
+                unavailable="" if session else t("Open a session first", "请先打开会话"),
+            ),
+            chosen,
+        )

@@ -64,7 +64,12 @@ def test_trim_resize_and_preserve_audio(clip: Path, tmp_path: Path, fmt: str) ->
     }
     status, data = export_video(args)
     assert status == "succeeded"
-    assert input_schema()["required"] == ["file", "to"]
+    from jsonschema import Draft202012Validator
+
+    validator = Draft202012Validator(input_schema())
+    assert validator.is_valid({"file": str(clip), "to": "out.mp4"})
+    assert not validator.is_valid({"file": str(clip)})
+    assert not validator.is_valid({"to": "out.mp4"})
     assert set(output_schema()["required"]) <= data.keys() <= output_schema()["properties"].keys()
     assert data["sha256"] == hashlib.sha256(target.read_bytes()).hexdigest()
     media = probe(target)

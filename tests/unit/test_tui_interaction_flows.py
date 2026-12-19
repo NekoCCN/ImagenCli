@@ -44,10 +44,15 @@ def workspace(tmp_path, monkeypatch):
 def test_import_and_save_have_reachable_mouse_buttons(workspace, size):
     container, session = workspace
     identity, path = artifact(container)
-    container.repositories.insert("artifact_links", {
-        "session_id": session.id, "artifact_id": identity, "role": "output",
-        "created_at": "2026-10-30T00:00:00Z",
-    })
+    container.repositories.insert(
+        "artifact_links",
+        {
+            "session_id": session.id,
+            "artifact_id": identity,
+            "role": "output",
+            "created_at": "2026-10-30T00:00:00Z",
+        },
+    )
 
     async def exercise():
         app = WorkbenchApp(Deps(container.repositories, container.artifact_store))
@@ -60,6 +65,8 @@ def test_import_and_save_have_reachable_mouse_buttons(workspace, size):
             await pilot.pause()
             assert app.focused.id == "action-import"
             assert await pilot.click("#action-save")
+            await pilot.pause()
+            assert await pilot.click("#location-local")
             await pilot.pause()
             assert identity in app.screen.query_one("#picker-name", Input).value
             await pilot.click("#picker-cancel")
@@ -101,6 +108,9 @@ def test_more_menu_keyboard_skips_disabled_image_actions(workspace):
             await pilot.pause()
             await pilot.press("f10")
             await pilot.pause()
+            assert app.focused.id == "more-transform"
+            await pilot.press("down")
+            await pilot.pause()
             assert app.focused.id == "more-export"
             await pilot.press("down")
             await pilot.pause()
@@ -120,10 +130,15 @@ def test_cache_yes_no_deletes_only_the_displayed_orphans(workspace):
     container, session = workspace
     orphan, orphan_path = artifact(container)
     owned, owned_path = artifact(container, "blue")
-    container.repositories.insert("artifact_links", {
-        "session_id": session.id, "artifact_id": owned, "role": "output",
-        "created_at": "2026-10-30T00:00:00Z",
-    })
+    container.repositories.insert(
+        "artifact_links",
+        {
+            "session_id": session.id,
+            "artifact_id": owned,
+            "role": "output",
+            "created_at": "2026-10-30T00:00:00Z",
+        },
+    )
 
     async def exercise():
         app = WorkbenchApp(Deps(container.repositories, container.artifact_store))
@@ -215,11 +230,16 @@ def test_cache_reports_partial_failure_without_closing(workspace, monkeypatch):
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("keys, result", [
-    (["enter"], False), (["tab", "enter"], True),
-    (["right", "enter"], True), (["right", "left", "enter"], False),
-    (["escape"], False),
-])
+@pytest.mark.parametrize(
+    "keys, result",
+    [
+        (["enter"], False),
+        (["tab", "enter"], True),
+        (["right", "enter"], True),
+        (["right", "left", "enter"], False),
+        (["escape"], False),
+    ],
+)
 def test_confirmation_uses_the_focused_button(workspace, keys, result):
     container, _ = workspace
     answers = []
@@ -263,10 +283,15 @@ def test_save_dialog_keeps_its_original_image(workspace, tmp_path):
     first, first_path = artifact(container)
     second, _ = artifact(container, "blue")
     for identity in (first, second):
-        container.repositories.insert("artifact_links", {
-            "session_id": session.id, "artifact_id": identity, "role": "output",
-            "created_at": "2026-10-30T00:00:00Z",
-        })
+        container.repositories.insert(
+            "artifact_links",
+            {
+                "session_id": session.id,
+                "artifact_id": identity,
+                "role": "output",
+                "created_at": "2026-10-30T00:00:00Z",
+            },
+        )
     destination = tmp_path / "chosen.png"
 
     async def exercise():
@@ -277,6 +302,7 @@ def test_save_dialog_keeps_its_original_image(workspace, tmp_path):
             await pilot.click("#action-save")
             await pilot.pause()
             app._select_artifact(1)
+            await pilot.press("1")
             app.screen.query_one("#picker-name", Input).value = str(destination)
             await pilot.click("#picker-confirm")
             await pilot.pause()
@@ -309,10 +335,9 @@ def test_file_dialog_keeps_its_original_session(workspace, tmp_path, operation):
             app.current = other.id
             if operation == "import":
                 await app.screen.dismiss(source)
-                # File-first default: the picker is followed by a store-or-open
-                # confirmation; Yes files the copy in the original session.
+                # Library must target the session that opened the picker.
                 await pilot.pause()
-                await pilot.click("#confirm-yes")
+                assert await pilot.click("#location-library")
             else:
                 app.screen.query_one("#destination", Input).value = str(destination)
                 await pilot.click("#form-submit")
@@ -339,8 +364,9 @@ def test_model_parameter_enter_moves_focus_without_running(workspace):
         async with app.run_test(size=(100, 35)) as pilot:
             screen = ModelProcessScreen(app.deps, identity, session.id, path)
             await app.push_screen(screen)
-            index = next(i for i, row in enumerate(screen.rows)
-                         if row["model"] == "realesr-animevideov3")
+            index = next(
+                i for i, row in enumerate(screen.rows) if row["model"] == "realesr-animevideov3"
+            )
             screen.table.move_cursor(row=index)
             await pilot.pause()
             screen.tile.focus()

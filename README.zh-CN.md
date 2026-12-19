@@ -182,13 +182,13 @@ request ──► plan (review) ──► approve ──► execute ──► jo
 | 浏览会话与图片 | 会话列表、预览、`[` / `]` | `session list`、`session show`、`asset show` |
 | 生成／编辑 | `g` / `m` | `generate`、`edit` |
 | 批准／执行／重试计划 | 计划页：`a`、`enter`、`r` | `plan approve`、`plan execute`、`plan retry` |
-| 普通图像处理 | `t`；`p` 调参 | `ops`、`transform`、`compare`、`sheet` |
-| 模型恢复／超分 | `u`（当前图片，无图时选外部文件）；更多 → 处理外部文件；`s` 管理运行时与权重 | `superres run`、`superres models`、`superres install`、`superres fetch`、`superres benchmark`、`superres doctor` |
+| 普通图像处理 | `t` → 选输入（本机 / 库）→ 选输出位置 → 进入工作台；`p` 调参 | `ops`、`transform`、`compare`、`sheet` |
+| 模型恢复／超分 | `u` → 选输入（本机 / 库）→ 选输出位置 → 进入模型工作台；`s` 管理运行时与权重 | `superres run`、`superres models`、`superres install`、`superres fetch`、`superres benchmark`、`superres doctor` |
 | 本地抠图／透明底 | 变换页预设；`s` 列出对应模型 | `matting run`、`matting models`、`matting install`、`matting fetch`、`matting doctor`、`transform --preset '抠图贴纸 (Cutout Sticker)'` |
 | 水印检查／移除 | 命令面板；无独立页面 | `watermark identify`、`watermark metadata`、`watermark visible`、`watermark erase`、`watermark invisible`、`watermark all`、`watermark classify`、`watermark resample`、`watermark batch`、`watermark video ...`、`watermark status` |
 | 远程 GPU 任务 | 命令面板；产物模型处理 → 执行 | `remote ...`、`superres run` / `matting run` / `watermark ... --remote NAME` |
 | 打开图片／目录 | `o` / `O` | `asset open [--folder]` |
-| 导入图片／另存副本 | `i` / `S` | `session import-image`、`asset save` |
+| 打开本机文件／另存副本 | `i` → 选文件 → 将原图复制到当前会话或选择操作；`S` 另存副本 | 明确导入原图用 `session import-image`，另存用 `asset save` |
 | 分支／导出／删除会话 | `f`、`e`、`x` | `session fork`、`session export`、`session delete` |
 | 删除图片 | `d` | `session remove-artifact`、`asset delete` |
 | Profile 与端点模型 | `v` | `profile ...`、`models ...`、`providers` |
@@ -421,7 +421,7 @@ imagen cache purge --plan DIGEST --yes
 
 `asset delete` 删除产物实体及本地文件；`session remove-artifact` 从会话移除图片，并在没有其他会话引用时默认回收文件。`session import-image` 把外部图片复制进会话成为新产物，不修改原文件。这是显式入库的入口；单次本地处理优先用 `--file`，不产生库内记录。`asset save` 把经过校验的副本另存到新路径，不覆盖已有文件。逻辑删除会话会释放名称以便复用；导出与导入会重映射标识，导出不包含私有凭据。
 
-TUI 对应操作：`n` 新建会话，`f` 从当前轮次分支，`e` 导出，`x` 通过 Yes/No 确认删除，`d` 删除当前图片，`o` / `O` 打开图片或目录，`i` 导入图片、`S` 另存副本，`c` 打开缓存清理。缓存页查看清单后点击“清理”（或按 `p`），再回答是／否。应用在删除前校验已确认的清单；清单变化就刷新并要求重新确认。清理结果和失败项留在页面上。CLI 清理仍使用 `--plan ... --yes`。
+TUI 对应操作：`n` 新建会话，`f` 从当前轮次分支，`e` 导出，`x` 通过 Yes/No 确认删除，`d` 删除当前图片，`o` / `O` 打开图片或目录，`i` 打开文件后选择操作，`S` 另存副本，`c` 打开缓存清理。缓存页查看清单后点击“清理”（或按 `p`），再回答是／否。应用在删除前校验已确认的清单；清单变化就刷新并要求重新确认。清理结果和失败项留在页面上。CLI 清理仍使用 `--plan ... --yes`。
 
 ## 任务
 
@@ -483,7 +483,9 @@ imagen batch wait bat_... --timeout 600
 
 ## 图片转格式、压缩与缩放
 
-在 `imagen tui` 按 `:`，选择 `image export`。来源可选本地文件、会话产物或批量目录。填好输出路径，选择格式和缩放方式，点击**导出**。选择有损 JPEG、WebP 或 AVIF 时可填写**字节上限**。
+在 `imagen tui` 按 `i`（导入），先打开文件，再选择操作。打开文件不会自动入库。**本机**指磁盘上的文件，**库**只指当前会话。还没有当前会话时，先选择已有会话或手动新建，再保存到库。
+
+CLI 不会询问保存位置。只想另存新文件，直接用 `--file` 和 `--to`，无需会话。
 
 ```bash
 imagen image export --file photo.png --format webp --percent 50
@@ -494,7 +496,16 @@ imagen image export --directory originals --recursive --to previews --format web
 
 第一条命令将宽高各缩至一半，在原图旁生成 `photo.imagen.webp`。第二条把文件大小限制在原文件的 50% 以内。`--max-percent` 和 `--max-bytes` 二选一，只降低编码质量。达不到目标时可缩小尺寸或提高上限。单独指定宽或高会等比缩放，`--max-edge` 只缩不放。
 
-导出在本地完成，自动校正方向、清除元数据，只写新文件。导出会话图片用 `imagen image export ARTIFACT_ID --to copy.png`，原样复制用 `asset save`。保留透明度可选 PNG 或 WebP，提取灰度蒙版用 `--alpha extract`。JPEG 和 BMP 默认铺白底。
+单张图片或单个视频要入库时，把 `--to` 换成 `--store --session SESSION_ID --format FMT`，填入当前已有会话的 ID。要读取库内素材，把 `--file PATH` 换成 `--artifact ARTIFACT_ID`。目录批量导出、PDF 和 QOI 只能写入本地。
+
+```bash
+imagen image export --file photo.png --store --session SESSION_ID --format webp
+imagen image export --artifact ARTIFACT_ID --to copy.png
+imagen video export --file clip.mp4 --store --session SESSION_ID --format mp4
+imagen video export --artifact ARTIFACT_ID --to sample.gif
+```
+
+图片导出会自动校正方向、清除元数据。原样复制用 `asset save`。保留透明度可选 PNG 或 WebP，提取灰度蒙版用 `--alpha extract`。JPEG 和 BMP 默认铺白底。
 
 GIF、动态 WebP 和 APNG 可用 `imagen image export --file clip.gif --animated --to clip.webp --loop 0` 转为无限循环动图。只取首帧时，把 `--animated` 和 `--loop 0` 换成 `--frame 0`。
 
@@ -511,7 +522,7 @@ imagen video export --file clip.mp4 --to small.webm --percent 50 --crf 32 --mute
 
 ## 本地后处理
 
-在工作台按 `i` 选图。有会话时，选**否**预览外部文件，选**是**导入副本，按 Esc 取消。没有会话时直接进入预览。在外部文件预览页按 `S`，可将当前文件另存到新路径。
+按 `i` 选择本机文件后，可以将原图复制到当前会话，也可以直接选择操作，无需导入。通过**更多 → 处理外部文件**也能选择操作。
 
 在 `sheet` 表单的 `files` 栏填入逗号分隔的路径或 JSON 数组后，已保存图片的勾选列表会停用。清空 `files` 即可重新使用勾选的图片。
 
@@ -544,13 +555,15 @@ imagen sheet --files a.png --files b.png --to sheet.png
 - 频率抑制可能删除有意的网点。
 - 差异指标只给出数值，结论请打开图片对照。
 
-运行 `transform`、`superres run` 或 `matting run` 时，用 `--file PATH` 代替产物标识，结果写入新文件（默认同目录 `<stem>.imagen<ext>`，或用 `--to PATH` 指定路径），不会覆盖源文件或已有文件。加 `--store --session SES` 可同时把结果存入工作区。使用库内产物作为输入时，结果另存为新产物。
+本地运行 `transform`、`superres run` 或 `matting run` 时，两种来源都能用 `--to PATH` 另存新文件，不会覆盖已有文件。省略 `--to` 时，`--file PATH` 默认在同目录生成 `<stem>.imagen<ext>`，加 `--store --session SES` 则只把处理结果存入该会话。库内产物作为输入且未指定 `--to` 时，结果保存为新产物。
 
 `compare` 可用两个文件或两个产物标识，只返回比较指标。使用 `sheet` 制作联系表时，每个输入文件都要指定一次 `--files`；使用库内图片则传 `--artifacts`。
 
 `元数据提纯`（`--preset '元数据提纯'` 或 `--op strip_metadata`）先应用 EXIF 方向，再重新编码，丢弃 EXIF、XMP、IPTC、C2PA 与 PNG 文本块；ICC 色彩配置保留。PNG 到 PNG 像素不变。它不处理 SynthID 这类像素级不可见水印。结果为新文件或新产物，源文件不变。
 
-TUI：`t` 打开普通图像处理页，`p` 调参，`enter` 应用。`u` 在有当前图片时打开模型工作台，没有打开图片时（包括空工作区）直接打开外部文件选择器；**更多 → 处理外部文件**随时可用。模型工作台可直接选择真实模型，按 ACG／修复筛选，查看原图和预计输出尺寸，调节后端、分块、重叠与超时。库内产物支持前台／后台执行；外部文件运行默认**仅文件**（在源文件旁写入新文件、不入库，当前有会话时可选**文件＋入库**），同步执行并保留同样的许可与预算确认。下载权重和每次运行确认分开操作，`s` 管理本地权重与运行时。导入动作（`i`）默认原地打开所选文件，只有明确选“是”才把副本存入当前会话。
+按 `t` 做普通图像处理，按 `u` 做模型修复或超分。两者都先从**本机**（磁盘文件）或**库**（仅当前会话）选择输入，再选输出位置，最后进入工作台。默认选项是**本机**。输出只选**库**时，结果存入当前会话，源文件旁不会另写一份。
+
+普通图像处理工作台中，按 `p` 调参，按 `enter` 应用。模型工作台可按 ACG／修复筛选模型，查看原图和预计输出尺寸，调节后端、分块、重叠与超时。库内产物支持前台或后台执行；外部文件同步执行，同样需要确认许可和预算。按 `s` 管理本机权重与运行时。下载权重和每次运行分别确认。
 
 ### 阻塞、后台任务与进度
 
@@ -583,7 +596,7 @@ CLI 在交互终端的 stderr 显示进度条。JSON 只返回最终结果，JSO
 
 <p align="center"><img src="assets/screenshots-0.1.10/imagen-tui-models-zh-CN.png" alt="独立模型处理页" width="960"></p>
 
-`u` 打开模型处理。图中预览使用本地示例图。
+按 `u` 选择输入和输出位置后进入模型工作台。图中预览使用本机示例图。
 
 <p align="center"><img src="assets/screenshots-0.1.10/imagen-tui-model-manager-zh-CN.png" alt="本地模型管理：权重尚未下载" width="960"></p>
 
@@ -666,7 +679,7 @@ imagen transform ARTIFACT_ID --op 'cel_banding_reduce:strength=0.4'
 
 ## 本地抠图
 
-抠图默认在本地预测 alpha 通道：`--file` 写入新的 RGBA 文件（除非加 `--store --session`，否则不入库），库内产物则生成新的 RGBA 产物，原图不会被修改。它正是那两个只认透明通道的算子的前提：`sticker_outline` 与 `background_blur` 对普通 RGB 图片都会直接报错。
+本地抠图会预测 alpha 通道。用 `--to` 另存 RGBA 文件，或用 `--store --session SES` 把 RGBA 结果存入会话，原图保持不变。`sticker_outline` 与 `background_blur` 都需要透明通道，直接传普通 RGB 图片会报错。
 
 ```bash
 imagen matting models
@@ -710,7 +723,7 @@ imagen matting run --file photo.png --provider api --model sprited/birefnet-toon
 
 ## 水印移除
 
-除本地 `watermark resample` 外，水印处理运行在独立的 `remove-ai-watermarks` 环境中。只读检查不发布产物，处理操作生成新产物，不修改原图。先做只读检查：
+除 `watermark resample` 外，本机水印处理运行在独立的 `remove-ai-watermarks` 环境中。单张图片或单个视频用 `--file PATH` 读取本机文件，或用 `--artifact ID` 读取库内产物。用 `--to PATH` 另存新文件，或用 `--store --session ID` 将结果存入库。远端处理需要已入库的产物。只读检查无需选择输出位置。先做只读检查：
 
 ```bash
 imagen watermark status
@@ -978,7 +991,7 @@ imagen tui
 
 ## 新更新
 
-当前版本为 [v0.1.39](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.39)。
+当前版本为 [v0.1.40](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.40)。
 
 - **图片导出**支持单图和整个目录。`--percent 50` 将宽高各缩小一半，`--max-percent 50` 将文件体积限制在原来的一半以内。
 - **动图与视频**支持透明通道映射、抽帧、GIF／APNG／动态 WebP 互转。进入**更多 → 导出视频 / GIF** 可截取视频片段。

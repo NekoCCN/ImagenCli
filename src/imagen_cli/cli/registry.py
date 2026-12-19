@@ -100,7 +100,7 @@ COMMANDS = {
                 ("video export", "本地视频转码、压缩、缩放、截取和 GIF 导出"),
                 ("transform", "应用确定性变换，生成新文件或产物；文件默认不入库，且不覆盖源文件"),
                 ("compare", "计算两个产物的 PSNR 与 SSIM；只读，不创建新产物"),
-                ("sheet", "把多个产物拼成联系表并生成新产物"),
+                ("sheet", "把本机文件或库内图片拼成联系表，另存到本机或会话库"),
                 ("ops", "列出可用的确定性变换操作"),
                 ("superres run", "本地或远程恢复或超分；本地文件默认不入库，超预算先确认"),
                 ("superres models", "列出超分模型、许可、下载与安装状态"),
@@ -231,7 +231,7 @@ _SUMMARY_EN = {
     "transform": "Apply a deterministic transform to a new file or artifact; "
     "files are not stored by default and the source is never overwritten",
     "compare": "Compute PSNR and SSIM for two artifacts; read-only, creates no artifact",
-    "sheet": "Compose artifacts into a contact sheet as a new artifact",
+    "sheet": "Make a contact sheet from files or artifacts; save locally or to the library",
     "ops": "List available deterministic transform operations",
     "superres models": "List upscaling models, licenses, download and install state",
     "superres doctor": "Run one tile on a 32x32 image to prove the requested backend "
@@ -515,15 +515,25 @@ def _input_schema(name: str) -> dict[str, Any]:
     elif name.startswith("skills "):
         properties = {
             "scope": {"enum": ["project", "global"], "default": "project"},
-            "skill": {"type": "array", "items": text, "minItems": 1,
-                      "description": i18n.t(
-                          "Skill names (also positional); omit for all skills",
-                          "技能名称（也可用位置参数）；省略则选择全部技能")},
-            "target": {"type": "array", "items": text, "minItems": 1,
-                       "description": i18n.t(
-                           "Repeat for agents; terminal mutations open a picker; "
-                           "otherwise defaults to universal",
-                           "可重复指定 agent；终端中的修改操作打开选择器；否则默认 universal")},
+            "skill": {
+                "type": "array",
+                "items": text,
+                "minItems": 1,
+                "description": i18n.t(
+                    "Skill names (also positional); omit for all skills",
+                    "技能名称（也可用位置参数）；省略则选择全部技能",
+                ),
+            },
+            "target": {
+                "type": "array",
+                "items": text,
+                "minItems": 1,
+                "description": i18n.t(
+                    "Repeat for agents; terminal mutations open a picker; "
+                    "otherwise defaults to universal",
+                    "可重复指定 agent；终端中的修改操作打开选择器；否则默认 universal",
+                ),
+            },
         }
         if name != "skills list":
             properties["force"] = {"type": "boolean", "default": False}
@@ -577,6 +587,8 @@ def _input_schema(name: str) -> dict[str, Any]:
 
         return input_schema()
     elif name == "image export":
+        from .video_export_schema import destinations, library_options
+
         dimension = {"type": "integer", "minimum": 1, "maximum": 65535}
         flag = {"type": "boolean", "default": False}
         properties = {
@@ -586,7 +598,7 @@ def _input_schema(name: str) -> dict[str, Any]:
                     "--file PATH with --format or --to", "--file 路径，配合 --format 或 --to"
                 ),
             },
-            "artifact": {**text, "description": i18n.t("ARTIFACT --to FILE", "产物标识 --to 文件")},
+            **library_options(),
             "directory": {
                 **text,
                 "description": i18n.t(
@@ -726,11 +738,10 @@ def _input_schema(name: str) -> dict[str, Any]:
         }
         export = _object(properties)
         export["oneOf"] = [{"required": [key]} for key in ("file", "directory", "artifact")]
-        export["anyOf"] = [{"required": ["file", "format"]}, {"required": ["to"]}]
+        export["anyOf"] = destinations(image=True)
         export["dependentRequired"] = {
             "directory": ["to", "format"],
             "recursive": ["directory"],
-            "artifact": ["to"],
             "fit": ["width", "height"],
             "loop": ["animated"],
             "duration_ms": ["animated"],
@@ -765,7 +776,9 @@ def _input_schema(name: str) -> dict[str, Any]:
             "preset": text,
             "session": text,
             "timeout": {
-                "type": "number", "minimum": 0, "maximum": OPTION_METADATA["timeout"]["maximum"],
+                "type": "number",
+                "minimum": 0,
+                "maximum": OPTION_METADATA["timeout"]["maximum"],
             },
             "budget_approval": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         }
@@ -802,7 +815,9 @@ def _input_schema(name: str) -> dict[str, Any]:
             "accept": {"type": "boolean", "default": False},
             "budget_approval": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
             "timeout": {
-                "type": "number", "minimum": 0, "maximum": OPTION_METADATA["timeout"]["maximum"],
+                "type": "number",
+                "minimum": 0,
+                "maximum": OPTION_METADATA["timeout"]["maximum"],
                 "default": 900,
             },
         }
@@ -854,7 +869,9 @@ def _input_schema(name: str) -> dict[str, Any]:
             "max_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "default": 900},
             "budget_approval": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
             "timeout": {
-                "type": "number", "minimum": 0, "maximum": OPTION_METADATA["timeout"]["maximum"],
+                "type": "number",
+                "minimum": 0,
+                "maximum": OPTION_METADATA["timeout"]["maximum"],
                 "default": 900,
             },
             # Hosted API models: the digest gate plus the vendor's own knobs.
@@ -1221,8 +1238,12 @@ def _input_schema(name: str) -> dict[str, Any]:
     if name in {"providers", "models", "profile list", "session list"}:
         properties.update({key: OPTION_METADATA[key] for key in ("limit", "cursor")})
     if name in {
-        "superres run", "watermark resample", "watermark video identify",
-        "watermark video metadata", "watermark video visible", "watermark video all",
+        "superres run",
+        "watermark resample",
+        "watermark video identify",
+        "watermark video metadata",
+        "watermark video visible",
+        "watermark video all",
         "watermark video invisible",
     }:
         properties["remote"] = {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"}
@@ -1238,19 +1259,82 @@ def _input_schema(name: str) -> dict[str, Any]:
             "x-provider-choices": {k: list(v) for k, v in GPU_CHOICES.items()},
         }
     schema = _object(properties, required)
+    if name.startswith("watermark ") and "artifact" in properties:
+        schema["required"].remove("artifact")
+        schema["oneOf"] = [{"required": ["artifact"]}, {"required": ["file"]}]
+        properties["file"] = {
+            **text,
+            "description": i18n.t(
+                "Local input file; never imported.", "本地输入文件，原文件不入库。"
+            ),
+        }
+        rules: list[dict[str, Any]] = [
+            {"if": {"required": ["remote"]}, "then": {"required": ["artifact"]}},
+        ]
+        schema["allOf"] = rules
+        if name.endswith((" identify", " classify")):
+            properties.pop("session", None)
+        else:
+            properties["to"] = {
+                **text,
+                "description": i18n.t("New local output file.", "新建本地输出文件。"),
+            }
+            properties["store"] = {
+                "type": "boolean",
+                "description": i18n.t(
+                    "Store only the result with --session ID.", "配合 --session ID 仅保存结果。"
+                ),
+            }
+            store_on = {"required": ["store"], "properties": {"store": {"const": True}}}
+            rules.extend(
+                [
+                    {
+                        "if": store_on,
+                        "then": {"required": ["session"], "not": {"required": ["remote"]}},
+                    },
+                    {"if": {"required": ["file", "session"]}, "then": store_on},
+                    {
+                        "if": {"required": ["to"]},
+                        "then": {
+                            "not": {
+                                "anyOf": [
+                                    {"required": ["session"]},
+                                    {"required": ["remote"]},
+                                ]
+                            }
+                        },
+                    },
+                ]
+            )
+            if "remove" in properties:
+                rules.append(
+                    {
+                        "if": {
+                            "anyOf": [{"required": [key]} for key in ("session", "to", "store")]
+                        },
+                        "then": {"required": ["remove"], "properties": {"remove": {"const": True}}},
+                    }
+                )
     if "remote_gpu" in properties:
         schema["dependentRequired"] = {"remote_gpu": ["remote"]}
     if name == "profile set":
         # Either an existing credential reference, or a key file stored privately now.
         schema["anyOf"] = [{"required": ["credential_ref"]}, {"required": ["key_file"]}]
-    if name in {"transform", "matting run"}:
-        # File mode is the default source: --file PATH instead of an artifact id.
-        schema["anyOf"] = [{"required": ["artifact"]}, {"required": ["file"]}]
-    elif name == "superres run":
-        schema["anyOf"] = [
-            {"required": ["artifact", "model"]},
-            {"required": ["file", "model"]},
-        ]
+    if name in {"transform", "matting run", "superres run"}:
+        schema["oneOf"] = [{"required": ["artifact"]}, {"required": ["file"]}]
+        schema["if"] = {"required": ["store"], "properties": {"store": {"const": True}}}
+        schema["then"] = {"required": ["session"], "not": {"required": ["artifact", "to"]}}
+        properties["to"] = {
+            **text,
+            "description": i18n.t(
+                "New local file; --artifact --to skips library publication.",
+                "新建本地文件；--artifact 配合 --to 时不入库。",
+            ),
+        }
+        properties["store"]["description"] = i18n.t(
+            "Store with --session ID. Omit --to for library only.",
+            "配合 --session ID 入库。省略 --to 则只入库。",
+        )
     elif name == "compare":
         schema["anyOf"] = [
             {"required": ["first", "second"]},
@@ -1282,30 +1366,70 @@ def _deploy_data_schema(name: str) -> dict[str, Any]:
     modal = {"const": "modal"}
     salad = {"const": "salad"}
     if name == "deploy status":
-        return {"type": "object", "oneOf": [
-            record(vendor=modal, name=text, endpoint=state, meta={"type": "object"},
-                   warnings=strings),
-            record(vendor=salad, name=text, image=text, state=state,
-                   instances={"type": ["object", "null"]}, readyz=code, healthz=code,
-                   meta={"type": ["object", "null"]}, warnings=strings,
-                   remote=record(registered=flag, names=strings)),
-        ]}
+        return {
+            "type": "object",
+            "oneOf": [
+                record(
+                    vendor=modal,
+                    name=text,
+                    endpoint=state,
+                    meta={"type": "object"},
+                    warnings=strings,
+                ),
+                record(
+                    vendor=salad,
+                    name=text,
+                    image=text,
+                    state=state,
+                    instances={"type": ["object", "null"]},
+                    readyz=code,
+                    healthz=code,
+                    meta={"type": ["object", "null"]},
+                    warnings=strings,
+                    remote=record(registered=flag, names=strings),
+                ),
+            ],
+        }
     if name == "deploy update":
-        return {"type": "object", "oneOf": [
-            record(vendor=modal, app=text, image=text, url=text),
-            record(vendor=salad, name=text, image=text, renamed={"const": False},
-                   state=state, readyz=code),
-            record(vendor=salad, name=text, image=text, renamed={"const": True},
-                   previous_name=text, readyz=code),
-        ]}
+        return {
+            "type": "object",
+            "oneOf": [
+                record(vendor=modal, app=text, image=text, url=text),
+                record(
+                    vendor=salad,
+                    name=text,
+                    image=text,
+                    renamed={"const": False},
+                    state=state,
+                    readyz=code,
+                ),
+                record(
+                    vendor=salad,
+                    name=text,
+                    image=text,
+                    renamed={"const": True},
+                    previous_name=text,
+                    readyz=code,
+                ),
+            ],
+        }
     if name == "deploy build":
         return record(image=text, tag=text, target=text, pushed=flag, manifest_normalized=flag)
     if name == "deploy remove":
-        return {"type": "object", "oneOf": [
-            record(vendor=modal, action={"const": "stop"}, app=text, stopped={"const": True}),
-            record(vendor=salad, action={"const": "delete"}, name=text, organization=text,
-                   project=text, deleted={"const": True}),
-        ]}
+        return {
+            "type": "object",
+            "oneOf": [
+                record(vendor=modal, action={"const": "stop"}, app=text, stopped={"const": True}),
+                record(
+                    vendor=salad,
+                    action={"const": "delete"},
+                    name=text,
+                    organization=text,
+                    project=text,
+                    deleted={"const": True},
+                ),
+            ],
+        }
     if name == "deploy secret set":
         return record(name=text, credential_ref=text)
     raise KeyError(name)
@@ -1347,6 +1471,17 @@ def _data_schema(command: Command) -> dict[str, Any]:
                         "provider": {"const": "local"},
                     },
                     (*file, "mode", "stored", "provider"),
+                ),
+                _object(
+                    {
+                        **file,
+                        "mode": {"const": "file"},
+                        "stored": {"const": True},
+                        "provider": {"const": "local"},
+                        "session": text,
+                        "artifact": {"type": "object"},
+                    },
+                    (*file, "mode", "stored", "provider", "session", "artifact"),
                 ),
                 _object(
                     {
@@ -1395,20 +1530,25 @@ def _data_schema(command: Command) -> dict[str, Any]:
     if command.name == "tui":
         return _object({})
     if command.name == "skills":
-        return {"type": "object", "anyOf": [
-            _data_schema(COMMANDS[f"skills {action}"])
-            for action in ("list", "install", "update", "uninstall")
-        ]}
+        return {
+            "type": "object",
+            "anyOf": [
+                _data_schema(COMMANDS[f"skills {action}"])
+                for action in ("list", "install", "update", "uninstall")
+            ],
+        }
     if command.name == "matting run":
         schema = _data_schema(COMMANDS["transform"])
-        schema["properties"].update({
-            "report": {"type": "object"},
-            "remote": {"type": "object"},
-            "job_digest": {"type": "string"},
-            "remote_job": {"type": "string"},
-            "status": {"type": ["string", "null"]},
-            "replayed": {"type": "boolean"},
-        })
+        schema["properties"].update(
+            {
+                "report": {"type": "object"},
+                "remote": {"type": "object"},
+                "job_digest": {"type": "string"},
+                "remote_job": {"type": "string"},
+                "status": {"type": ["string", "null"]},
+                "replayed": {"type": "boolean"},
+            }
+        )
         schema["anyOf"] = [{"required": [key]} for key in ("artifact", "job", "path")]
         return schema
     if command.name in {"transform", "superres run"}:
@@ -1436,6 +1576,7 @@ def _data_schema(command: Command) -> dict[str, Any]:
         return _object(
             {
                 "artifact": {"type": "object"},
+                "provider": {"type": "string"},
                 "mode": {"type": "string"},
                 "path": {"type": "string"},
                 "bytes": {"type": "integer"},
@@ -1527,10 +1668,13 @@ def _data_schema(command: Command) -> dict[str, Any]:
             }
         )
     if command.name == "skills list":
-        return _object({
-            "skills": {"type": "array", "items": {"type": "object"}},
-            "available": {"type": "array", "items": {"type": "string"}},
-        }, ("skills",))
+        return _object(
+            {
+                "skills": {"type": "array", "items": {"type": "object"}},
+                "available": {"type": "array", "items": {"type": "string"}},
+            },
+            ("skills",),
+        )
     if command.name == "skills uninstall":
         return _object(
             {
@@ -1888,77 +2032,61 @@ def _data_schema(command: Command) -> dict[str, Any]:
             },
             ("source", "output", "report"),
         )
-    if command.name in {
-        "watermark video metadata",
-        "watermark video visible",
-        "watermark video all",
-        "watermark video invisible",
-    }:
-        return _object(
-            {
-                **remote_result,
-                "artifact": {"type": "object"},
-                "source": {"type": "string"},
-                "raiw_version": {"type": ["string", "null"]},
-            },
-            # metadata without --remove and a no-match visible run publish nothing.
-            ("artifact",) if command.name in {"watermark video all", "watermark video invisible"}
-            else (),
-        )
     if command.name in {"watermark identify", "watermark classify", "watermark video identify"}:
         return _object(
-            {
-                **remote_result,
-                "raiw_version": {"type": ["string", "null"]},
-            },
+            {**remote_result, "raiw_version": {"type": ["string", "null"]}},
             ("report",),
         )
-    if command.name == "watermark resample":
-        return _object(
+    if command.name.startswith("watermark "):
+        schema = _object(
             {
                 **remote_result,
                 "artifact": {"type": "object"},
                 "source": {"type": "string"},
-            },
-            ("artifact",),
-        )
-    if command.name in {
-        "watermark metadata",
-        "watermark visible",
-        "watermark erase",
-        "watermark invisible",
-        "watermark all",
-    }:
-        return _object(
-            {
-                "artifact": {"type": "object"},
-                "source": {"type": "string"},
-                "status": {"type": "string"},
-                "report": {"type": "object"},
+                "path": {"type": "string"},
+                "bytes": {"type": "integer"},
+                "sha256": {"type": "string"},
+                "stored": {"type": "boolean"},
                 "raiw_version": {"type": ["string", "null"]},
                 "warnings": {"type": "array", "items": {"type": "string"}},
-                "remote": {"type": "object"},
-                "job_digest": {"type": "string"},
-                "remote_job": {"type": "string"},
-            },
-            # Without --remove, metadata returns the identity report and publishes nothing.
-            () if command.name == "watermark metadata" else ("artifact",),
+            }
         )
+        # Inspection and video visible with no match publish nothing.
+        if command.name not in {
+            "watermark metadata",
+            "watermark video metadata",
+            "watermark video visible",
+        }:
+            schema["oneOf"] = [
+                {"required": ["artifact"]},
+                {"required": ["path", "bytes", "sha256"]},
+            ]
+        return schema
     if command.name == "matting doctor":
         local = _data_schema(COMMANDS["superres doctor"])
         nullable = {"type": ["string", "null"]}
-        local["properties"].update({
-            "precision_used": nullable,
-            "weights_sha256": nullable,
-            "fp16_cached": {"type": "boolean"},
-        })
+        local["properties"].update(
+            {
+                "precision_used": nullable,
+                "weights_sha256": nullable,
+                "fp16_cached": {"type": "boolean"},
+            }
+        )
         text = {"type": "string"}
         hosted = {
-            "model": text, "task": {"const": "matting"}, "backend": {"const": "api:replicate"},
-            "license": text, "source": text, "version": nullable, "billing": text,
-            "cost_note": text, "implemented": {"type": "boolean"},
-            "api_available": {"type": "boolean"}, "inference": {"const": False},
-            "status": text, "hint": nullable,
+            "model": text,
+            "task": {"const": "matting"},
+            "backend": {"const": "api:replicate"},
+            "license": text,
+            "source": text,
+            "version": nullable,
+            "billing": text,
+            "cost_note": text,
+            "implemented": {"type": "boolean"},
+            "api_available": {"type": "boolean"},
+            "inference": {"const": False},
+            "status": text,
+            "hint": nullable,
         }
         return {"type": "object", "oneOf": [local, _object(hosted, tuple(hosted))]}
     if command.name == "superres doctor":
@@ -2014,22 +2142,34 @@ def discover(name: str | None = None, *, agent: bool = False) -> dict[str, Any]:
         output_schema = Result.model_json_schema()
         output_schema["properties"]["data"] = deepcopy(data_schema)
         if command.available and command.name not in {"help", "schema"}:
-            alternatives = [deepcopy(data_schema), _object({}), _object(
-                {"error": {"type": "object"}}, ("error",)
-            )]
+            alternatives = [
+                deepcopy(data_schema),
+                _object({}),
+                _object({"error": {"type": "object"}}, ("error",)),
+            ]
             if command.name.startswith("deploy "):
-                alternatives.append(_object({
-                    "plan": {"type": "object"},
-                    "plan_digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
-                }, ("plan", "plan_digest")))
+                alternatives.append(
+                    _object(
+                        {
+                            "plan": {"type": "object"},
+                            "plan_digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                        },
+                        ("plan", "plan_digest"),
+                    )
+                )
             if "accept_remote" in _input_schema(command.name)["properties"]:
-                alternatives.append(_object({
-                    "remote": {"type": "object"},
-                    "job_digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
-                    "request": {"type": "object"},
-                    "warnings": {"type": "array", "items": {"type": "string"}},
-                    "error": {"type": "object"},
-                }, ("remote", "job_digest", "request", "error")))
+                alternatives.append(
+                    _object(
+                        {
+                            "remote": {"type": "object"},
+                            "job_digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                            "request": {"type": "object"},
+                            "warnings": {"type": "array", "items": {"type": "string"}},
+                            "error": {"type": "object"},
+                        },
+                        ("remote", "job_digest", "request", "error"),
+                    )
+                )
             output_schema["properties"]["data"] = {"anyOf": alternatives}
             output_schema["allOf"] = [
                 {

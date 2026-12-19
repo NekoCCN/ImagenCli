@@ -295,19 +295,24 @@ def test_tui_external_image_opens_and_saves_without_import(workspace, tmp_path, 
                 await pilot.press("escape")
                 assert app.screen is original_screen
                 app._import_destination(external, session.id)
-                await pilot.press("n")
+                await pilot.press("1")
             else:
                 app._import_destination(external)
+            await pilot.pause()
+            assert await pilot.click("#more-model")
+            await pilot.press("1")
             await pilot.pause()
             assert isinstance(app.screen, ModelProcessScreen)
             assert app.screen.path == external
             await pilot.press("S")
+            await pilot.press("1")
             assert isinstance(app.screen, FilePickerScreen)
             await app.screen.dismiss(destination)
             await pilot.pause()
             assert destination.read_bytes() == external.read_bytes()
             destination.write_bytes(b"keep")
             await pilot.press("S")
+            await pilot.press("1")
             await app.screen.dismiss(destination)
             await pilot.pause()
             assert destination.read_bytes() == b"keep"

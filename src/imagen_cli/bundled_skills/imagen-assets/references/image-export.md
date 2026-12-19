@@ -1,6 +1,8 @@
 # Image export
 
-Choose one source. `--file photo.png --format webp` creates `photo.imagen.webp` beside the input. For an artifact, supply its exact ID and `--to FILE`. A file extension sets the format and must match any explicit `--format`. Check installed encoders for PNG, JPEG, WebP, AVIF, BMP, TIFF, GIF, APNG, TGA, QOI, JP2, PPM, PCX, ICO and PDF. Limit ICO dimensions to 256 pixels each.
+Choose one source: `--file PATH` or `--artifact ARTIFACT_ID`. Prefer `--to FILE`. Its extension sets the format and must match any explicit `--format`. For images, `--file photo.png --format webp` creates `photo.imagen.webp` beside the input. Check installed encoders for PNG, JPEG, WebP, AVIF, BMP, TIFF, GIF, APNG, TGA, QOI, JP2, PPM, PCX, ICO and PDF. Limit ICO dimensions to 256 pixels each.
+
+For an explicit library request, replace `--to` with `--store --session SESSION_ID --format FMT`. Use the existing current session ID. Check `data.stored`, `data.session` and `data.artifact.id`. Directory exports, PDF and QOI require `--to`.
 
 ## Fit a delivery limit
 
@@ -37,12 +39,14 @@ Use `--directory DIR --to OTHER_DIR --format FMT`. Keep the trees separate. `--r
 
 ## Video export
 
-Use `video export` for one local file up to 1 GiB. Requires `ffmpeg` and `ffprobe` with `fd:` support and the selected encoders. In the TUI use **More → Export video / GIF**.
+Use `video export` for one file or video artifact up to 1 GiB. The same source and destination choices apply, but local output always needs `--to`. Requires `ffmpeg` and `ffprobe` with `fd:` support and the selected encoders. In the TUI use **More → Export video / GIF**.
 
 ```bash
 imagen schema video export --agent
 imagen video export --file clip.mp4 --to preview.gif --start 0.25 --duration 1 --max-edge 480 --fps 10 --agent
 imagen video export --file clip.mp4 --to small.webm --percent 50 --crf 32 --mute --agent
+imagen video export --file clip.mp4 --store --session SESSION_ID --format mp4 --agent
+imagen video export --artifact ARTIFACT_ID --to sample.gif --agent
 ```
 
 Start and duration are seconds. Use `--percent`, `--max-edge` or a width/height box; output preserves proportions with even dimensions. MP4, M4V, MOV and MKV use H.264/AAC; WebM uses VP9/Opus. Lower CRF means higher quality (0–51). The first audio track is included if present unless muted. GIF has no audio or CRF and defaults to 12 fps. Check `ok`, `status`, `error`, `data.path`, dimensions and bytes; diagnose missing codecs locally rather than uploading the file.

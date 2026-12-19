@@ -71,10 +71,12 @@ def build(
             with Image.open(path) as opened:
                 opened.load()
                 images.append(opened.convert("RGB"))
-            digests.append({
-                "file": str(path.absolute()),
-                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-            })
+            digests.append(
+                {
+                    "file": str(path.absolute()),
+                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                }
+            )
     else:
         identities = sources or []
         if not 1 <= len(identities) <= 100:
@@ -83,7 +85,8 @@ def build(
             raise ValueError("duplicate sheet source")
         if repositories is None or store is None:
             raise ValueError("an artifact source needs a workspace database")
-        owner = _session(repositories, identities, session)
+        if to is None:
+            owner = _session(repositories, identities, session)
         for identity in identities:
             row = repositories.get("artifacts", identity)
             if row is None or row["save_state"] != "published":
@@ -109,65 +112,49 @@ def build(
     buffer = io.BytesIO()
     canvas.save(buffer, format="PNG", optimize=True)
     data = buffer.getvalue()
-    if file_mode:
-        from imagen_cli.application.transfer_service import (
-            default_output_path,
-            write_new_file,
-        )
+    if file_mode or to is not None:
+        from imagen_cli.application.transfer_service import destination_session, save_processed
 
-        assert files is not None
-        destination = Path(to) if to is not None else default_output_path(
-            Path(files[0]), data,
-        )
+        target = None
+        if store_result:
+            if not file_mode or repositories is None:
+                raise ValueError("Choose either --to or --store for library inputs")
+            target = destination_session(repositories, session)
+        if files:
+            source = Path(files[0])
+        else:
+            assert to is not None
+            source = Path(to)
         try:
-            written = write_new_file(destination, data)
+            written = save_processed(repositories, store, target, source, to, data)
         except FileExistsError:
             from imagen_cli import i18n
 
-            raise ValueError(i18n.t(
-                f"Destination already exists: {destination}. "
-                "Choose a new --to path; existing files are never overwritten.",
-                f"目标已存在：{destination}。请换一个 --to 路径；已有文件永不覆盖。",
-            )) from None
-        result: dict[str, Any] = {
+            raise ValueError(
+                i18n.t(
+                    f"Destination already exists: {to or source}. "
+                    "Choose a new --to path; existing files are never overwritten.",
+                    f"目标已存在：{to or source}。请换一个 --to 路径；已有文件永不覆盖。",
+                )
+            ) from None
+        return {
             "mode": "file",
             "provider": "local",
-            "path": written["path"],
-            "bytes": written["bytes"],
-            "sha256": written["sha256"],
-            "stored": False,
+            **written,
             "sources": digests,
         }
-        if store_result:
-            if repositories is None or store is None:
-                raise ValueError("--store needs a workspace; file mode has no database")
-            if session is None:
-                raise ValueError("--store needs --session to file the result under")
-            from imagen_cli.application.transfer_service import import_image
-
-            target_session: str = session
-            if repositories.get("sessions", target_session) is None:
-                found = [
-                    row for row in repositories.list("sessions", name=target_session)
-                    if row.get("deleted_at") is None
-                ]
-                matches: list[str] = [str(row["id"]) for row in found]
-                if len(matches) != 1:
-                    raise KeyError(target_session)
-                target_session = matches[0]
-            imported = import_image(repositories, store, target_session, written["path"])
-            result["stored"] = True
-            result["session"] = target_session
-            result["artifact"] = imported["artifact"]
-        return result
-    if to is not None or store_result:
-        raise ValueError("--to/--store only apply to --files results")
+    if store_result and not session:
+        raise ValueError("--store requires --session ID")
     assert repositories is not None and store is not None
     identity = new_id("art")
     store.stage(
-        identity, data,
+        identity,
+        data,
         origin_manifest={
-            "kind": "sheet", "sources": digests, "columns": columns, "cell": cell,
+            "kind": "sheet",
+            "sources": digests,
+            "columns": columns,
+            "cell": cell,
             "deterministic": True,
         },
     )
@@ -175,8 +162,15 @@ def build(
     repositories.insert(
         "artifact_links",
         {
-            "session_id": owner, "artifact_id": identity, "role": "output",
+            "session_id": owner,
+            "artifact_id": identity,
+            "role": "output",
             "created_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         },
     )
-    return {"artifact": repositories.get("artifacts", identity), "sources": digests}
+    return {
+        "artifact": repositories.get("artifacts", identity),
+        "sources": digests,
+        "stored": True,
+        "session": owner,
+    }

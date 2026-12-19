@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.40
+
+### 中文
+
+- 在 TUI 按 `i` 打开本机图片，再选择转换、压缩、缩放、滤镜、超分或抠图。选择视频会打开视频导出流程。
+- 输入和输出可分别选择 **本机** 或 **库**。默认使用本机文件，库仅指当前会话。按 `t` 进入普通变换，按 `u` 进入模型处理。
+- CLI 和 Skills 同步支持文件与库之间的处理。用 `--file` 或 `--artifact` 选择来源，用 `--to` 另存文件。图片和视频导出可用 `--store --session ID --format FMT` 将结果直接存入库。
+
+### English
+
+- Press `i` to open an image and choose conversion, compression, resizing, filters, upscaling or background removal. Video files open the video export flow.
+- Choose **Local** or **Library** independently for input and output. Local files are the default. Library refers to the current session. Press `t` for transforms or `u` for model processing.
+- The CLI and bundled skills support file and library workflows. Choose `--file` or `--artifact` for input and `--to` for local output. For image and video exports, use `--store --session ID --format FMT` to save the result directly to the library.
+
 ## 0.1.39
 
 ### English

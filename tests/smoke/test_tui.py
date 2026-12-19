@@ -54,10 +54,15 @@ def deps(tmp_path: Path):
     repositories = Repositories(connect(root / "state.sqlite3"))
     store = ArtifactStore(root / "artifacts", repositories)
     for index in range(100):
-        repositories.insert("sessions", {
-            "id": f"ses_{index:032x}", "name": f"session-{index}",
-            "version": index, "created_at": "2026-10-24T00:00:00Z",
-        })
+        repositories.insert(
+            "sessions",
+            {
+                "id": f"ses_{index:032x}",
+                "name": f"session-{index}",
+                "version": index,
+                "created_at": "2026-10-24T00:00:00Z",
+            },
+        )
     recorder = Recorder()
     yield Deps(repositories, store, recorder.audit, recorder.purge, recorder.delete), recorder
     repositories.connection.close()
@@ -373,10 +378,15 @@ def test_preview_describes_the_artifact(deps):
     identity = "art_" + "b" * 32
     store.stage(identity, stream.getvalue())
     store.publish(identity)
-    repositories.insert("artifact_links", {
-        "session_id": "ses_" + "0" * 32, "artifact_id": identity, "role": "output",
-        "created_at": "2026-10-24T00:00:00Z",
-    })
+    repositories.insert(
+        "artifact_links",
+        {
+            "session_id": "ses_" + "0" * 32,
+            "artifact_id": identity,
+            "role": "output",
+            "created_at": "2026-10-24T00:00:00Z",
+        },
+    )
     from imagen_cli.cli.tui import preview
 
     row = repositories.get("artifacts", identity)
@@ -392,11 +402,25 @@ def _publish_output(deps_value, node: int = 0) -> str:
     identity = "art_" + f"{node:032x}"
     deps_value.store.stage(identity, stream.getvalue())
     deps_value.store.publish(identity)
-    deps_value.repositories.insert("artifact_links", {
-        "session_id": f"ses_{node:032x}", "artifact_id": identity, "role": "output",
-        "created_at": "2026-10-24T00:00:00Z",
-    })
+    deps_value.repositories.insert(
+        "artifact_links",
+        {
+            "session_id": f"ses_{node:032x}",
+            "artifact_id": identity,
+            "role": "output",
+            "created_at": "2026-10-24T00:00:00Z",
+        },
+    )
     return identity
+
+
+async def library_studio(app, pilot, key):
+    await pilot.press(key)
+    for output in (False, True):
+        await until(pilot, lambda output=output: getattr(app.screen, "output", None) is output)
+        assert not app.screen.query_one("#location-library").disabled
+        await pilot.press("2")
+    await until(pilot, lambda: bool(app.screen.query("#processing-models, #transform-presets")))
 
 
 def test_transform_preview_writes_only_on_enter(deps):
@@ -414,7 +438,7 @@ def test_transform_preview_writes_only_on_enter(deps):
         app.current = "ses_" + "0" * 32
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            await pilot.press("t")
+            await library_studio(app, pilot, "t")
             await pilot.pause()
             assert calls == []
             await pilot.press("enter")
@@ -436,7 +460,7 @@ def test_transform_default_path_publishes_from_isolated_worker(deps):
         app = WorkbenchApp(deps_value)
         app.current = "ses_" + "0" * 32
         async with app.run_test(size=(100, 30)) as pilot:
-            await pilot.press("t")
+            await library_studio(app, pilot, "t")
             await pilot.pause()
             screen = app.screen
             assert isinstance(screen, TransformScreen)
@@ -473,7 +497,7 @@ def test_transform_escape_cancels_without_publishing(deps, monkeypatch):
         app = WorkbenchApp(deps_value)
         app.current = "ses_" + "0" * 32
         async with app.run_test(size=(100, 30)) as pilot:
-            await pilot.press("t")
+            await library_studio(app, pilot, "t")
             await pilot.pause()
             screen = app.screen
             assert isinstance(screen, TransformScreen)
@@ -506,7 +530,7 @@ def test_transform_param_tuning(deps):
         app.current = "ses_" + "0" * 32
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            await pilot.press("t")
+            await library_studio(app, pilot, "t")
             await pilot.pause()
             await pilot.press("p")
             await pilot.pause()
@@ -590,7 +614,7 @@ def test_transform_intro_display(deps):
         app.current = "ses_" + "0" * 32
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            await pilot.press("t")
+            await library_studio(app, pilot, "t")
             await pilot.pause()
             screen = app.screen
             assert isinstance(screen, TransformScreen)
@@ -631,7 +655,7 @@ def test_all_transform_presets_render_successfully(deps):
         app.current = "ses_" + "0" * 32
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.pause()
-            await pilot.press("t")
+            await library_studio(app, pilot, "t")
             await pilot.pause()
             screen = app.screen
             assert isinstance(screen, TransformScreen)
@@ -659,11 +683,20 @@ def test_all_transform_presets_render_successfully(deps):
 
 def test_providers_refresh_models_uses_the_selection(deps):
     deps_value, _ = deps
-    deps_value.repositories.insert("profiles", {
-        "id": "p1", "name": "p1", "provider": "openai", "family": "images",
-        "base_url": "https://gateway.example/v1", "model_default": "m1",
-        "credential_ref": "env:KEY", "trust_policy": {}, "revision": 1,
-    })
+    deps_value.repositories.insert(
+        "profiles",
+        {
+            "id": "p1",
+            "name": "p1",
+            "provider": "openai",
+            "family": "images",
+            "base_url": "https://gateway.example/v1",
+            "model_default": "m1",
+            "credential_ref": "env:KEY",
+            "trust_policy": {},
+            "revision": 1,
+        },
+    )
     refreshed = []
 
     def refresh(profile):
@@ -685,17 +718,33 @@ def test_providers_refresh_models_uses_the_selection(deps):
 
 def test_model_picker_sets_the_selected_default(deps):
     deps_value, _ = deps
-    deps_value.repositories.insert("profiles", {
-        "id": "p1", "name": "p1", "provider": "openai", "family": "images",
-        "base_url": "https://gateway.example/v1", "model_default": "m-a",
-        "credential_ref": "env:KEY", "trust_policy": {}, "revision": 1,
-    })
+    deps_value.repositories.insert(
+        "profiles",
+        {
+            "id": "p1",
+            "name": "p1",
+            "provider": "openai",
+            "family": "images",
+            "base_url": "https://gateway.example/v1",
+            "model_default": "m-a",
+            "credential_ref": "env:KEY",
+            "trust_policy": {},
+            "revision": 1,
+        },
+    )
     for model in ("m-a", "m-b"):
-        deps_value.repositories.insert("provider_models", {
-            "id": f"p1:{model}", "profile_id": "p1", "model_id": model,
-            "display_name": model, "fetched_at": "2026-10-24T00:00:00Z",
-            "source_url": "https://gateway.example/v1/models", "evidence": "discovered",
-        })
+        deps_value.repositories.insert(
+            "provider_models",
+            {
+                "id": f"p1:{model}",
+                "profile_id": "p1",
+                "model_id": model,
+                "display_name": model,
+                "fetched_at": "2026-10-24T00:00:00Z",
+                "source_url": "https://gateway.example/v1/models",
+                "evidence": "discovered",
+            },
+        )
     used = []
 
     def use(profile, model):
@@ -738,11 +787,20 @@ def test_first_session_is_selected_on_mount(deps):
 def test_generate_defaults_to_the_only_profile(deps):
     deps_value, _ = deps
 
-    deps_value.repositories.insert("profiles", {
-        "id": "p1", "name": "p1", "provider": "openai", "family": "images",
-        "base_url": "https://gateway.example/v1", "model_default": "picked-model",
-        "credential_ref": "env:KEY", "trust_policy": {}, "revision": 1,
-    })
+    deps_value.repositories.insert(
+        "profiles",
+        {
+            "id": "p1",
+            "name": "p1",
+            "provider": "openai",
+            "family": "images",
+            "base_url": "https://gateway.example/v1",
+            "model_default": "picked-model",
+            "credential_ref": "env:KEY",
+            "trust_policy": {},
+            "revision": 1,
+        },
+    )
     deps_value.execute = lambda command, arguments: ("succeeded", {})
     values = {}
 
@@ -766,21 +824,33 @@ def test_consumed_plan_shows_its_result_instead_of_crashing(deps):
     from imagen_cli.domain.primitive import new_id
 
     session_id = new_id("ses")
-    deps_value.repositories.insert("sessions", {
-        "id": session_id, "name": "work", "version": 0,
-        "created_at": "2026-10-24T00:00:00Z",
-    })
+    deps_value.repositories.insert(
+        "sessions",
+        {
+            "id": session_id,
+            "name": "work",
+            "version": 0,
+            "created_at": "2026-10-24T00:00:00Z",
+        },
+    )
     plan_row, approval = PlanningService(deps_value.repositories).create_plan(
         session_id=session_id,
         target_snapshot={
-            "profile_identity": "offline", "profile_revision": 1,
+            "profile_identity": "offline",
+            "profile_revision": 1,
             "endpoint_origin": "https://example.test",
             "allowed_upload_targets": ["https://example.test"],
-            "provider": "openai", "family": "images", "model_revision": "local",
+            "provider": "openai",
+            "family": "images",
+            "model_revision": "local",
         },
-        operation="generate", model="picked-model",
-        normalized_parameters={"count": 1}, prompt_snapshot="cat",
-        input_hashes=[], portable_context={"kind": "none"}, capability_digest="a" * 64,
+        operation="generate",
+        model="picked-model",
+        normalized_parameters={"count": 1},
+        prompt_snapshot="cat",
+        input_hashes=[],
+        portable_context={"kind": "none"},
+        capability_digest="a" * 64,
     )
     deps_value.repositories.update("approvals", approval.id, {"state": "consumed"})
     plan = plan_row.model_dump(mode="json")
@@ -815,8 +885,12 @@ def test_approve_error_is_shown_instead_of_raising(deps):
 
     deps_value.execute = lambda command, arguments: (_ for _ in ()).throw(ValueError("boom"))
     app = WorkbenchApp(deps_value)
-    plan = {"id": "pln_" + "1" * 32, "plan_digest": "a" * 64,
-            "operation": "generate", "model": "picked-model"}
+    plan = {
+        "id": "pln_" + "1" * 32,
+        "plan_digest": "a" * 64,
+        "operation": "generate",
+        "model": "picked-model",
+    }
 
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
@@ -837,15 +911,23 @@ def test_retry_key_rebuilds_the_request(deps):
 
     def execute(command, arguments):
         calls.append(command)
-        return "approval_required", {"plan": {
-            "id": "pln_" + "2" * 32, "plan_digest": "b" * 64,
-            "operation": "generate", "model": "picked-model",
-        }}
+        return "approval_required", {
+            "plan": {
+                "id": "pln_" + "2" * 32,
+                "plan_digest": "b" * 64,
+                "operation": "generate",
+                "model": "picked-model",
+            }
+        }
 
     deps_value.execute = execute
     app = WorkbenchApp(deps_value)
-    plan = {"id": "pln_" + "1" * 32, "plan_digest": "a" * 64,
-            "operation": "generate", "model": "picked-model"}
+    plan = {
+        "id": "pln_" + "1" * 32,
+        "plan_digest": "a" * 64,
+        "operation": "generate",
+        "model": "picked-model",
+    }
 
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
@@ -974,10 +1056,14 @@ def test_generate_plan_requires_approval_before_execution(deps):
     def execute(command, arguments):
         calls.append((command, arguments))
         if command == "generate":
-            return "approval_required", {"plan": {
-                "id": "pln_" + "1" * 32, "plan_digest": "a" * 64,
-                "operation": "generate", "model": "m",
-            }}
+            return "approval_required", {
+                "plan": {
+                    "id": "pln_" + "1" * 32,
+                    "plan_digest": "a" * 64,
+                    "operation": "generate",
+                    "model": "m",
+                }
+            }
         if command == "plan approve":
             return "approved", {}
         return "succeeded", {"job": {"id": "job_" + "1" * 32, "state": "succeeded"}}
@@ -1098,11 +1184,20 @@ def test_command_palette_shows_a_form_even_when_nothing_is_required(deps):
 
 def test_update_form_prefills_the_selected_profile(deps):
     deps_value, _ = deps
-    deps_value.repositories.insert("profiles", {
-        "id": "p1", "name": "p1", "provider": "openai", "family": "images",
-        "base_url": "https://gateway.example/v1", "model_default": "m1",
-        "credential_ref": "env:KEY", "trust_policy": {}, "revision": 3,
-    })
+    deps_value.repositories.insert(
+        "profiles",
+        {
+            "id": "p1",
+            "name": "p1",
+            "provider": "openai",
+            "family": "images",
+            "base_url": "https://gateway.example/v1",
+            "model_default": "m1",
+            "credential_ref": "env:KEY",
+            "trust_policy": {},
+            "revision": 3,
+        },
+    )
     saved = []
 
     def profile_set(parameters):
@@ -1121,11 +1216,18 @@ def test_update_form_prefills_the_selected_profile(deps):
             await pilot.pause()
 
     asyncio.run(run())
-    assert saved == [{
-        "profile": "p1", "provider": "openai", "family": "images",
-        "base_url": "https://gateway.example/v1", "model_default": "m1",
-        "models_path": "/v1/models", "credential_ref": "env:KEY", "revision": 3,
-    }]
+    assert saved == [
+        {
+            "profile": "p1",
+            "provider": "openai",
+            "family": "images",
+            "base_url": "https://gateway.example/v1",
+            "model_default": "m1",
+            "models_path": "/v1/models",
+            "credential_ref": "env:KEY",
+            "revision": 3,
+        }
+    ]
 
 
 def test_provider_form_accepts_a_direct_api_key(deps):
@@ -1174,10 +1276,15 @@ def _link_output(deps_value, node: int, colour: str) -> str:
     identity = "art_" + f"{node:032x}"
     deps_value.store.stage(identity, stream.getvalue())
     deps_value.store.publish(identity)
-    deps_value.repositories.insert("artifact_links", {
-        "session_id": "ses_" + "0" * 32, "artifact_id": identity, "role": "output",
-        "created_at": "2026-10-24T00:00:00Z",
-    })
+    deps_value.repositories.insert(
+        "artifact_links",
+        {
+            "session_id": "ses_" + "0" * 32,
+            "artifact_id": identity,
+            "role": "output",
+            "created_at": "2026-10-24T00:00:00Z",
+        },
+    )
     return identity
 
 
@@ -1322,8 +1429,12 @@ def test_plan_execution_is_async_and_cannot_be_dismissed(deps):
 
     deps_value.execute = execute
     app = WorkbenchApp(deps_value)
-    plan = {"id": "pln_" + "1" * 32, "plan_digest": "a" * 64,
-            "operation": "generate", "model": "picked-model"}
+    plan = {
+        "id": "pln_" + "1" * 32,
+        "plan_digest": "a" * 64,
+        "operation": "generate",
+        "model": "picked-model",
+    }
 
     async def run():
         async with app.run_test(size=(100, 30)) as pilot:
@@ -1354,7 +1465,8 @@ def test_worker_executor_uses_an_isolated_workspace(tmp_path):
     repositories = Repositories(connect(root / "state.sqlite3"))
     store = ArtifactStore(root / "artifacts", repositories)
     deps = Deps(
-        repositories, store,
+        repositories,
+        store,
         execute=lambda command, arguments: (_ for _ in ()).throw(AssertionError("main")),
         workspace_root=root,
     )
@@ -1384,12 +1496,15 @@ def test_tui_delete_artifact_key_binding(deps):
 
     store.stage(art_id, raw)
     store.publish(art_id)
-    repositories.insert("artifact_links", {
-        "session_id": session_id,
-        "artifact_id": art_id,
-        "role": "output",
-        "created_at": "2026-10-24T00:00:00Z",
-    })
+    repositories.insert(
+        "artifact_links",
+        {
+            "session_id": session_id,
+            "artifact_id": art_id,
+            "role": "output",
+            "created_at": "2026-10-24T00:00:00Z",
+        },
+    )
 
     app = WorkbenchApp(deps_value)
 
@@ -1421,7 +1536,6 @@ def test_tui_delete_artifact_key_binding(deps):
             assert len(links) == 0
 
     asyncio.run(run())
-
 
 
 def test_toggle_language_updates_visible_labels(deps):
@@ -1487,18 +1601,37 @@ def test_detail_shows_the_endpoint_name_not_its_id(deps):
     deps_value, _ = deps
     repositories = deps_value.repositories
     identity = "ses_" + "e" * 32
-    repositories.insert("sessions", {
-        "id": identity, "name": "cel-poster", "version": 1,
-        "created_at": "2026-10-24T00:00:00Z",
-    })
-    repositories.insert("profiles", {
-        "id": "prf_" + "a" * 32, "name": "local-openai", "provider": "openai",
-        "family": "images", "base_url": "https://example.test", "revision": 1,
-        "model_default": "flux-dev", "credential_ref": "private-reference", "trust_policy": {},
-    })
-    repositories.update("sessions", identity, {
-        "default_profile_id": "prf_" + "a" * 32, "default_model": "flux-dev",
-    })
+    repositories.insert(
+        "sessions",
+        {
+            "id": identity,
+            "name": "cel-poster",
+            "version": 1,
+            "created_at": "2026-10-24T00:00:00Z",
+        },
+    )
+    repositories.insert(
+        "profiles",
+        {
+            "id": "prf_" + "a" * 32,
+            "name": "local-openai",
+            "provider": "openai",
+            "family": "images",
+            "base_url": "https://example.test",
+            "revision": 1,
+            "model_default": "flux-dev",
+            "credential_ref": "private-reference",
+            "trust_policy": {},
+        },
+    )
+    repositories.update(
+        "sessions",
+        identity,
+        {
+            "default_profile_id": "prf_" + "a" * 32,
+            "default_model": "flux-dev",
+        },
+    )
 
     async def run():
         app = WorkbenchApp(deps_value)
@@ -1588,10 +1721,15 @@ def test_long_session_names_truncate_with_an_ellipsis(deps):
     deps_value, _ = deps
     repositories = deps_value.repositories
     identity = "ses_" + "f" * 32
-    repositories.insert("sessions", {
-        "id": identity, "name": "anime-cel-chapter-12-final", "version": 7,
-        "created_at": "2026-10-24T00:00:00Z",
-    })
+    repositories.insert(
+        "sessions",
+        {
+            "id": identity,
+            "name": "anime-cel-chapter-12-final",
+            "version": 7,
+            "created_at": "2026-10-24T00:00:00Z",
+        },
+    )
 
     async def run():
         from rich.cells import cell_len
@@ -1641,9 +1779,7 @@ def test_palette_superres_fetch_offers_the_cli_weights_catalog(deps):
             app._open_command("superres fetch")
             await pilot.pause()
             selector = app.screen.query_one("#model", Select)
-            shown = [
-                str(prompt) for prompt, value in selector._options if value is not Select.NULL
-            ]
+            shown = [str(prompt) for prompt, value in selector._options if value is not Select.NULL]
             assert shown == [label for label, _ in fetch_choices()]
             assert any("x |" in label for label in shown)
 
@@ -1675,9 +1811,7 @@ def test_palette_skills_install_offers_the_cli_target_checklist(deps):
             assert all(" \u2192 " in prompt for prompt in prompts)
             ticked = [prompt[:3] for prompt in prompts]
             assert ticked[0] == "[ ]"
-            assert ticked[1:] == [
-                "[x]" if label in preselected else "[ ]" for label in labels
-            ]
+            assert ticked[1:] == ["[x]" if label in preselected else "[ ]" for label in labels]
             assert app.screen.agents == preselected
 
     asyncio.run(run())
@@ -1689,11 +1823,20 @@ def test_palette_offers_known_profiles_but_creation_still_types_its_own(deps):
     deps_value, _ = deps
     deps_value.execute = lambda command, arguments: ("succeeded", {})
     repositories = deps_value.repositories
-    repositories.insert("profiles", {
-        "id": "prf_" + "a" * 32, "name": "local-openai", "provider": "openai",
-        "family": "images", "base_url": "https://example.test", "revision": 1,
-        "model_default": "flux-dev", "credential_ref": "private-reference", "trust_policy": {},
-    })
+    repositories.insert(
+        "profiles",
+        {
+            "id": "prf_" + "a" * 32,
+            "name": "local-openai",
+            "provider": "openai",
+            "family": "images",
+            "base_url": "https://example.test",
+            "revision": 1,
+            "model_default": "flux-dev",
+            "credential_ref": "private-reference",
+            "trust_policy": {},
+        },
+    )
     identity = "prf_" + "a" * 32
 
     async def run():
@@ -1739,9 +1882,7 @@ def test_palette_skills_targets_submit_as_the_cli_flags(deps, tmp_path, monkeypa
             listing.deselect_all()
             listing.toggle("claude-code")
             await until(pilot, lambda: screen.agents == ["claude-code"])
-            screen.table.move_cursor(
-                row=[row["name"] for row in screen.rows].index("imagen")
-            )
+            screen.table.move_cursor(row=[row["name"] for row in screen.rows].index("imagen"))
             await pilot.pause()
             screen.action_install()
             for _ in range(40):
@@ -1788,18 +1929,15 @@ def test_superres_screen_lists_every_local_model_family(deps, monkeypatch, tmp_p
             table = app.screen.query_one("#superres-table", DataTable)
             assert table.row_count == len(MANIFEST) + len(matting.MANIFEST)
             rows = [
-                [str(cell) for cell in table.get_row_at(index)]
-                for index in range(table.row_count)
+                [str(cell) for cell in table.get_row_at(index)] for index in range(table.row_count)
             ]
             assert [row[0] for row in rows] == [
                 row["model"] for row in [*expected, *matting_models]
             ]
             # The family column distinguishes the two catalogs in one flat table.
             assert {row[3] for row in rows[: len(expected)]} == {"超分"}
-            assert {row[3] for row in rows[len(expected):]} == {"抠图"}
-            downloaded = {
-                row["model"]: row["downloaded"] for row in [*expected, *matting_models]
-            }
+            assert {row[3] for row in rows[len(expected) :]} == {"抠图"}
+            downloaded = {row["model"]: row["downloaded"] for row in [*expected, *matting_models]}
             for row in rows:
                 assert ("已下载" in row[-1]) is downloaded[row[0]]
 
@@ -1850,9 +1988,9 @@ def test_superres_screen_asks_before_downloading(deps, monkeypatch, tmp_path):
             app.pop_screen()
             await pilot.pause()
             assert type(app.screen).__name__ == "SuperresScreen"
-            assert "已下载" in app.screen.query_one(
-                "#superres-table", DataTable
-            ).get_row_at(index)[-1]
+            assert (
+                "已下载" in app.screen.query_one("#superres-table", DataTable).get_row_at(index)[-1]
+            )
 
     asyncio.run(run())
 
@@ -1965,10 +2103,15 @@ def test_palette_artifact_field_offers_the_current_session_artifacts(deps):
         Image.new("RGB", (8, 8), colour).save(buffer, format="PNG")
         deps_value.store.stage(identity, buffer.getvalue())
         deps_value.store.publish(identity)
-        deps_value.repositories.insert("artifact_links", {
-            "session_id": f"ses_{0:032x}", "artifact_id": identity, "role": "output",
-            "created_at": "2026-10-24T00:00:00Z",
-        })
+        deps_value.repositories.insert(
+            "artifact_links",
+            {
+                "session_id": f"ses_{0:032x}",
+                "artifact_id": identity,
+                "role": "output",
+                "created_at": "2026-10-24T00:00:00Z",
+            },
+        )
         identities.append(identity)
 
     async def run():
@@ -2027,9 +2170,7 @@ def test_superres_state_column_stays_on_screen(deps, monkeypatch, tmp_path):
                 await pilot.pause()
                 table = app.screen.query_one("#superres-table", DataTable)
                 panel = app.screen.query_one("#superres")
-                total = sum(
-                    column.get_render_width(table) for column in table.columns.values()
-                )
+                total = sum(column.get_render_width(table) for column in table.columns.values())
                 assert total <= panel.content_size.width
                 visible = "\n".join(
                     "".join(segment.text for segment in strip)
@@ -2051,18 +2192,33 @@ def test_palette_models_use_follows_the_chosen_profile(deps):
     for seed, models in (("a", ["flux-dev"]), ("b", ["sdxl", "sdxl-turbo"])):
         identity = "prf_" + seed * 32
         identities[seed] = identity
-        repositories.insert("profiles", {
-            "id": identity, "name": f"profile-{seed}", "provider": "openai",
-            "family": "images", "base_url": "https://example.test", "revision": 1,
-            "model_default": models[0], "credential_ref": "private-reference",
-            "trust_policy": {},
-        })
+        repositories.insert(
+            "profiles",
+            {
+                "id": identity,
+                "name": f"profile-{seed}",
+                "provider": "openai",
+                "family": "images",
+                "base_url": "https://example.test",
+                "revision": 1,
+                "model_default": models[0],
+                "credential_ref": "private-reference",
+                "trust_policy": {},
+            },
+        )
         for model in models:
-            repositories.insert("provider_models", {
-                "id": f"{identity}:{model}", "profile_id": identity, "model_id": model,
-                "display_name": model, "fetched_at": "2026-10-24T00:00:00Z",
-                "source_url": "https://example.test/v1/models", "evidence": "discovered",
-            })
+            repositories.insert(
+                "provider_models",
+                {
+                    "id": f"{identity}:{model}",
+                    "profile_id": identity,
+                    "model_id": model,
+                    "display_name": model,
+                    "fetched_at": "2026-10-24T00:00:00Z",
+                    "source_url": "https://example.test/v1/models",
+                    "evidence": "discovered",
+                },
+            )
 
     def options(form):
         selector = form.query_one("#id-choice", Select)
@@ -2114,8 +2270,9 @@ def test_checklist_tick_text_follows_the_toggle(deps):
             screen = app.screen
             lister = screen.query_one("#skills-agents", SelectionList)
             first_value = lister.options[1].value
-            assert str(lister.options[1].prompt).startswith("[x]") or \
-                str(lister.options[1].prompt).startswith("[ ]")
+            assert str(lister.options[1].prompt).startswith("[x]") or str(
+                lister.options[1].prompt
+            ).startswith("[ ]")
             lister.focus()
             lister.deselect_all()
             lister.toggle(first_value)
@@ -2140,8 +2297,9 @@ def test_palette_sheet_in_empty_workspace(tmp_path):
 
     async def run():
         with Container(workspace=str(tmp_path / "work")) as container:
-            app = WorkbenchApp(Deps(container.repositories, container.artifact_store,
-                                    execute=container.execute))
+            app = WorkbenchApp(
+                Deps(container.repositories, container.artifact_store, execute=container.execute)
+            )
             async with app.run_test(size=(100, 35)) as pilot:
                 app._open_command("sheet")
                 await pilot.pause()
@@ -2165,9 +2323,15 @@ def test_palette_sheet_artifacts_follow_the_session_field(deps):
     deps_value.execute = lambda command, arguments: ("succeeded", {})
     first = f"ses_{0:032x}"
     second = "ses_" + "9" * 32
-    deps_value.repositories.insert("sessions", {
-        "id": second, "name": "second", "version": 0, "created_at": "2026-10-24T00:00:00Z",
-    })
+    deps_value.repositories.insert(
+        "sessions",
+        {
+            "id": second,
+            "name": "second",
+            "version": 0,
+            "created_at": "2026-10-24T00:00:00Z",
+        },
+    )
     seeded = {first: [], second: []}
     for session, seeds in ((first, "ab"), (second, "cd")):
         for seed in seeds:
@@ -2176,10 +2340,15 @@ def test_palette_sheet_artifacts_follow_the_session_field(deps):
             Image.new("RGB", (8, 8), "red").save(buffer, format="PNG")
             deps_value.store.stage(identity, buffer.getvalue())
             deps_value.store.publish(identity)
-            deps_value.repositories.insert("artifact_links", {
-                "session_id": session, "artifact_id": identity, "role": "output",
-                "created_at": "2026-10-24T00:00:00Z",
-            })
+            deps_value.repositories.insert(
+                "artifact_links",
+                {
+                    "session_id": session,
+                    "artifact_id": identity,
+                    "role": "output",
+                    "created_at": "2026-10-24T00:00:00Z",
+                },
+            )
             seeded[session].append(identity)
 
     async def run():
@@ -2296,16 +2465,21 @@ def test_transform_panel_asks_before_running_a_local_model(deps, tmp_path, monke
     Image.new("RGB", (16, 16), "red").save(buffer, format="PNG")
     deps_value.store.stage(identity, buffer.getvalue())
     deps_value.store.publish(identity)
-    deps_value.repositories.insert("artifact_links", {
-        "session_id": session, "artifact_id": identity, "role": "output",
-        "created_at": "2026-10-24T00:00:00Z",
-    })
+    deps_value.repositories.insert(
+        "artifact_links",
+        {
+            "session_id": session,
+            "artifact_id": identity,
+            "role": "output",
+            "created_at": "2026-10-24T00:00:00Z",
+        },
+    )
 
     async def run():
         app = WorkbenchApp(deps_value)
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
-            await pilot.press("u")
+            await library_studio(app, pilot, "u")
             await pilot.pause()
             screen = app.screen
             assert type(screen).__name__ == "ModelProcessScreen"
@@ -2323,9 +2497,17 @@ def test_transform_panel_asks_before_running_a_local_model(deps, tmp_path, monke
             app.screen.dismiss(True)
             await pilot.pause()
             assert len(calls) == 1
-            assert calls[0][1] == [{"op": "superres", "params": {
-                "model": "realesr-animevideov3", "accept": True, "tile": 256, "overlap": 16,
-            }}]
+            assert calls[0][1] == [
+                {
+                    "op": "superres",
+                    "params": {
+                        "model": "realesr-animevideov3",
+                        "accept": True,
+                        "tile": 256,
+                        "overlap": 16,
+                    },
+                }
+            ]
             deps_value.execute = lambda _command, _arguments: ("succeeded", {})
             await pilot.click("#action-more")
             await until(pilot, lambda: bool(app.screen.query("#more-actions")))
@@ -2359,10 +2541,15 @@ def test_model_shortcut_processes_external_file(tmp_path, monkeypatch, size, sto
     store = ArtifactStore(tmp_path / "artifacts", repositories)
     session = "ses_" + "a" * 32
     if store_result:
-        repositories.insert("sessions", {
-            "id": session, "name": "destination", "version": 0,
-            "created_at": "2026-10-24T00:00:00Z",
-        })
+        repositories.insert(
+            "sessions",
+            {
+                "id": session,
+                "name": "destination",
+                "version": 0,
+                "created_at": "2026-10-24T00:00:00Z",
+            },
+        )
     calls = []
     output = tmp_path / "external.imagen.png"
     digest = "a" * 64
@@ -2380,17 +2567,21 @@ def test_model_shortcut_processes_external_file(tmp_path, monkeypatch, size, sto
         app = WorkbenchApp(Deps(repositories, store, execute=execute))
         async with app.run_test(size=size) as pilot:
             await pilot.press("u")
+            await pilot.press("1")
             await pilot.pause()
             assert isinstance(app.screen, FilePickerScreen)
             picker = app.screen
             table = picker.query_one("#picker-list", DataTable)
             table.move_cursor(row=picker.entries().index(source))
             await pilot.press("enter")
+            await until(pilot, lambda: bool(app.screen.query("#location-local")))
+            await pilot.press("1")
             await until(pilot, lambda: isinstance(app.screen, ModelProcessScreen))
             screen = app.screen
             assert isinstance(screen, ModelProcessScreen)
-            screen.table.move_cursor(row=next(i for i, row in enumerate(screen.rows)
-                                              if row["model"] == model))
+            screen.table.move_cursor(
+                row=next(i for i, row in enumerate(screen.rows) if row["model"] == model)
+            )
             destination = screen.query_one("#model-destination", Select)
             assert destination.value == "file"
             if store_result:
@@ -2415,8 +2606,14 @@ def test_model_shortcut_processes_external_file(tmp_path, monkeypatch, size, sto
 
     try:
         asyncio.run(run())
-        expected = {"file": str(source), "model": model, "tile": 256, "overlap": 16,
-                    "timeout": 900.0, "accept": True}
+        expected = {
+            "file": str(source),
+            "model": model,
+            "tile": 256,
+            "overlap": 16,
+            "timeout": 900.0,
+            "accept": True,
+        }
         if store_result:
             expected.update(store=True, session=session)
         expected_calls = [("superres run", expected)]
@@ -2451,27 +2648,34 @@ def test_local_model_chooser_offers_to_download_a_missing_model(deps, monkeypatc
 
     deps_value.execute = execute
     deps_value.transform = lambda artifact, pipeline, session: (
-        runs.append(pipeline), {"artifact": {"id": "art_" + "f" * 32}}
+        runs.append(pipeline),
+        {"artifact": {"id": "art_" + "f" * 32}},
     )[1]
     identity = "art_" + "f" * 32
     buffer = BytesIO()
     Image.new("RGB", (16, 16), "blue").save(buffer, format="PNG")
     deps_value.store.stage(identity, buffer.getvalue())
     deps_value.store.publish(identity)
-    deps_value.repositories.insert("artifact_links", {
-        "session_id": f"ses_{0:032x}", "artifact_id": identity, "role": "output",
-        "created_at": "2026-10-24T00:00:00Z",
-    })
+    deps_value.repositories.insert(
+        "artifact_links",
+        {
+            "session_id": f"ses_{0:032x}",
+            "artifact_id": identity,
+            "role": "output",
+            "created_at": "2026-10-24T00:00:00Z",
+        },
+    )
     model = "realesr-animevideov3"
-    assert catalog()["models"][[r["model"] for r in catalog()["models"]].index(model)][
-        "downloaded"
-    ] is False
+    assert (
+        catalog()["models"][[r["model"] for r in catalog()["models"]].index(model)]["downloaded"]
+        is False
+    )
 
     async def run():
         app = WorkbenchApp(deps_value)
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
-            await pilot.press("u")
+            await library_studio(app, pilot, "u")
             await pilot.pause()
             chooser = app.screen
             table = chooser.query_one("#processing-models", DataTable)
@@ -2489,40 +2693,73 @@ def test_local_model_chooser_offers_to_download_a_missing_model(deps, monkeypatc
             await pilot.pause()
             assert commands == [("superres fetch", {"model": model, "accept": True})]
             assert runs == []
-            row = next(table.get_row_at(i) for i in range(table.row_count)
-                       if str(table.get_row_at(i)[0]) == model)
+            row = next(
+                table.get_row_at(i)
+                for i in range(table.row_count)
+                if str(table.get_row_at(i)[0]) == model
+            )
             assert "已下载" in str(row[-1])
             chooser.action_apply()
             await pilot.pause()
             assert type(app.screen).__name__ == "ConfirmScreen"
             await app.screen.dismiss(True)
             await pilot.pause()
-            assert runs == [[{"op": "superres", "params": {
-                "model": model, "accept": True, "tile": 256, "overlap": 16,
-            }}]]
+            assert runs == [
+                [
+                    {
+                        "op": "superres",
+                        "params": {
+                            "model": model,
+                            "accept": True,
+                            "tile": 256,
+                            "overlap": 16,
+                        },
+                    }
+                ]
+            ]
 
     asyncio.run(run())
 
 
 def _route_session(deps_value, provider, family, model, base_url, identity):
-    deps_value.repositories.insert("profiles", {
-        "id": identity, "name": identity, "provider": provider, "family": family,
-        "base_url": base_url, "model_default": model,
-        "credential_ref": "env:KEY", "trust_policy": {}, "revision": 1,
-    })
+    deps_value.repositories.insert(
+        "profiles",
+        {
+            "id": identity,
+            "name": identity,
+            "provider": provider,
+            "family": family,
+            "base_url": base_url,
+            "model_default": model,
+            "credential_ref": "env:KEY",
+            "trust_policy": {},
+            "revision": 1,
+        },
+    )
     session = "ses_" + identity.rjust(32, "0")
-    deps_value.repositories.insert("sessions", {
-        "id": session, "name": identity, "version": 0, "created_at": "2026-10-24T00:00:00Z",
-        "default_profile_id": identity, "default_model": model,
-    })
+    deps_value.repositories.insert(
+        "sessions",
+        {
+            "id": session,
+            "name": identity,
+            "version": 0,
+            "created_at": "2026-10-24T00:00:00Z",
+            "default_profile_id": identity,
+            "default_model": model,
+        },
+    )
     return session
 
 
 def test_generate_keeps_the_pixel_prefill_only_where_the_route_takes_a_size(deps):
     deps_value, _ = deps
     session = _route_session(
-        deps_value, "openai", "images", "gpt-image-2.5-sunburst",
-        "https://api.openai.com/v1", "p-openai",
+        deps_value,
+        "openai",
+        "images",
+        "gpt-image-2.5-sunburst",
+        "https://api.openai.com/v1",
+        "p-openai",
     )
     deps_value.execute = lambda command, arguments: ("succeeded", {})
 
@@ -2542,16 +2779,25 @@ def test_generate_keeps_the_pixel_prefill_only_where_the_route_takes_a_size(deps
 def test_generate_leaves_gemini_geometry_empty_and_offers_the_documented_tiers(deps):
     deps_value, _ = deps
     session = _route_session(
-        deps_value, "gemini", "generate_content", "gemini-3.1-flash-image",
-        "https://generativelanguage.googleapis.com/v1beta", "p-gemini",
+        deps_value,
+        "gemini",
+        "generate_content",
+        "gemini-3.1-flash-image",
+        "https://generativelanguage.googleapis.com/v1beta",
+        "p-gemini",
     )
     calls = []
 
     def execute(command, arguments):
         calls.append((command, arguments))
-        return "approval_required", {"plan": {"id": "pln_" + "1" * 32,
-                                             "plan_digest": "a" * 64,
-                                             "operation": "generate", "model": "m"}}
+        return "approval_required", {
+            "plan": {
+                "id": "pln_" + "1" * 32,
+                "plan_digest": "a" * 64,
+                "operation": "generate",
+                "model": "m",
+            }
+        }
 
     deps_value.execute = execute
 
@@ -2583,12 +2829,20 @@ def test_generate_leaves_gemini_geometry_empty_and_offers_the_documented_tiers(d
 def test_switching_to_a_route_without_pixels_clears_the_pixel_field(deps):
     deps_value, _ = deps
     session = _route_session(
-        deps_value, "openai", "images", "gpt-image-2.5-sunburst",
-        "https://api.openai.com/v1", "p-openai",
+        deps_value,
+        "openai",
+        "images",
+        "gpt-image-2.5-sunburst",
+        "https://api.openai.com/v1",
+        "p-openai",
     )
     _route_session(
-        deps_value, "gemini", "generate_content", "gemini-3.1-flash-image",
-        "https://generativelanguage.googleapis.com/v1beta", "p-gemini",
+        deps_value,
+        "gemini",
+        "generate_content",
+        "gemini-3.1-flash-image",
+        "https://generativelanguage.googleapis.com/v1beta",
+        "p-gemini",
     )
     deps_value.execute = lambda command, arguments: ("succeeded", {})
 
@@ -2612,13 +2866,17 @@ def test_matting_presets_ask_for_matting_weights():
     from imagen_cli.application.operator_catalog import PRESETS
     from imagen_cli.cli.tui.app import _pipeline_model_family
 
-    matte = [name for name, steps in PRESETS.items()
-             if any(step.get("op") == "matte" for step in steps)]
+    matte = [
+        name for name, steps in PRESETS.items() if any(step.get("op") == "matte" for step in steps)
+    ]
     assert matte, "no matting preset is registered"
     for name in matte:
         assert _pipeline_model_family(PRESETS[name]) == "matting"
-    superres = [name for name, steps in PRESETS.items()
-                if any(step.get("op") == "superres" for step in steps)]
+    superres = [
+        name
+        for name, steps in PRESETS.items()
+        if any(step.get("op") == "superres" for step in steps)
+    ]
     for name in superres:
         assert _pipeline_model_family(PRESETS[name]) == "superres"
     assert _pipeline_model_family([{"op": "sharpen"}]) is None

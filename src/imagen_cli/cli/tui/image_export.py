@@ -65,6 +65,10 @@ def export_lines(status: str, data: dict[str, Any]) -> list[str]:
         lines = [" · ".join(details)]
         if "saved_percent" in data:
             lines.append(_size_change(data))
+        if data.get("stored"):
+            artifact = data.get("artifact") or {}
+            identity = artifact.get("id") if isinstance(artifact, dict) else artifact
+            return [*lines, t("Library · ", "库 · ") + str(identity or data.get("artifact_id", ""))]
         return [*lines, str(data["path"])]
     if status == "not_found":
         return [t("Session image not found.", "找不到会话产物。")]
@@ -82,9 +86,18 @@ class ExportForm(ChoiceForm):
     formats: dict[str, str]
     hint: str
 
+    def __init__(
+        self, *args: Any, routed: bool = False, library: bool = False, **kwargs: Any
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self.routed = routed
+        self.library = library
+
     def compose(self) -> ComposeResult:
         self.specs = discover(self.command)["input_schema"]["properties"]
         self.defaults = {key: value for key, _, value in self.fields}
+        self.defaults.setdefault("to", "")
+        self.defaults.setdefault("artifact", "")
         self.choices["resize"] = [
             (t("Original size", "原始尺寸"), "original"),
             (t("Percentage", "按百分比"), "percent"),
@@ -98,7 +111,7 @@ class ExportForm(ChoiceForm):
         ]
         self.defaults["format"] = self.defaults["format"] or "auto"
         for key, spec in self.specs.items():
-            if spec.get("type") == "boolean":
+            if spec.get("type") == "boolean" and key in self.defaults:
                 self.choices[key] = [(t("No", "否"), "false"), (t("Yes", "是"), "true")]
                 self.defaults[key] = self.defaults[key] or "false"
         self.hints = {
@@ -106,6 +119,27 @@ class ExportForm(ChoiceForm):
             "height": t("Auto if width set", "仅填宽度时自动计算"),
         }
         self.labels = self.media_fields()
+        if self.library:
+            self.labels.pop("to")
+            self.hint = t(
+                "Only the result is added to the current session.",
+                "只将结果存入当前会话，原件不变。",
+            )
+            self.choices["format"] = [
+                pair for pair in self.choices["format"] if pair[1] not in {"pdf", "qoi"}
+            ]
+            self.choices["format"][0] = (t("Choose a format", "请选择格式"), "auto")
+        if self.routed:
+            location = t("Library", "库") if self.library else t("Local", "本机")
+            self.heading += "  →  " + location
+            if self.defaults["artifact"]:
+                self.labels = {"artifact": t("Library", "库"), **self.labels}
+                self.labels.pop("file")
+                self.labels.pop("source", None)
+            else:
+                self.labels.pop("artifact", None)
+                if "source" in self.labels:
+                    self.choices["source"] = self.choices["source"][: 1 if self.library else 2]
         self.labels.update(
             {
                 "resize": t("Resize", "调整尺寸"),
@@ -126,7 +160,7 @@ class ExportForm(ChoiceForm):
                         yield Static(label, classes="field-label", id="label-" + key)
                         default = self.defaults[key]
                         if key in self.choices:
-                            manual = key == "artifact"
+                            manual = key == "artifact" and key in self.custom
                             options = list(self.choices[key])
                             if manual:
                                 options.append((t("Manual ID", "手动输入标识"), "custom"))
@@ -136,7 +170,7 @@ class ExportForm(ChoiceForm):
                                 allow_blank=False,
                                 id="artifact-choice" if manual else key,
                             )
-                        if key not in self.choices or key == "artifact":
+                        if key not in self.choices or key in self.custom:
                             yield Input(value=default, placeholder=self.hints.get(key, ""), id=key)
             yield Static(self.hint, id="form-status", classes="panel-hint")
             with Horizontal(classes="dialog-actions"):
@@ -171,7 +205,7 @@ class ExportForm(ChoiceForm):
     def _sync_fields(self) -> None:
         resize = self.field_value("resize")
         extension = self.field_value("format")
-        if extension == "auto" and self._source() != "directory":
+        if extension == "auto" and self._source() != "directory" and not self.library:
             extension = Path(self.field_value("to").strip()).suffix[1:].lower()
         active = {self._source(), "to", "format", "resize"} | self.media_active(extension)
         if resize != "original":
@@ -194,11 +228,13 @@ class ExportForm(ChoiceForm):
         self.active_fields = active
 
     def _source(self) -> str:
+        if self.routed and self.defaults["artifact"]:
+            return "artifact"
         return self.field_value("source") if "source" in self.labels else "file"
 
     def values(self) -> dict[str, str]:
         self._sync_fields()
-        values = super().values()
+        values = {key: self.field_value(key).strip() for key in self.labels if key in self.specs}
         if values["format"] == "auto":
             values.pop("format")
         return {key: value for key, value in values.items() if key in self.active_fields and value}
@@ -335,13 +371,15 @@ class ImageExportForm(ExportForm):
 
     def media_active(self, extension: str) -> set[str]:
         source = self._source()
-        self.query_one("#to", Input).placeholder = (
+        placeholder = (
             t("Separate output directory", "独立输出目录")
             if source == "directory"
             else t("New file · blank: NAME.imagen.EXT", "新文件 · 留空：原名.imagen.扩展名")
             if source == "file"
             else t("New output file", "新建输出文件")
         )
+        if not self.library:
+            self.query_one("#to", Input).placeholder = placeholder
         active = {"source", "background", "alpha", "opacity", "animated"}
         if source == "directory":
             active.add("recursive")
@@ -376,7 +414,7 @@ class ImageExportForm(ExportForm):
     def required_fields(self, values: dict[str, str]) -> list[str]:
         source = self._source()
         required = [source]
-        if source != "file":
+        if source != "file" and not self.library:
             required.append("to")
         if source == "directory" or "to" not in values:
             required.append("format")
@@ -408,6 +446,9 @@ class ImageExportForm(ExportForm):
 
 class VideoExportForm(ExportForm):
     command = "video export"
+
+    def required_fields(self, values: dict[str, str]) -> list[str]:
+        return [self._source(), "format" if self.library else "to"]
 
     def media_fields(self) -> dict[str, str]:
         self.formats = {key: key for key in self.specs["format"]["enum"]}
@@ -446,7 +487,7 @@ class VideoExportForm(ExportForm):
 
     def media_valid(self, values: dict[str, str]) -> bool:
         for key in ("file", "to"):
-            path = values[key]
+            path = values.get(key, "")
             if path.startswith(("//", "\\\\")) or "://" in path:
                 self._invalid(key, t("Enter a local file path.", "请输入本地文件路径。"))
                 return False

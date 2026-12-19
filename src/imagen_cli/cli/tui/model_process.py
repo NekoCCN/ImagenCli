@@ -70,6 +70,7 @@ class ModelProcessScreen(Modal[bool]):
     def __init__(self, deps: Deps, artifact: str | None, session: str | None, path: Path) -> None:
         super().__init__()
         self.deps, self.artifact, self.session, self.path = deps, artifact, session, path
+        self.local_target: Path | None = None
         self.running = False
         self.cancelled = Event()
         self.rows: list[dict[str, Any]] = []
@@ -86,25 +87,42 @@ class ModelProcessScreen(Modal[bool]):
         self.description = Static(id="model-description")
         self.dimensions = Static(id="model-source-size")
         self.status = Static(id="model-status")
-        self.filter = Select([
-            (t("All models", "全部模型"), "all"), ("ACG", "acg"),
-            (t("Restoration", "修复"), "restoration"),
-            (t("General", "通用"), "general"),
-        ], value="all", allow_blank=False, id="model-filter")
-        self.backend = Select([
-            (t("Auto backend", "自动后端"), "auto"),
-            *[(name.upper(), name) for name in superres.PROVIDERS],
-        ], value="auto", allow_blank=False, id="model-backend")
-        self.mode = Select([
-            (t("Local · foreground", "本地 · 前台"), "foreground"),
-            (t("Local · background", "本地 · 后台"), "background"),
-            *[(f"↗ {name}", f"remote:{name}") for name in sorted(remote_service.remotes())],
-        ], value="foreground", allow_blank=False, id="model-mode")
-        destinations = [(t("File only", "仅文件"), "file")]
+        self.filter = Select(
+            [
+                (t("All models", "全部模型"), "all"),
+                ("ACG", "acg"),
+                (t("Restoration", "修复"), "restoration"),
+                (t("General", "通用"), "general"),
+            ],
+            value="all",
+            allow_blank=False,
+            id="model-filter",
+        )
+        self.backend = Select(
+            [
+                (t("Auto backend", "自动后端"), "auto"),
+                *[(name.upper(), name) for name in superres.PROVIDERS],
+            ],
+            value="auto",
+            allow_blank=False,
+            id="model-backend",
+        )
+        self.mode = Select(
+            [
+                (t("Local · foreground", "本地 · 前台"), "foreground"),
+                (t("Local · background", "本地 · 后台"), "background"),
+                *[(f"↗ {name}", f"remote:{name}") for name in sorted(remote_service.remotes())],
+            ],
+            value="foreground",
+            allow_blank=False,
+            id="model-mode",
+        )
+        destinations = [(t("Local", "本机"), "file")]
         if session is not None:
-            destinations.append((t("File + store", "文件＋入库"), "store"))
-        self.destination = Select(destinations, value="file", allow_blank=False,
-                                  id="model-destination")
+            destinations.append((t("Library", "库"), "store"))
+        self.destination = Select(
+            destinations, value="file", allow_blank=False, id="model-destination"
+        )
         self.tile = Input(str(defaults["tile"]["default"]), id="model-tile")
         self.overlap = Input(str(defaults["overlap"]["default"]), id="model-overlap")
         self.timeout = Input(str(defaults["timeout"]["default"]), id="model-timeout")
@@ -114,7 +132,8 @@ class ModelProcessScreen(Modal[bool]):
         with Vertical(classes="panel", id="model-process"):
             heading = (
                 t("External file · S Save a copy", "外部文件 · S 另存副本")
-                if self.artifact is None else t("Model processing", "模型处理")
+                if self.artifact is None
+                else t("Model processing", "模型处理")
             )
             yield Static(heading, classes="panel-title")
             yield self.dimensions
@@ -127,17 +146,30 @@ class ModelProcessScreen(Modal[bool]):
                     yield self.description
             with Vertical(id="model-settings"):
                 run_label, run_choice = (
-                    (t("Output", "输出"), self.destination) if self.artifact is None
+                    (t("Output", "输出"), self.destination)
+                    if self.artifact is None
                     else (t("Run", "执行"), self.mode)
                 )
-                yield Horizontal(Static(t("Backend", "后端")), self.backend,
-                                 Static(run_label), run_choice, classes="model-setting-row")
-                yield Horizontal(Static(t("Tile", "分块")), self.tile,
-                                 Static(t("Overlap", "重叠")), self.overlap,
-                                 Static(t("Timeout", "超时")), self.timeout,
-                                 classes="model-setting-row")
-                yield Static(t("Timeout 0 runs without a deadline",
-                               "超时 0 表示不设截止"), classes="panel-hint")
+                yield Horizontal(
+                    Static(t("Backend", "后端")),
+                    self.backend,
+                    Static(run_label),
+                    run_choice,
+                    classes="model-setting-row",
+                )
+                yield Horizontal(
+                    Static(t("Tile", "分块")),
+                    self.tile,
+                    Static(t("Overlap", "重叠")),
+                    self.overlap,
+                    Static(t("Timeout", "超时")),
+                    self.timeout,
+                    classes="model-setting-row",
+                )
+                yield Static(
+                    t("Timeout 0 runs without a deadline", "超时 0 表示不设截止"),
+                    classes="panel-hint",
+                )
             yield ProgressBar(total=None, show_eta=False, id="processing-progress")
             yield self.status
             yield Horizontal(
@@ -148,6 +180,8 @@ class ModelProcessScreen(Modal[bool]):
             )
 
     def on_mount(self) -> None:
+        if self.local_target:
+            self.mode.disabled = True
         self.set_class(self.app.size.width < 110, "compact")
         self.table.cursor_type = "row"
         self.table.add_column(t("Model", "模型"), key="model", width=27)
@@ -166,8 +200,11 @@ class ModelProcessScreen(Modal[bool]):
         catalog = superres.catalog()
         selected = self.current_model
         category = self.filter.value
-        self.rows = [row for row in catalog["models"]
-                     if category == "all" or row.get("category", "general") == category]
+        self.rows = [
+            row
+            for row in catalog["models"]
+            if category == "all" or row.get("category", "general") == category
+        ]
         self.table.clear()
         for row in self.rows:
             weights = t("Ready", "已下载") if row["downloaded"] else t("Missing", "未下载")
@@ -188,18 +225,30 @@ class ModelProcessScreen(Modal[bool]):
         self.current_model = row["model"]
         scale = row["scale"]
         width, height = self.source_size
-        self.dimensions.update(t(
-            f"Original {width}x{height}  →  Output {width * scale}x{height * scale}",
-            f"原图 {width}×{height}  →  输出 {width * scale}×{height * scale}",
-        ))
-        tasks = {"denoise": t("Denoise · same size", "降噪 · 保持尺寸"),
-                 "dejpeg": t("JPEG repair · same size", "JPEG 修复 · 保持尺寸"),
-                 "upscale": t("Upscale", "超分")}
+        self.dimensions.update(
+            t(
+                f"Original {width}x{height}  →  Output {width * scale}x{height * scale}",
+                f"原图 {width}×{height}  →  输出 {width * scale}×{height * scale}",
+            )
+        )
+        tasks = {
+            "denoise": t("Denoise · same size", "降噪 · 保持尺寸"),
+            "dejpeg": t("JPEG repair · same size", "JPEG 修复 · 保持尺寸"),
+            "upscale": t("Upscale", "超分"),
+        }
         task_label = tasks.get(row["task"], row["task"])
-        self.description.update(Text("\n".join([
-            f"{task_label or ''} · {row['model']}",
-            str(row.get("usage") or ""), str(row["license"]), str(row["source"]),
-        ])))
+        self.description.update(
+            Text(
+                "\n".join(
+                    [
+                        f"{task_label or ''} · {row['model']}",
+                        str(row.get("usage") or ""),
+                        str(row["license"]),
+                        str(row["source"]),
+                    ]
+                )
+            )
+        )
         fixed = superres.MANIFEST[row["model"]].get("fixed_input")
         self.tile.disabled = self.overlap.disabled = bool(fixed) or self.running
         if fixed and not self._fixed_geometry:
@@ -215,9 +264,9 @@ class ModelProcessScreen(Modal[bool]):
         self.status.update(t("Preview: original image", "预览：原图"))
 
     def action_save_copy(self) -> None:
-        from imagen_cli.application.transfer_service import write_new_file
+        from imagen_cli.application.transfer_service import import_image, write_new_file
 
-        from .app import FilePickerScreen
+        from .app import FilePickerScreen, LocationScreen
 
         if self.artifact is not None or self.running or self.downloading:
             return
@@ -234,10 +283,32 @@ class ModelProcessScreen(Modal[bool]):
             else:
                 self.status.update(t(f"Saved {destination}", f"已另存：{destination}"))
 
-        self.app.push_screen(FilePickerScreen(
-            start=self.path.parent, mode="save",
-            filename=f"{self.path.stem}-copy{self.path.suffix}",
-        ), save)
+        def chosen(library: bool | None) -> None:
+            if library and self.session:
+                try:
+                    import_image(self.deps.repositories, self.deps.store, self.session, self.path)
+                except (OSError, KeyError, ValueError) as error:
+                    self.status.update(t("Save failed: ", "另存失败：") + str(error))
+                    return
+                self.dismiss(True)
+            elif library is False:
+                self.app.push_screen(
+                    FilePickerScreen(
+                        start=self.path.parent,
+                        mode="save",
+                        filename=f"{self.path.stem}-copy{self.path.suffix}",
+                    ),
+                    save,
+                )
+
+        self.app.push_screen(
+            LocationScreen(
+                t("Save a copy", "另存副本"),
+                output=True,
+                unavailable="" if self.session else t("Open a session first", "请先打开会话"),
+            ),
+            chosen,
+        )
 
     def render_preview(self) -> None:
         try:
@@ -246,9 +317,11 @@ class ModelProcessScreen(Modal[bool]):
                 cols = max(1, min(96, self.view.content_size.width))
                 rows = max(1, min(30, self.view.content_size.height))
                 thumbnail.thumbnail((cols, rows * 2))
-                self.view.update(Text.from_ansi(
-                    preview.ansi_image(thumbnail, cols=cols, rows=rows),
-                ))
+                self.view.update(
+                    Text.from_ansi(
+                        preview.ansi_image(thumbnail, cols=cols, rows=rows),
+                    )
+                )
         except (OSError, ValueError) as error:
             self.view.update(t("Preview unavailable", "预览不可用") + f"\n{error}")
 
@@ -287,18 +360,27 @@ class ModelProcessScreen(Modal[bool]):
         if tile < 4 or not 0 <= overlap < tile:
             raise ValueError(t("Overlap must be smaller than tile size", "重叠必须小于分块尺寸"))
         if not math.isfinite(timeout) or not 0 <= timeout <= self.timeout_maximum:
-            raise ValueError(t(
-                f"Timeout must be between 0 and {self.timeout_maximum} seconds",
-                f"超时须在 0 到 {self.timeout_maximum} 秒之间",
-            ))
-        args: dict[str, Any] = {"model": row["model"], "tile": tile, "overlap": overlap,
-                                "timeout": timeout}
+            raise ValueError(
+                t(
+                    f"Timeout must be between 0 and {self.timeout_maximum} seconds",
+                    f"超时须在 0 到 {self.timeout_maximum} 秒之间",
+                )
+            )
+        args: dict[str, Any] = {
+            "model": row["model"],
+            "tile": tile,
+            "overlap": overlap,
+            "timeout": timeout,
+        }
         if self.artifact is None:
             args["file"] = str(self.path)
             if self.destination.value == "store" and self.session is not None:
                 args.update(store=True, session=self.session)
         else:
-            args.update(artifact=self.artifact, session=self.session)
+            if self.local_target:
+                args.update(artifact=self.artifact, to=str(self.local_target))
+            else:
+                args.update(artifact=self.artifact, session=self.session)
         if self.backend.value != "auto":
             args["backend"] = self.backend.value
         return args
@@ -340,11 +422,15 @@ class ModelProcessScreen(Modal[bool]):
         )
         if self.artifact is None:
             prompt += "\n" + (
-                t("Save a new file and store the result in the current session.",
-                  "保存新文件，并将结果存入当前会话。") if args.get("store") else
-                t("Save a new file alongside the source; do not store it.",
-                  "在源文件旁保存新文件，不入库。")
+                t("Store the result in the current session.", "将结果存入当前会话。")
+                if args.get("store")
+                else t(
+                    "Save a new file alongside the source; do not store it.",
+                    "在源文件旁保存新文件，不入库。",
+                )
             )
+        if self.local_target:
+            prompt += "\n" + t("Local: ", "本机：") + str(self.local_target)
         self.app.push_screen(ConfirmScreen(prompt), confirmed)
 
     def _set_running(self, running: bool) -> None:
@@ -353,16 +439,26 @@ class ModelProcessScreen(Modal[bool]):
             return
         run_choice = self.destination if self.artifact is None else self.mode
         for widget in (
-            self.filter, self.backend, run_choice, self.tile, self.overlap, self.timeout,
+            self.filter,
+            self.backend,
+            run_choice,
+            self.tile,
+            self.overlap,
+            self.timeout,
         ):
             widget.disabled = running
         self.table.disabled = running
         self.query_one("#model-run", Button).disabled = running
         self.query_one("#model-download", Button).disabled = running
         close = self.query_one("#model-close", Button)
-        close.disabled = running and self.artifact is None and not self.downloading
+        if self.local_target:
+            self.mode.disabled = True
+        close.disabled = (
+            running and (self.artifact is None or bool(self.local_target)) and not self.downloading
+        )
         close.label = (
-            t("Cancel", "取消") if running and self.artifact is not None
+            t("Cancel", "取消")
+            if running and self.artifact is not None and not self.local_target
             else t("Close", "关闭")
         )
         if not running:
@@ -371,7 +467,8 @@ class ModelProcessScreen(Modal[bool]):
     def _processing_progress(self, value: dict[str, Any]) -> None:
         if self.app.is_running and self.status.is_attached:
             self.query_one("#processing-progress", ProgressBar).update(
-                total=value.get("total"), progress=value.get("completed", 0),
+                total=value.get("total"),
+                progress=value.get("completed", 0),
             )
             self.status.update(label(value))
 
@@ -380,7 +477,7 @@ class ModelProcessScreen(Modal[bool]):
 
         from .app import ConfirmScreen
 
-        if self.artifact is None:
+        if self.artifact is None or self.local_target:
             self._set_running(True)
             self.status.update(t("Processing file…", "正在处理文件…"))
             self.query_one("#processing-progress", ProgressBar).display = True
@@ -388,8 +485,11 @@ class ModelProcessScreen(Modal[bool]):
             return
 
         try:
-            params = {key: args[key] for key in ("model", "tile", "overlap", "accept", "backend")
-                      if key in args}
+            params = {
+                key: args[key]
+                for key in ("model", "tile", "overlap", "accept", "backend")
+                if key in args
+            }
             pipeline = [{"op": "superres", "params": params}]
             postprocess_service.budget_preflight(self.path, pipeline, args.get("budget_approval"))
             if self.mode.value == "background":
@@ -408,14 +508,20 @@ class ModelProcessScreen(Modal[bool]):
                 assert self.deps.transform is not None
                 self.dismiss(bool(self.deps.transform(self.artifact, pipeline, self.session)))
                 return
-            job = local_processing.submit(self.deps.repositories, self.deps.store,
-                                          self.artifact, pipeline, session_id=self.session,
-                                          timeout=args["timeout"],
-                                          budget_approval=args.get("budget_approval"))
+            job = local_processing.submit(
+                self.deps.repositories,
+                self.deps.store,
+                self.artifact,
+                pipeline,
+                session_id=self.session,
+                timeout=args["timeout"],
+                budget_approval=args.get("budget_approval"),
+            )
         except postprocess_service.BudgetApprovalRequired as error:
             frozen = {**args, "budget_approval": error.report["digest"]}
-            self.app.push_screen(ConfirmScreen(str(error)),
-                                 lambda answer: self._start(frozen) if answer else None)
+            self.app.push_screen(
+                ConfirmScreen(str(error)), lambda answer: self._start(frozen) if answer else None
+            )
             return
         except (ValueError, OSError) as error:
             self.status.update(str(error))
@@ -438,7 +544,9 @@ class ModelProcessScreen(Modal[bool]):
 
         try:
             status, result = await asyncio.to_thread(
-                _executor(self.deps, options, progress), "superres run", args,
+                _executor(self.deps, options, progress),
+                "superres run",
+                args,
             )
         except (OSError, ValueError, RuntimeError, KeyError) as error:
             status, result = "failed", {"message": _sanitize(error)}
@@ -453,8 +561,9 @@ class ModelProcessScreen(Modal[bool]):
         if status == "approval_required" and isinstance(digest, str) and digest:
             frozen = {**args, "budget_approval": digest}
             reason = error_message(data_error(result)) or status
-            self.app.push_screen(ConfirmScreen(reason),
-                                 lambda answer: self._start(frozen) if answer else None)
+            self.app.push_screen(
+                ConfirmScreen(reason), lambda answer: self._start(frozen) if answer else None
+            )
             return
         if status == "succeeded":
             self.dismiss(result.get("stored") is True)
@@ -473,8 +582,13 @@ class ModelProcessScreen(Modal[bool]):
 
         def run() -> tuple[str, dict[str, Any]]:
             with Container(workspace=root) as container:
-                return local_processing.run(container.repositories, container.artifact_store,
-                                            job_id, cancelled=self.cancelled, progress=progress)
+                return local_processing.run(
+                    container.repositories,
+                    container.artifact_store,
+                    job_id,
+                    cancelled=self.cancelled,
+                    progress=progress,
+                )
 
         try:
             status, result = await asyncio.to_thread(run)
@@ -499,22 +613,31 @@ class ModelProcessScreen(Modal[bool]):
         if self.running or row is None or row["downloaded"] or not row["downloadable"]:
             return
         model = row["model"]
+
         def confirmed(answer: bool | None) -> None:
             if answer and self.is_mounted and not self.running:
                 self.downloading = True
                 self._set_running(True)
                 self.query_one("#model-close", Button).label = t("Close", "关闭")
-                self.status.update(t(
-                    "Downloading weights; closing this page continues the download",
-                    "下载权重中；关闭此页后下载继续",
-                ))
-                self.app.run_worker(lambda: self._download(model), thread=True,
-                                    group="model-download")
+                self.status.update(
+                    t(
+                        "Downloading weights; closing this page continues the download",
+                        "下载权重中；关闭此页后下载继续",
+                    )
+                )
+                self.app.run_worker(
+                    lambda: self._download(model), thread=True, group="model-download"
+                )
 
-        self.app.push_screen(ConfirmScreen(t(
-            f"Download {model}? License: {row['license']}\nSource: {row['source']}",
-            f"下载 {model}？许可：{row['license']}\n来源：{row['source']}",
-        )), confirmed)
+        self.app.push_screen(
+            ConfirmScreen(
+                t(
+                    f"Download {model}? License: {row['license']}\nSource: {row['source']}",
+                    f"下载 {model}？许可：{row['license']}\n来源：{row['source']}",
+                )
+            ),
+            confirmed,
+        )
 
     def _download(self, model: str) -> None:
         from .app import _executor
@@ -522,7 +645,8 @@ class ModelProcessScreen(Modal[bool]):
         app = self.app
         try:
             status, result = _executor(self.deps)(
-                "superres fetch", {"model": model, "accept": True},
+                "superres fetch",
+                {"model": model, "accept": True},
             )
             message = error_message(data_error(result)) or status
         except (OSError, ValueError, RuntimeError) as error:
@@ -545,7 +669,7 @@ class ModelProcessScreen(Modal[bool]):
             self.dismiss(False)
             return
         if self.running:
-            if self.artifact is None:
+            if self.artifact is None or self.local_target:
                 return  # The shared CLI file executor is synchronous, with no cancel handle.
             self.cancelled.set()
             self.status.update(t("Canceling processing", "正在取消处理"))

@@ -1,6 +1,6 @@
 ---
 name: imagen-assets
-version: 1.16.0
+version: 1.17.0
 description: Use for Imagen sessions, artifact import or export, image conversion, compression, resizing, alpha mapping, animation, video transcoding and trimming, transforms, comparisons, contact sheets, upscaling, matting, image or video watermark work including directory batches, remote GPU workers, or workspace cleanup.
 ---
 
@@ -13,11 +13,11 @@ Explain choices, confirmations, and results in the user's language. Keep command
 | Task | Start here | Prerequisite or result |
 |---|---|---|
 | Resume, fork, import, or save | [Sessions and artifacts](#sessions-and-artifacts) | Pin `--workspace DIR` and confirm the exact session and artifact IDs. |
-| Convert, compress or resize images and animations | [Image export](#image-export) | One file, session image or directory. Writes new files only. |
+| Convert, compress or resize images, animations or video | [Image export](#image-export) | One file or artifact. Image directories export to disk only. |
 | Transform, compare, or make a sheet | [Local processing](#local-processing) | Use the `postprocess` extra. Plain files need no profile or import. |
 | Restore or enlarge | [Super-resolution and restoration](#super-resolution-and-restoration) | Check the model task, runtime, and weight license. |
 | Make a transparent cutout | [Matting](#matting) | Choose local inference, hosted API, or your worker before any upload. |
-| Inspect or remove watermarks | [Image](#watermark-inspection-and-removal), [video](#video-watermarks), or [directory](#directory-batches) | Use a published artifact for single runs, a separate empty output folder for batches. |
+| Inspect or remove watermarks | [Image](#watermark-inspection-and-removal), [video](#video-watermarks), or [directory](#directory-batches) | Use a file or artifact locally, a published artifact for remote runs, a separate empty output folder for batches. |
 | Continue an existing job | [Local job](#local-jobs) or [remote GPU job](#remote-gpu-endpoints) | Inspect the recorded ID before starting anything new. |
 | Free storage | [Reclaim disk space](#reclaim-disk-space) | Preview candidates and confirm the exact list. |
 
@@ -26,7 +26,7 @@ For a prompt-based edit, generation, or provider job recovery, use `imagen`. For
 ### Before running
 
 - Prefer plain files for one-off work. `transform`, `superres run`, and `matting run` take `--file`; `sheet` takes repeated `--files`. Choose an unused `--to PATH` or expect a sibling `<stem>.imagen<ext>`. If it already exists, choose another name. Never overwrite the source.
-- For commands that support storage, add `--store --session SES` (name or ID) only when asked to also store the result. Use `session import-image` to store the original instead. `compare` only returns metrics.
+- The CLI won't prompt for a destination. Prefer `--file` and `--to`. Only store a result when requested, using `--store --session SESSION_ID` with the current session's exact ID. Never create a session implicitly. Use `session import-image` only to import the original. `compare` only returns metrics.
 - Before any paid dispatch, download, dependency install, deletion, or forced overwrite: get explicit authorization for that specific action, show the destination and cost facts available, and treat `null` cost as unknown, not free. Never print credentials or read secret files to find a key.
 - For image outputs, open the actual file or artifact and report its real path. Command success alone doesn't verify appearance.
 - `unknown`, `outcome_unknown`, or `accepted_maybe=true` means stop creating and inspect the recorded job (`job get`, `job reconcile`, `batch get`, `remote job get`). Never resubmit, regenerate, or open a new session to bypass uncertainty.
@@ -59,17 +59,18 @@ imagen session import-image ses_... photo.png --agent
 
 ## Image export
 
-Use `image export` locally. It corrects orientation, strips metadata and writes new files even for artifact inputs. Use `asset save` for an unchanged copy. For animations choose `--animated` or a single `--frame`. For local video, see [Video export](references/image-export.md#video-export).
+Use `image export` locally. It corrects orientation and strips metadata. Use `asset save` for an unchanged copy. For animations choose `--animated` or a single `--frame`. For [video export](references/image-export.md#video-export) and single images, choose `--file PATH` or `--artifact ARTIFACT_ID`. For library output replace `--to PATH` with `--store --session SESSION_ID --format FMT`.
 
 ```bash
 imagen schema image export --agent
 imagen image export --file photo.png --format webp --percent 50 --agent
 imagen image export --file photo.png --to small.jpg --max-percent 50 --agent
-imagen image export ARTIFACT_ID --to preview.jpg --width 1200 --max-bytes 200000 --agent
+imagen image export --artifact ARTIFACT_ID --to copy.png --agent
+imagen image export --file photo.png --store --session SESSION_ID --format webp --agent
 imagen image export --directory originals --recursive --to previews --format webp --max-edge 1600 --agent
 ```
 
-In the TUI, open `:` → `image export`, select the source, set output and format, then choose **Resize** and **Export**. See the [export reference](references/image-export.md) for codecs, sizing and recovery.
+In the TUI, **Import** (`i`) first asks for a local file. Copy the original into the current session or choose an operation without importing it. **More → Process external file** also offers a choice of operations. See the [export reference](references/image-export.md) for codecs, sizing and recovery.
 
 Check exit code, `ok`, `status`, `data` and `error`. Verify the output path, dimensions and bytes. On `partial_success`, keep successful files and inspect `data.items` for failures before retrying individual sources.
 
@@ -83,16 +84,16 @@ imagen ops --op pixelate --agent
 imagen transform --file photo.png --op pixelate:scale=4 --agent
 imagen transform --file photo.png --op invert --timeout 1.5 --agent
 imagen transform --file photo.png --preset RECIPES_KEY --to out.png --agent
-imagen transform art_... --pipeline pipeline.json --agent
+imagen transform --artifact ARTIFACT_ID --op invert --to inverted.png --agent
 imagen compare --file a.png --second-file b.png --agent
 imagen compare --first art_a --second art_b --agent
 imagen sheet --files a.png --files b.png --to sheet.png --agent
 imagen sheet --artifacts art_a,art_b,art_c --columns 3 --agent
 ```
 
-- File mode always runs in the foreground. Adding `--store` doesn't enable `--async`. For stored work, see [local jobs](#local-jobs).
+- Local `transform`, `superres run` and `matting run` accept `--to` for either source. With `--file`, `--store --session SESSION_ID` alone saves the result without a sibling file. Add `--to` only if the user wants both copies. File mode runs in the foreground. For stored work, see [local jobs](#local-jobs).
 - `compare` is **metric-only**: it writes no output file (needs the postprocess extra and equal dimensions; the result carries `psnr`/`ssim`/`identical` plus dimensions). Do not try to open a compare "output".
-- `sheet` accepts 1 to 100 distinct sources. Never mix `--files` with `--artifacts`. For files, repeat `--files` even in an empty workspace. Only file sheets accept `--to` or `--store`. The first file supplies the default path; `--columns`, `--cell`, and gaps determine dimensions.
+- `sheet` accepts 1 to 100 distinct sources. Never mix `--files` with `--artifacts`. Repeat `--files` for local images. Use `--to FILE.png` for local output or `--store --session SESSION_ID` for the library. Without a destination, files default to a sibling of the first file and artifacts default to a new library item. `--columns`, `--cell`, and gaps determine dimensions.
 - For an artifact sheet, use published IDs. If the inputs share zero or several live sessions, pass `--session SESSION_ID` with the real ID, not a name. Exactly one shared live session allows automatic selection.
 - Post-processing is experimental: do not claim better perceptual quality from metric changes.
 
@@ -140,6 +141,8 @@ imagen transform --file photo.png --op 'matte:model=birefnet-lite' --agent
 - Never guarantee a matte: thin strands, glass, and translucency can be judged wrong and leave background colour on the edge.
 
 ## Watermark inspection and removal
+
+For a single local image or video prefer `--file PATH`; use `--artifact ID` for a library source. Read-only inspection needs no output. For processing, use `--to PATH` for a new file or `--store --session SESSION_ID` for library-only output. Remote runs require a published artifact and separate approval.
 
 Start read-only. Local inspection and removal need the isolated raiw environment except for `watermark resample`, which uses local super-resolution weights. Check `watermark status` (`data.ready`) first. A missing interpreter means the check couldn't run, never that no mark exists.
 
@@ -316,7 +319,7 @@ imagen session show SESSION_ID --agent
 - Check `worker status` before `--async`. An accepted `data.job.id` means queued, not completed. `worker start` can dispatch queued paid generation. Never start it without explicit authorization for that queue.
 - Human output shows a progress bar on stderr; `--output json` returns one result, `--output jsonl` streams `started`/`progress`/`terminal`. `job wait` timeout stops waiting, not processing. Local cancellation stops queued/running work and publishes no partial image.
 - After a publication failure or crash, `job reconcile` recovers staged bytes without recomputing. A live executor must finish or stop first. Canceled tasks stay canceled. A crash before staging leaves nothing to recover. `worker recover` takes over expired leases for observation and recovery only. It never resends creation requests.
-- TUI: `u` opens the model workbench for the active artifact, or opens a file picker for an external file when no image is open (even in an empty workspace); **More → Process external file** is also available anytime. External-file runs default to **File only** (sibling file, not stored), with **File + store** opt-in when a session is active, and run synchronously via `superres run --file` (same license/budget confirmations; no mid-run cancel). `s` manages runtimes/weights; downloads and per-run license confirmations are separate actions, and closing the page during a download does not cancel it. Agents use the CLI, not simulated TUI keys.
+- TUI: Press `u` for model processing or `t` for ordinary processing. Choose an input from **Local** (disk) or **Library** (current session only), then choose the output location before entering the studio. **Local** is the default. Saving only to **Library** stores the result in the current session without writing a sibling file. External files run synchronously via `superres run --file` (same license/budget confirmations; no mid-run cancel). Press `s` to manage runtimes and weights. Downloads and per-run license confirmations are separate actions. Closing the page doesn't cancel a download. Agents use the CLI, not simulated TUI keys.
 
 ## Reclaim disk space
 
