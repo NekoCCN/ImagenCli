@@ -47,9 +47,10 @@ def test_more_export_interaction_and_layout(app, size, language):
         async with app.run_test(size=size) as pilot:
             await pilot.press("f10")
             await until(pilot, lambda: bool(app.screen.query("#more-actions")))
+            await pilot.wait_for_scheduled_animations()
             button = app.screen.query_one("#more-image_export", Button)
             assert i18n.t("Export image", "导出图片") in str(button.label)
-            await pilot.click(button)
+            assert await pilot.click(button, offset=(3, 0))
             await until(pilot, lambda: bool(app.screen.query("#source")))
             form = app.screen
             assert form.focused is form.query_one("#source")
@@ -323,8 +324,9 @@ def test_video_more_fields_and_validation(app, size, language):
     async def run():
         async with app.run_test(size=size) as pilot:
             await pilot.press("f10")
+            await pilot.wait_for_scheduled_animations()
             assert app.screen.query("#more-video_export")
-            await pilot.click("#more-video_export")
+            assert await pilot.click("#more-video_export", offset=(3, 0))
             await until(pilot, lambda: bool(app.screen.query("#video-export")))
             form = app.screen
             assert form.focused is form.query_one("#file")
