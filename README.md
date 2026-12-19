@@ -12,6 +12,7 @@
 
 | I want to | Start here |
 | --- | --- |
+| Convert or compress media | [Resize images, map alpha, convert animations and trim video](#convert-compress-and-resize-images) |
 | Work on a file | [Local processing](#local-postprocessing) · [Upscaling and restoration](#optional-upscaling) · [Cutouts](#local-matting) · [Watermarks](#watermark-removal) |
 | Create an image | [Configure endpoints](#configure-endpoints) · [Generate and edit](#generate-and-edit) · [Batch requests](#batch-requests) |
 | Continue earlier work | [Sessions and saved images](#sessions-turns-and-artifacts) · [Check a job](#jobs) |
@@ -486,6 +487,34 @@ Give every child its own distinct session: `batch submit` resolves each child's 
 `batch submit` itself does not accept `--dry-run`; to preview children before submitting, run `imagen generate --input-json child.json --dry-run` (or `edit`) per child. `--dry-run` does not dispatch to a provider, but it is not read-only: it still writes the frozen plan to the workspace and stages any `file:` inputs, so pass an isolated `--workspace` when previews must not write.
 
 Batch submission sends real requests. In the CLI, `batch submit` approves and executes directly without a second prompt; in the TUI command palette (`:` → `batch submit`), submitting the form opens a confirmation dialog (defaulting to No) showing the request count and charge disclosure before dispatching. Obtain explicit authorization for the whole batch first.
+
+## Convert, compress and resize images
+
+In `imagen tui`, press `:` and choose `image export`. Select a local file, session image or directory. Set the output, choose a format and resize mode, then select **Export**. The form shows **Max bytes** for lossy JPEG, WebP and AVIF.
+
+```bash
+imagen image export --file photo.png --format webp --percent 50
+imagen image export --file photo.png --to small.jpg --max-percent 50
+imagen image export --file photo.png --to preview.jpg --width 1200 --quality 90 --max-bytes 200000
+imagen image export --directory originals --recursive --to previews --format webp --max-edge 1600
+```
+
+The first command halves both dimensions and writes `photo.imagen.webp`. The second caps file size at half the original. Choose either `--max-percent` or `--max-bytes`. Both lower quality only. If the target is too small, reduce the dimensions or raise the cap. A single width or height keeps proportions. `--max-edge` only shrinks.
+
+Export runs locally, corrects orientation and strips metadata. It writes new files only. For a session image use `imagen image export ARTIFACT_ID --to copy.png`. For an unchanged copy use `asset save`. Choose PNG or WebP to keep alpha, or `--alpha extract` for a grayscale mask. JPEG and BMP default to white.
+
+For GIF, animated WebP or APNG, use `imagen image export --file clip.gif --animated --to clip.webp --loop 0` or replace `--animated` and `--loop 0` with `--frame 0` to extract the first frame.
+
+In **More**, choose **Export image / batch** for alpha mapping, frame timing and size limits, or **Export video / GIF** to trim, mute or transcode. Video needs local `ffmpeg` and `ffprobe` with `fd:` support. For example:
+
+```bash
+imagen video export --file clip.mp4 --to preview.gif --start 0.25 --duration 1 --max-edge 480 --fps 10
+imagen video export --file clip.mp4 --to small.webm --percent 50 --crf 32 --mute
+```
+
+Video output formats are MP4, M4V, MOV, MKV, WebM and GIF. Lower `--crf` means higher quality. The first audio track is kept by default except for silent GIFs.
+
+Keep input and output directories separate. Agents can add `--agent` and check `data.items` on `partial_success`. Retry only failed files with new names. See the [export reference](src/imagen_cli/bundled_skills/imagen-assets/references/image-export.md) for formats and sizing options.
 
 ## Local postprocessing
 
@@ -978,10 +1007,10 @@ imagen tui
 
 ## What's new
 
-The current release is [v0.1.38](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.38).
+The current release is [v0.1.39](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.39).
 
-- **External files** open in the workbench without importing. Press `S` in the preview to save a copy. Contact sheets accept files even in an empty workspace.
-- **Agent skills** now show per-target installation status and fit an 80×24 terminal. Clearing all targets disables changes.
+- **Image export** converts individual images or whole folders. Use `--percent 50` to halve dimensions or `--max-percent 50` to cap the file size at half the original.
+- **Animation and video**: map alpha, extract frames, convert GIF, APNG and animated WebP, or trim video in **More → Export video / GIF**.
 
 - **Interactive setup:** start with `imagen`, choose an image workspace or open the workbench and Skills manager.
 - **Consistent Skills maintenance:** install, status, update, and uninstall share scope, agent, and subset choices, with review and protected local edits.

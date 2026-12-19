@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.39
+
+### English
+
+- Convert and resize individual images or folders with `image export`. Set a byte limit or a percentage of the original file size for JPEG, WebP and AVIF.
+- Map channels or masks to alpha, extract frames and convert GIF, APNG and animated WebP.
+- Use `video export` with FFmpeg to trim, resize, mute or transcode video and make GIFs. Both export tools are available in the TUI’s More menu and the Imagen skills.
+
+### 中文
+
+- `image export` 支持单图和目录批量转格式、等比缩放。JPEG、WebP 和 AVIF 可按字节数或原文件体积百分比压缩。
+- 支持通道或蒙版映射到 Alpha、抽帧，以及 GIF、APNG 和动态 WebP 互转。
+- `video export` 通过 FFmpeg 截取、缩放、静音、转码或制作 GIF。TUI 的「更多」菜单和 Imagen 技能同步支持两种导出操作。
+
 ## 0.1.38
 
 ### English

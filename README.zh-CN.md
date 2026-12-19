@@ -12,6 +12,7 @@
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
+| 转格式或压缩文件 | [图片缩放、透明通道映射、动图转换和视频剪辑](#图片转格式压缩与缩放) |
 | 处理已有文件 | [本地处理](#本地后处理) · [超分与修复](#可选超分) · [抠图](#本地抠图) · [水印移除](#水印移除) |
 | 创建图片 | [配置端点](#配置端点) · [生成与编辑](#生成与编辑) · [批量请求](#批量请求) |
 | 接着上次的工作 | [会话与已保存图片](#会话轮次与产物) · [查看任务](#任务) |
@@ -479,6 +480,34 @@ imagen batch wait bat_... --timeout 600
 `batch submit` 本身不接受 `--dry-run`；提交前如需预览各子项，请按子项分别运行 `imagen generate --input-json child.json --dry-run`（编辑子项用 `edit`）。`--dry-run` 不会向供应商派发请求，但并非只读：它仍会把冻结计划写入工作区并暂存 `file:` 输入，不想写入当前工作区时请指定隔离的 `--workspace`。
 
 批量提交会发送真实请求。CLI 中 `batch submit` 会直接批准并执行，不再二次询问；TUI 命令面板（`:` → `batch submit`）提交表单后会弹出确认框（默认选“否”），显示请求数量与费用提示，确认后才派发。提交前应取得对整批请求的明确授权。
+
+## 图片转格式、压缩与缩放
+
+在 `imagen tui` 按 `:`，选择 `image export`。来源可选本地文件、会话产物或批量目录。填好输出路径，选择格式和缩放方式，点击**导出**。选择有损 JPEG、WebP 或 AVIF 时可填写**字节上限**。
+
+```bash
+imagen image export --file photo.png --format webp --percent 50
+imagen image export --file photo.png --to small.jpg --max-percent 50
+imagen image export --file photo.png --to preview.jpg --width 1200 --quality 90 --max-bytes 200000
+imagen image export --directory originals --recursive --to previews --format webp --max-edge 1600
+```
+
+第一条命令将宽高各缩至一半，在原图旁生成 `photo.imagen.webp`。第二条把文件大小限制在原文件的 50% 以内。`--max-percent` 和 `--max-bytes` 二选一，只降低编码质量。达不到目标时可缩小尺寸或提高上限。单独指定宽或高会等比缩放，`--max-edge` 只缩不放。
+
+导出在本地完成，自动校正方向、清除元数据，只写新文件。导出会话图片用 `imagen image export ARTIFACT_ID --to copy.png`，原样复制用 `asset save`。保留透明度可选 PNG 或 WebP，提取灰度蒙版用 `--alpha extract`。JPEG 和 BMP 默认铺白底。
+
+GIF、动态 WebP 和 APNG 可用 `imagen image export --file clip.gif --animated --to clip.webp --loop 0` 转为无限循环动图。只取首帧时，把 `--animated` 和 `--loop 0` 换成 `--frame 0`。
+
+在 TUI 的**更多**中，选**导出图片 / 批量**可调整透明通道、帧时长和文件大小；选**导出视频 / GIF**可剪辑、静音或转码。视频需要本机 `ffmpeg` 和 `ffprobe` 支持 `fd:`。例如：
+
+```bash
+imagen video export --file clip.mp4 --to preview.gif --start 0.25 --duration 1 --max-edge 480 --fps 10
+imagen video export --file clip.mp4 --to small.webm --percent 50 --crf 32 --mute
+```
+
+视频可输出 MP4、M4V、MOV、MKV、WebM 和 GIF。`--crf` 越小画质越高。默认保留第一条音轨，GIF 无声。
+
+批量导出的输入和输出目录不能重叠。Agent 加上 `--agent` 后，遇到 `partial_success` 可查看 `data.items`，只给失败项换新路径重试。更多格式和尺寸选项见[导出参考](src/imagen_cli/bundled_skills/imagen-assets/references/image-export.md)。
 
 ## 本地后处理
 
@@ -949,10 +978,10 @@ imagen tui
 
 ## 新更新
 
-当前版本为 [v0.1.38](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.38)。
+当前版本为 [v0.1.39](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.39)。
 
-- **外部文件**可直接在工作台预览，按 `S` 另存副本，无需入库。空工作区也能用文件制作联系表。
-- **Agent 技能**按所选目标显示安装状态，在 80×24 终端也能看到三行技能和操作按钮。清空目标后无法执行更改。
+- **图片导出**支持单图和整个目录。`--percent 50` 将宽高各缩小一半，`--max-percent 50` 将文件体积限制在原来的一半以内。
+- **动图与视频**支持透明通道映射、抽帧、GIF／APNG／动态 WebP 互转。进入**更多 → 导出视频 / GIF** 可截取视频片段。
 
 - **交互式入口：**运行 `imagen`，选择图片工作区、打开工作台或进入 Skills 管理。
 - **一致的 Skills 维护：**安装、状态、更新和卸载共用范围、Agent 和技能子集选择，执行前可审阅，保护本地修改。
