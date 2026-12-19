@@ -1,6 +1,6 @@
 ---
 name: imagen-batch
-version: 1.4.2
+version: 1.4.3
 description: Use when submitting multiple Imagen image requests, choosing provider concurrency, inspecting batch child jobs, or handling partial batch failures.
 ---
 
@@ -16,7 +16,7 @@ Explain scope, approvals, progress, and results in the user's language. Keep CLI
 | Independent provider requests | Prepare one session per child below. Each gets its own turn and job. |
 | One conversation or edits that depend on earlier results | Use `imagen` to plan, approve, execute, and verify each turn before the next. |
 | Cost estimate or input check only | [Preview each child](#preview-each-child) and stop. |
-| Local files, contact sheets, or watermark directory batches | Use `imagen-assets`. These aren't provider creation batches. |
+| Local files, contact sheets, or watermark directory batches | Use `imagen-assets`. For bulk conversion, compression or resizing, choose `image export --directory`, never `batch submit`. |
 
 ## Prepare independent requests
 

@@ -96,6 +96,8 @@ COMMANDS = {
                 ("models add", "手工声明一个模型，evidence=manual"),
                 ("models use", "把一个模型设为 profile 默认；未声明时按 manual 登记"),
                 ("models list", "列出 profile 的已声明模型"),
+                ("image export", "本地图片与动图导出：格式转换、压缩、缩放、透明度映射和批处理"),
+                ("video export", "本地视频转码、压缩、缩放、截取和 GIF 导出"),
                 ("transform", "应用确定性变换，生成新文件或产物；文件默认不入库，且不覆盖源文件"),
                 ("compare", "计算两个产物的 PSNR 与 SSIM；只读，不创建新产物"),
                 ("sheet", "把多个产物拼成联系表并生成新产物"),
@@ -224,6 +226,8 @@ _SUMMARY_EN = {
     "models add": "Declare a model manually with evidence=manual",
     "models use": "Set a model as the profile default; registers it as manual when undeclared",
     "models list": "List the profile's declared models",
+    "image export": "Convert, compress, resize and map alpha for images and animations locally",
+    "video export": "Transcode, compress, resize, trim or export video to GIF locally",
     "transform": "Apply a deterministic transform to a new file or artifact; "
     "files are not stored by default and the source is never overwritten",
     "compare": "Compute PSNR and SSIM for two artifacts; read-only, creates no artifact",
@@ -568,6 +572,188 @@ def _input_schema(name: str) -> dict[str, Any]:
         # Nested creation references still resolve against the document root.
         schema["$defs"] = creation.pop("$defs")
         return schema
+    elif name == "video export":
+        from .video_export_schema import input_schema
+
+        return input_schema()
+    elif name == "image export":
+        dimension = {"type": "integer", "minimum": 1, "maximum": 65535}
+        flag = {"type": "boolean", "default": False}
+        properties = {
+            "file": {
+                **text,
+                "description": i18n.t(
+                    "--file PATH with --format or --to", "--file 路径，配合 --format 或 --to"
+                ),
+            },
+            "artifact": {**text, "description": i18n.t("ARTIFACT --to FILE", "产物标识 --to 文件")},
+            "directory": {
+                **text,
+                "description": i18n.t(
+                    "--directory DIR --to DIR --format FMT",
+                    "--directory 目录 --to 目录 --format 格式",
+                ),
+            },
+            "recursive": {**flag, "description": i18n.t("Mirror subdirectories", "保留子目录结构")},
+            "to": {
+                **text,
+                "description": i18n.t(
+                    "New file or separate batch directory; default FILE.imagen.EXT for --file",
+                    "新文件或独立批量目录；--file 默认输出同目录 FILE.imagen.EXT",
+                ),
+            },
+            "format": {
+                "enum": [
+                    "png",
+                    "jpg",
+                    "jpeg",
+                    "webp",
+                    "avif",
+                    "bmp",
+                    "tif",
+                    "tiff",
+                    "gif",
+                    "tga",
+                    "qoi",
+                    "jp2",
+                    "ppm",
+                    "pcx",
+                    "ico",
+                    "pdf",
+                    "apng",
+                ],
+                "description": i18n.t(
+                    "Infer from --to; requires installed encoder", "可从 --to 推断；需要本机编码器"
+                ),
+            },
+            "quality": {"type": "integer", "minimum": 1, "maximum": 100, "default": 85},
+            "lossless": {**flag, "description": i18n.t("Lossless WebP", "无损 WebP")},
+            "png_compression": {"type": "integer", "minimum": 0, "maximum": 9, "default": 6},
+            "max_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "description": i18n.t(
+                    "JPEG/WebP/AVIF: lower quality only, fail if unreachable",
+                    "JPEG/WebP/AVIF：仅降低质量，无法达到时失败",
+                ),
+            },
+            "max_percent": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 100,
+                "description": i18n.t(
+                    "Limit encoded size to this % of the source (lossy)",
+                    "有损压缩后最大体积占原文件的百分比",
+                ),
+            },
+            "alpha": {
+                "enum": [
+                    "keep",
+                    "extract",
+                    "invert",
+                    "remove",
+                    "red",
+                    "green",
+                    "blue",
+                    "luma",
+                    "mask",
+                ],
+                "default": "keep",
+                "description": i18n.t(
+                    "Extract, replace or modify transparency before resizing",
+                    "缩放前提取、替换或调整透明度",
+                ),
+            },
+            "alpha_mask": {
+                **text,
+                "description": i18n.t(
+                    "Same-sized luminance mask for --alpha mask",
+                    "--alpha mask 使用的同尺寸亮度蒙版",
+                ),
+            },
+            "opacity": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100,
+                "description": i18n.t("Scale alpha by this percentage", "按百分比调整不透明度"),
+            },
+            "animated": {
+                **flag,
+                "description": i18n.t("Export all animation frames", "导出全部动画帧"),
+            },
+            "frame": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 299,
+                "description": i18n.t("Extract frame (zero-based)", "提取单帧，从 0 开始"),
+            },
+            "loop": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535,
+                "description": i18n.t(
+                    "Animation loop count; 0 repeats forever", "动画循环次数，0 为无限循环"
+                ),
+            },
+            "duration_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535,
+                "description": i18n.t("Override frame duration in ms", "统一帧时长，毫秒"),
+            },
+            "background": {
+                **text,
+                "pattern": "^#[0-9a-fA-F]{6}$",
+                "description": i18n.t(
+                    "Flatten onto #RRGGBB; JPEG/BMP default white",
+                    "以 #RRGGBB 铺底；JPEG/BMP 默认白色",
+                ),
+            },
+            "percent": {"type": "number", "exclusiveMinimum": 0, "maximum": 6553500},
+            "width": dimension,
+            "height": dimension,
+            "max_edge": {**dimension, "description": i18n.t("Shrink longest edge", "只缩小最长边")},
+            "fit": {
+                "enum": ["contain", "cover", "pad", "stretch"],
+                "default": "contain",
+                "description": i18n.t("With both width and height", "同时指定宽高时使用"),
+            },
+            "resample": {
+                "enum": ["nearest", "box", "bilinear", "hamming", "bicubic", "lanczos"],
+                "default": "lanczos",
+            },
+            "enlarge": {**flag, "description": i18n.t("Allow upscaling", "允许放大")},
+        }
+        export = _object(properties)
+        export["oneOf"] = [{"required": [key]} for key in ("file", "directory", "artifact")]
+        export["anyOf"] = [{"required": ["file", "format"]}, {"required": ["to"]}]
+        export["dependentRequired"] = {
+            "directory": ["to", "format"],
+            "recursive": ["directory"],
+            "artifact": ["to"],
+            "fit": ["width", "height"],
+            "loop": ["animated"],
+            "duration_ms": ["animated"],
+        }
+        export["if"] = {"properties": {"alpha": {"const": "mask"}}, "required": ["alpha"]}
+        export["then"] = {"required": ["alpha_mask"]}
+        export["else"] = {"not": {"required": ["alpha_mask"]}}
+        export["not"] = {
+            "anyOf": [
+                {"required": [a, b]}
+                for a, b in (
+                    ("width", "percent"),
+                    ("height", "percent"),
+                    ("percent", "max_edge"),
+                    ("width", "max_edge"),
+                    ("height", "max_edge"),
+                    ("enlarge", "max_edge"),
+                    ("max_bytes", "max_percent"),
+                    ("animated", "frame"),
+                )
+            ]
+        }
+        return export
     elif name == "transform":
         properties = {
             "artifact": {"type": "string", "pattern": "^art_[0-9a-f]{32}$"},
@@ -1075,6 +1261,14 @@ def _input_schema(name: str) -> dict[str, Any]:
     return schema
 
 
+# Keep flag spelling and parser types aligned with the discoverable schema.
+EXPORT_OPTIONS: dict[str, str] = {
+    key.replace("_", "-"): spec.get("type", "string")
+    for operation in ("image export", "video export")
+    for key, spec in _input_schema(operation)["properties"].items()
+}
+
+
 def _deploy_data_schema(name: str) -> dict[str, Any]:
     text = {"type": "string"}
     flag = {"type": "boolean"}
@@ -1118,6 +1312,55 @@ def _deploy_data_schema(name: str) -> dict[str, Any]:
 
 
 def _data_schema(command: Command) -> dict[str, Any]:
+    if command.name == "video export":
+        from .video_export_schema import output_schema
+
+        return output_schema()
+    if command.name == "image export":
+        text = {"type": "string"}
+        count = {"type": "integer", "minimum": 0}
+        file = {
+            "path": text,
+            "source": text,
+            "bytes": count,
+            "sha256": text,
+            "format": text,
+            "width": count,
+            "height": count,
+            "quality": {"type": ["integer", "null"]},
+            "input_bytes": count,
+            "saved_percent": {"type": "number"},
+        }
+        success = _object({**file, "ok": {"const": True}}, (*file, "ok"))
+        failure = _object(
+            {"path": text, "source": text, "error": text, "ok": {"const": False}},
+            ("path", "source", "error", "ok"),
+        )
+        return {
+            "type": "object",
+            "oneOf": [
+                _object(
+                    {
+                        **file,
+                        "mode": {"const": "file"},
+                        "stored": {"const": False},
+                        "provider": {"const": "local"},
+                    },
+                    (*file, "mode", "stored", "provider"),
+                ),
+                _object(
+                    {
+                        "mode": {"const": "directory"},
+                        "path": text,
+                        "failed": count,
+                        "succeeded": count,
+                        "error": {"type": "object"},
+                        "items": {"type": "array", "items": {"oneOf": [success, failure]}},
+                    },
+                    ("mode", "path", "failed", "succeeded", "items"),
+                ),
+            ],
+        }
     remote_result = {
         "remote": {"type": "object"},
         "job_digest": {"type": "string"},

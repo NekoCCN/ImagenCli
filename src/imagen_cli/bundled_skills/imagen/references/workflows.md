@@ -130,6 +130,8 @@ Inspect facts first. These commands do not authorize another creation request. C
 
 ## Local processing and weights
 
+For a new file from an existing still, use `imagen image export --file photo.png --to web.jpg --width 1200 --max-bytes 200000 --agent`. See `imagen-assets` for proportional sizing and directory exports. Use `asset save` for an unchanged artifact copy.
+
 ```bash
 imagen ops --agent
 imagen superres models --agent

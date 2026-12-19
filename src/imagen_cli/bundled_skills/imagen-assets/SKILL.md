@@ -1,7 +1,7 @@
 ---
 name: imagen-assets
-version: 1.15.2
-description: Use for Imagen sessions, artifact import or export, transforms, comparisons, contact sheets, upscaling, matting, image or video watermark work including directory batches, remote GPU workers, or workspace cleanup.
+version: 1.16.0
+description: Use for Imagen sessions, artifact import or export, image conversion, compression, resizing, alpha mapping, animation, video transcoding and trimming, transforms, comparisons, contact sheets, upscaling, matting, image or video watermark work including directory batches, remote GPU workers, or workspace cleanup.
 ---
 
 # Imagen sessions, local image work, and remote GPU workers
@@ -13,6 +13,7 @@ Explain choices, confirmations, and results in the user's language. Keep command
 | Task | Start here | Prerequisite or result |
 |---|---|---|
 | Resume, fork, import, or save | [Sessions and artifacts](#sessions-and-artifacts) | Pin `--workspace DIR` and confirm the exact session and artifact IDs. |
+| Convert, compress or resize images and animations | [Image export](#image-export) | One file, session image or directory. Writes new files only. |
 | Transform, compare, or make a sheet | [Local processing](#local-processing) | Use the `postprocess` extra. Plain files need no profile or import. |
 | Restore or enlarge | [Super-resolution and restoration](#super-resolution-and-restoration) | Check the model task, runtime, and weight license. |
 | Make a transparent cutout | [Matting](#matting) | Choose local inference, hosted API, or your worker before any upload. |
@@ -25,7 +26,7 @@ For a prompt-based edit, generation, or provider job recovery, use `imagen`. For
 ### Before running
 
 - Prefer plain files for one-off work. `transform`, `superres run`, and `matting run` take `--file`; `sheet` takes repeated `--files`. Choose an unused `--to PATH` or expect a sibling `<stem>.imagen<ext>`. If it already exists, choose another name. Never overwrite the source.
-- Add `--store --session SES` (name or ID) only when asked to also store the result. Use `session import-image` to store the original instead. Stored inputs produce new artifacts. `compare` only returns metrics.
+- For commands that support storage, add `--store --session SES` (name or ID) only when asked to also store the result. Use `session import-image` to store the original instead. `compare` only returns metrics.
 - Before any paid dispatch, download, dependency install, deletion, or forced overwrite: get explicit authorization for that specific action, show the destination and cost facts available, and treat `null` cost as unknown, not free. Never print credentials or read secret files to find a key.
 - For image outputs, open the actual file or artifact and report its real path. Command success alone doesn't verify appearance.
 - `unknown`, `outcome_unknown`, or `accepted_maybe=true` means stop creating and inspect the recorded job (`job get`, `job reconcile`, `batch get`, `remote job get`). Never resubmit, regenerate, or open a new session to bypass uncertainty.
@@ -55,6 +56,22 @@ imagen session import-image ses_... photo.png --agent
 ```
 
 **Deletion requires approval for the exact target and consequences.** `session delete SES --yes` logically deletes a session and frees its name. `session remove-artifact SES ART` / `session remove-image SES ART` unlink an image and by default can delete its bytes when the last live reference disappears, even without `--purge`. `asset delete ART` / `asset remove ART` permanently remove the record and local file.
+
+## Image export
+
+Use `image export` locally. It corrects orientation, strips metadata and writes new files even for artifact inputs. Use `asset save` for an unchanged copy. For animations choose `--animated` or a single `--frame`. For local video, see [Video export](references/image-export.md#video-export).
+
+```bash
+imagen schema image export --agent
+imagen image export --file photo.png --format webp --percent 50 --agent
+imagen image export --file photo.png --to small.jpg --max-percent 50 --agent
+imagen image export ARTIFACT_ID --to preview.jpg --width 1200 --max-bytes 200000 --agent
+imagen image export --directory originals --recursive --to previews --format webp --max-edge 1600 --agent
+```
+
+In the TUI, open `:` → `image export`, select the source, set output and format, then choose **Resize** and **Export**. See the [export reference](references/image-export.md) for codecs, sizing and recovery.
+
+Check exit code, `ok`, `status`, `data` and `error`. Verify the output path, dimensions and bytes. On `partial_success`, keep successful files and inspect `data.items` for failures before retrying individual sources.
 
 ## Local processing
 

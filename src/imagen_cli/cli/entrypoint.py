@@ -17,7 +17,7 @@ from .options import (
     OPTION_METADATA,
     SharedOptions,
 )
-from .registry import COMMANDS, discover, select_output
+from .registry import COMMANDS, EXPORT_OPTIONS, discover, select_output
 from .renderers import Renderer, result
 from .usage import UsageError, describe_pydantic, describe_validation, plain_detail
 
@@ -225,7 +225,8 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                 )
         elif token.startswith("--"):
             name, separator, raw_value = token[2:].partition("=")
-            local_option = name in {
+            export_type = EXPORT_OPTIONS.get(name)
+            local_option = export_type is not None or name in {
                 "intent-file",
                 "intent",
                 "install",
@@ -397,7 +398,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                 "store",
                 "refine-fg",
             }
-            if name == "tile" and tile_is_boolean:
+            if export_type == "boolean" or (name == "tile" and tile_is_boolean):
                 boolean = True
             if name == "prompt-stdin" or boolean:
                 if separator:
@@ -431,30 +432,35 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                             )
                         )
                     value = argv[index]
-                if name in {
-                    "limit",
-                    "count",
-                    "concurrency",
-                    "revision",
-                    "tile",
-                    "overlap",
-                    "columns",
-                    "cell",
-                    "memory-mb",
-                    "tile-size",
-                    "max-resolution",
-                    "max-seconds",
-                    "modal-memory-mb",
-                    "dilate",
-                    "seed",
-                    "tile-overlap",
-                    "long-side",
-                    "batch-size",
-                    "feather",
-                    "resolution",
-                    "mask-blur",
-                    "mask-offset",
-                } and not (name == "tile" and tile_is_boolean):
+                if (
+                    export_type == "integer"
+                    or name
+                    in {
+                        "limit",
+                        "count",
+                        "concurrency",
+                        "revision",
+                        "tile",
+                        "overlap",
+                        "columns",
+                        "cell",
+                        "memory-mb",
+                        "tile-size",
+                        "max-resolution",
+                        "max-seconds",
+                        "modal-memory-mb",
+                        "dilate",
+                        "seed",
+                        "tile-overlap",
+                        "long-side",
+                        "batch-size",
+                        "feather",
+                        "resolution",
+                        "mask-blur",
+                        "mask-offset",
+                    }
+                    and not (name == "tile" and tile_is_boolean)
+                ):
                     try:
                         value = int(value)
                     except ValueError:
@@ -464,12 +470,23 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                                 f"--{name} 必须是整数，当前为 '{value}'。",
                             )
                         ) from None
-                elif name in {"strength", "humanize", "unsharp", "controlnet-scale",
-                              "controlnet-conditioning-scale", "factor",
-                              "noise-std", "fps", "modal-cpu", "edge-shift",
-                              "information-extracted"}:
+                elif export_type == "number" or name in {
+                    "strength",
+                    "humanize",
+                    "unsharp",
+                    "controlnet-scale",
+                    "controlnet-conditioning-scale",
+                    "factor",
+                    "noise-std",
+                    "fps",
+                    "modal-cpu",
+                    "edge-shift",
+                    "information-extracted",
+                }:
                     try:
                         value = float(value)
+                        if export_type == "number" and not math.isfinite(value):
+                            raise ValueError
                     except ValueError:
                         raise UsageError(
                             i18n.t(
@@ -721,6 +738,19 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                         "会话标识和图片或视频路径")
         parameters["session"] = words[0]
         parameters["path"] = words[1]
+        validate(parameters, schema)
+        return command, parameters, options
+    if command in {"image export", "video export"}:
+        if words:
+            if (
+                command == "video export"
+                or len(words) != 1
+                or any(k in parameters for k in ("file", "artifact", "directory"))
+            ):
+                raise _no_positional(command, words)
+            parameters["artifact"] = words[0]
+        if "format" in parameters:
+            parameters["format"] = parameters["format"].lower()
         validate(parameters, schema)
         return command, parameters, options
     if command == "transform":

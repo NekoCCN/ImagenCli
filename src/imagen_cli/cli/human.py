@@ -940,9 +940,33 @@ def _rich(value: dict[str, Any], console: Any) -> None:
         console.print(json.dumps(data, ensure_ascii=False))
 
 
+def _export_size(item: dict[str, Any]) -> str:
+    change = -item["saved_percent"]
+    return f"{item['input_bytes']} → {item['bytes']} B ({change:+.2f}%)"
+
+
 def _text_summary(value: dict[str, Any]) -> str | None:
     """Summaries that are plain text by design; None means use the panel layout."""
     data = value.get("data") or {}
+    if data.get("mode") == "directory" and "items" in data and "succeeded" in data:
+        lines = [
+            t(
+                f"Exported: {data['succeeded']} · Failed: {data['failed']}",
+                f"导出成功：{data['succeeded']} · 失败：{data['failed']}",
+            )
+        ]
+        for row in data["items"]:
+            if row["ok"]:
+                lines.append(f"{row['source']} → {row['path']} · {_export_size(row)}")
+            else:
+                lines.append(f"{row['source']}: {row['error']}")
+        return "\n".join(lines)
+    if data.get("mode") == "file" and {"format", "width", "height", "bytes", "path"} <= data.keys():
+        size = _export_size(data) if "saved_percent" in data else f"{data['bytes']} B"
+        info = f"{data['format']} · {data['width']}×{data['height']} · {size}"
+        if data.get("quality") is not None:
+            info += t(" · quality ", " · 质量 ") + str(data["quality"])
+        return t("File: ", "文件：") + str(data["path"]) + "\n" + info
     if value.get("ok") and len(data) == 1 and isinstance(data.get("version"), str):
         return f"imagen {data['version']}"
     if value.get("ok") and data.get("presets") and not data.get("details"):

@@ -452,6 +452,22 @@ class Container:
                 workspace_label=str(self.resolved_workspace.root),
             ).run()
             return "succeeded", {}
+        if command in {"image export", "video export"}:
+            from jsonschema import validate
+
+            validate(args, discover(command)["input_schema"])
+            if command == "video export":
+                from imagen_cli.application.video_export import export_video
+
+                return export_video(args)
+            from imagen_cli.application.image_export import export_images
+
+            source_path = None
+            if "artifact" in args:
+                source_path = self.artifact_store.get(args["artifact"])
+                if source_path is None:
+                    return "not_found", {}
+            return export_images(args, source_path)
         if command == "transform":
             from jsonschema import validate
 

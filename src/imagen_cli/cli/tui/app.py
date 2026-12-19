@@ -35,7 +35,7 @@ from imagen_cli.cli.options import (
 )
 from imagen_cli.cli.registry import COMMANDS, command_summary, discover
 from imagen_cli.cli.renderers import data_error, error_message
-from imagen_cli.i18n import is_chinese, t
+from imagen_cli.i18n import is_chinese, language, reset_language, set_language, t
 from imagen_cli.providers import vocabulary
 from imagen_cli.storage import queries
 from imagen_cli.storage.artifacts import ArtifactStore
@@ -45,6 +45,7 @@ from imagen_cli.storage.repositories import Repositories
 from . import preview
 from .forms import ChoiceForm, CreationForm, ModelUseForm, ProviderForm, SheetForm
 from .gpu_form import GPUForm
+from .image_export import ImageExportForm, VideoExportForm, export_lines, export_title
 from .modal import Modal
 from .model_process import ModelProcessScreen
 
@@ -3121,6 +3122,9 @@ class SkillsScreen(Modal[bool]):
             self.dismiss(False)
 
 
+_MEDIA_EXPORTS = {ImageExportForm.command, VideoExportForm.command}
+
+
 class ResultScreen(Modal[None]):
     BINDINGS = [Binding("escape", "close", t("Close", "关闭"))]
 
@@ -3132,8 +3136,13 @@ class ResultScreen(Modal[None]):
         self.body = Static("")
 
     def compose(self) -> ComposeResult:
+        title = (
+            export_title(self.status, self.command)
+            if self.command in _MEDIA_EXPORTS
+            else f"{self.command} · {self.status}"
+        )
         yield Vertical(
-            Static(f"{self.command} · {self.status}", classes="panel-title"),
+            Static(title, classes="panel-title"),
             self.body,
             Button(t("Close", "关闭"), classes="dialog-close"),
             classes="panel",
@@ -3141,6 +3150,10 @@ class ResultScreen(Modal[None]):
         )
 
     def on_mount(self) -> None:
+        if self.command in _MEDIA_EXPORTS:
+            lines = export_lines(self.status, self.data)
+            self.body.update(Text("\n".join(_sanitize(line) for line in lines)))
+            return
         ok = self.status in {"succeeded", "accepted", "approved", "planned"}
         path = self.data.get("path")
         if ok and self.data.get("mode") == "file" and isinstance(path, str):
@@ -3583,6 +3596,9 @@ class WorkbenchApp(App[None]):
     #more, #cache { height: 85%; }
     #more { max-width: 64; }
     #more-actions, #cache DataTable { height: 1fr; }
+    #image-export, #video-export { height: 90%; max-height: 26; }
+    #export-fields { height: 1fr; }
+    #export-fields Input, #export-fields Select { margin-bottom: 0; }
     #more-actions Button { width: 100%; content-align: left middle; text-align: left; }
     #cache > Static { height: auto; }
     #status { height: 1; overflow: hidden; color: $ink-muted; }
@@ -4293,6 +4309,18 @@ class WorkbenchApp(App[None]):
                 self.deps.execute is None,
             ),
             ("transform", t("Transform", "变换"), "t", no_image),
+            (
+                "image_export",
+                t("Export image / batch", "导出图片 / 批量"),
+                "",
+                self.deps.execute is None,
+            ),
+            (
+                "video_export",
+                t("Export video / GIF", "导出视频 / GIF"),
+                "",
+                self.deps.execute is None,
+            ),
             ("open_image", t("Open image", "打开图片"), "o", no_image),
             ("open_folder", t("Open folder", "打开目录"), "O", no_image),
             ("delete_artifact", t("Delete image", "删除图片"), "d", no_image),
@@ -4321,6 +4349,12 @@ class WorkbenchApp(App[None]):
 
     def action_skills(self) -> None:
         self.push_screen(SkillsScreen(self.deps), lambda _done: None)
+
+    def action_image_export(self) -> None:
+        self._open_command("image export")
+
+    def action_video_export(self) -> None:
+        self._open_command("video export")
 
     def action_commands(self) -> None:
         def chosen(command: str | None) -> None:
@@ -4488,6 +4522,29 @@ class WorkbenchApp(App[None]):
             except ValidationError as error:
                 raise ValueError(describe_validation(error)) from error
 
+        if command in _MEDIA_EXPORTS:
+            video = command == "video export"
+            current = None if video else self._current_artifact()
+            if current and current[0] in {key for _, key in choices.get("artifact", [])}:
+                fields = [
+                    (key, hint, current[0] if key == "artifact" else value)
+                    for key, hint, value in fields
+                ]
+            export_form = VideoExportForm if video else ImageExportForm
+            self.push_screen(
+                export_form(
+                    t("Export video / GIF", "导出视频 / GIF")
+                    if video
+                    else t("Export image / batch", "导出图片 / 批量"),
+                    fields,
+                    choices=choices,
+                    custom=custom,
+                    optional=optional,
+                    validate_values=validate_values,
+                ),
+                done,
+            )
+            return
         if "remote_gpu" in names or command == "deploy update":
             self.push_screen(
                 GPUForm(
@@ -4624,7 +4681,7 @@ class WorkbenchApp(App[None]):
             self._say(t("Executor unavailable", "执行器不可用"), "error")
             return
         self._say(t(f"Running {command}…", f"执行 {command}…"), "info")
-        self._run_command_worker(command, arguments, options)
+        self._run_command_worker(command, arguments, options, language())
 
     @work(thread=True, group="command", exclusive=True)
     def _run_command_worker(
@@ -4632,21 +4689,30 @@ class WorkbenchApp(App[None]):
         command: str,
         arguments: dict[str, Any],
         options: SharedOptions | None = None,
+        locale: str | None = None,
     ) -> None:
+        # The thread pool doesn't inherit the language selected by the workbench.
+        token = set_language(locale) if locale else None
         try:
 
             def progress(value: dict[str, Any]) -> None:
                 self.call_from_thread(self._job_progress, value)
 
-            status, data = _executor(self.deps, options, progress)(command, arguments)
-        except Exception as error:  # noqa: BLE001 - surfaced in the panel
-            self.call_from_thread(self._command_failed, command, _sanitize(error))
-            return
-        self.call_from_thread(
-            self._command_done, command, status, data, options.timeout if options else None
-        )
+            try:
+                status, data = _executor(self.deps, options, progress)(command, arguments)
+            except Exception as error:  # noqa: BLE001 - surfaced in the panel
+                self.call_from_thread(self._command_failed, command, _sanitize(error))
+                return
+            self.call_from_thread(
+                self._command_done, command, status, data, options.timeout if options else None
+            )
+        finally:
+            if token is not None:
+                reset_language(token)
 
     def _command_failed(self, command: str, message: str) -> None:
+        if command in _MEDIA_EXPORTS:
+            self._say(export_title("failed", command), "error")
         self.push_screen(ResultScreen(command, "failed", {"message": message}))
 
     def _command_done(
@@ -4672,7 +4738,10 @@ class WorkbenchApp(App[None]):
         tone = "ok" if status in {"succeeded", "accepted", "approved", "planned"} else "error"
         if status == "partial_success":
             tone = "info"
-        self._say(f"{command} · {status}" + (f" · {reason}" if reason else ""), tone)
+        title = (
+            export_title(status, command) if command in _MEDIA_EXPORTS else f"{command} · {status}"
+        )
+        self._say(title + (f" · {reason}" if reason else ""), tone)
         self.push_screen(ResultScreen(command, status, data))
         if command.startswith(("session ", "profile ", "plan ")) or command in {
             "transform",
