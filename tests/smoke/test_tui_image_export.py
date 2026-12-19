@@ -60,6 +60,7 @@ def test_more_export_interaction_and_layout(app, size, language):
                 discover("image export")["input_schema"]["properties"]
             )
             await pilot.press("enter", "down", "enter")
+            await until(pilot, lambda: form.query_one("#directory").region.height > 0)
             assert form.field_value("source") == "directory"
             assert form.query_one("#directory").region.height == 1
             await pilot.press("tab")
@@ -70,7 +71,7 @@ def test_more_export_interaction_and_layout(app, size, language):
             form.query_one("#resize", Select).value = "dimensions"
             form.query_one("#width", Input).value = "10"
             form.query_one("#height", Input).value = "10"
-            await pilot.pause()
+            await until(pilot, lambda: form.query_one("#fit").region.height > 0)
             for widget in form.query("Input, Select, Button"):
                 if widget.region.height:
                     assert widget.region.height == 1
@@ -341,7 +342,7 @@ def test_video_more_fields_and_validation(app, size, language):
             form.query_one("#to", Input).value = "out.webm"
             form.query_one("#format", Select).value = "mp4"
             form.query_one("#resize", Select).value = "dimensions"
-            await pilot.pause()
+            await until(pilot, lambda: form.query_one("#width").region.height > 0)
             for widget in form.query("Input, Select, Button"):
                 if widget.region.height:
                     assert widget.region.height == 1
