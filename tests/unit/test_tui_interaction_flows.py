@@ -84,16 +84,17 @@ def test_more_menu_provides_mouse_cache_and_returns_to_trigger(workspace):
         app = WorkbenchApp(Deps(container.repositories, container.artifact_store))
         async with app.run_test(size=(80, 24)) as pilot:
             await pilot.pause()
-            await pilot.click("#action-more")
-            await pilot.pause()
+            assert await pilot.click("#action-more")
+            await pilot.wait_for_scheduled_animations()
             cache = app.screen.query_one("#more-cache", Button)
             cache.scroll_visible(animate=False, top=True, immediate=True)
-            await pilot.pause()
-            assert await pilot.click("#more-cache")
-            await pilot.pause()
+            await pilot.wait_for_scheduled_animations()
+            assert app.get_widget_at(cache.region.x + 3, cache.region.y)[0] is cache
+            assert await pilot.click(cache, offset=(3, 0))
+            await pilot.wait_for_scheduled_animations()
             assert isinstance(app.screen, CacheScreen)
-            await pilot.click("#cache-close")
-            await pilot.pause()
+            assert await pilot.click("#cache-close")
+            await pilot.wait_for_scheduled_animations()
             assert app.focused.id == "action-more"
 
     asyncio.run(exercise())
