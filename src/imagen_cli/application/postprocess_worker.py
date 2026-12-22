@@ -19,6 +19,7 @@ from imagen_cli.application.progress import ProgressCallback, report
 class Cancellation(Protocol):
     def is_set(self) -> bool: ...
 
+
 MAX_WORKING_BYTES = settings.DEFAULT_MEMORY_BYTES
 # ONNX inference reserves address space for weights, arenas and float32 feature maps
 # far beyond the pixel buffers the pixel budget counts.
@@ -36,22 +37,25 @@ MODEL_TIMEOUT = 900.0
 # Seconds per megapixel measured with the shipped CPU solvers. The fixed 120 s
 # deadline killed 4K jobs that were still making progress.
 SECONDS_PER_MEGAPIXEL = {
-    "rtv_smooth": 40.0, "nl_means": 35.0, "wls_smooth": 25.0,
-    "weighted_median": 5.0, "l0_smooth": 4.0,
-    "bilateral": 3.0, "guided": 3.0, "kuwahara": 2.0,
+    "rtv_smooth": 40.0,
+    "nl_means": 35.0,
+    "wls_smooth": 25.0,
+    "weighted_median": 5.0,
+    "l0_smooth": 4.0,
+    "bilateral": 3.0,
+    "guided": 3.0,
+    "kuwahara": 2.0,
     "domain_transform": 1.0,
 }
 DEFAULT_SECONDS_PER_MEGAPIXEL = 4.0
 
 
-MODEL_OPS = frozenset({"superres", "matte"})
+MODEL_OPS = frozenset({"superres", "matte", "generative", "instructir"})
 
 
 def _has_model_steps(pipeline: Any) -> bool:
     steps = pipeline if isinstance(pipeline, list) else []
-    return any(
-        isinstance(step, dict) and step.get("op") in MODEL_OPS for step in steps
-    )
+    return any(isinstance(step, dict) and step.get("op") in MODEL_OPS for step in steps)
 
 
 def default_timeout(pipeline: Any, pixels: int = 0) -> float:
@@ -63,7 +67,8 @@ def default_timeout(pipeline: Any, pixels: int = 0) -> float:
     steps = pipeline if isinstance(pipeline, list) else []
     cost = sum(
         SECONDS_PER_MEGAPIXEL.get(step.get("op", ""), DEFAULT_SECONDS_PER_MEGAPIXEL)
-        for step in steps if isinstance(step, dict)
+        for step in steps
+        if isinstance(step, dict)
     )
     return TRANSFORM_TIMEOUT + cost * max(0, pixels) / 1_000_000
 
@@ -81,18 +86,21 @@ def source_pixels(source: Path) -> int:
 def _allocation_failure(error: BaseException) -> bool:
     """Memory exhaustion from a native runtime, worded for a terminal."""
     text = str(error).lower()
-    return any(phrase in text for phrase in (
-        "failed to allocate memory", "bad_alloc", "out of memory",
-        "cannot allocate memory", "memoryerror",
-    ))
+    return any(
+        phrase in text
+        for phrase in (
+            "failed to allocate memory",
+            "bad_alloc",
+            "out of memory",
+            "cannot allocate memory",
+            "memoryerror",
+        )
+    )
 
 
 def _error_message(error: BaseException) -> str:
     if _allocation_failure(error):
-        return (
-            "not enough memory for this operation; retry with a smaller tile "
-            "or a smaller image"
-        )
+        return "not enough memory for this operation; retry with a smaller tile or a smaller image"
     if isinstance(error, ValueError):
         # User-facing text: the class name only helps when the failure is unexpected.
         return str(error)
@@ -109,10 +117,16 @@ def _model_runtime_bytes(pipeline: Any) -> int | None:
             continue
         params = step.get("params") or {}
         backend = params.get("backend") or params.get("device")
-        if backend == "cuda":
+        if backend == "cuda" or step["op"] == "generative":
             return CUDA_ADDRESS_SPACE_BYTES
         auto |= backend in (None, "auto")
-        floor = max(floor, MATTING_RUNTIME_BYTES if step["op"] == "matte" else MODEL_RUNTIME_BYTES)
+        required = MODEL_RUNTIME_BYTES
+        if step["op"] == "matte":
+            required = MATTING_RUNTIME_BYTES
+            if params.get("model") == "birefnet-hr-matting":
+                # The 2048 encoder has four times the feature area of the 1024 model.
+                required *= 4
+        floor = max(floor, required)
     if auto:
         from imagen_cli.application.superres import available_providers
 
@@ -135,8 +149,14 @@ def _address_space_extra(pipeline: Any, consent: dict[str, Any] | None = None) -
     return max(base, int(estimated * 1.5))
 
 
-def _run(source: str, pipeline_path: str, output: str, response: str,
-         approval: str = "", progress_path: str = "") -> None:
+def _run(
+    source: str,
+    pipeline_path: str,
+    output: str,
+    response: str,
+    approval: str = "",
+    progress_path: str = "",
+) -> None:
     def update(value: dict[str, Any]) -> None:
         if progress_path:
             with Path(progress_path).open("a", encoding="utf-8") as stream:
@@ -171,11 +191,16 @@ def _run(source: str, pipeline_path: str, output: str, response: str,
     Path(response).write_text(json.dumps(payload), encoding="utf-8")
 
 
-def execute(source: Path, pipeline: Any, *, timeout: float | None = None,
-            cancelled: Cancellation | None = None,
-            budget_approval: str | None = None,
-            progress: ProgressCallback | None = None,
-            source_sha256: str | None = None) -> tuple[bytes, dict[str, Any]]:
+def execute(
+    source: Path,
+    pipeline: Any,
+    *,
+    timeout: float | None = None,
+    cancelled: Cancellation | None = None,
+    budget_approval: str | None = None,
+    progress: ProgressCallback | None = None,
+    source_sha256: str | None = None,
+) -> tuple[bytes, dict[str, Any]]:
     if timeout is not None and (not math.isfinite(timeout) or timeout < 0):
         raise ValueError("timeout must be a non-negative number of seconds")
     if cancelled is not None and cancelled.is_set():
@@ -194,7 +219,9 @@ def execute(source: Path, pipeline: Any, *, timeout: float | None = None,
             timeout = default_timeout(pipeline, source_pixels(snapshot))
         consent = budget_preflight(snapshot, pipeline, budget_approval)
         output, response, specification = (
-            root / "result.image", root / "response.json", root / "input.json",
+            root / "result.image",
+            root / "response.json",
+            root / "input.json",
         )
         progress_file = root / "progress.jsonl"
         progress_file.touch()
@@ -214,10 +241,20 @@ def execute(source: Path, pipeline: Any, *, timeout: float | None = None,
         specification.write_text(json.dumps(pipeline, allow_nan=False), encoding="utf-8")
         deadline = math.inf if timeout == 0 else time.monotonic() + timeout
         process = subprocess.Popen(
-            [sys.executable, "-m", "imagen_cli.application.postprocess_worker",
-             str(snapshot), str(specification), str(output), str(response),
-             budget_approval or "", str(progress_file)],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            [
+                sys.executable,
+                "-m",
+                "imagen_cli.application.postprocess_worker",
+                str(snapshot),
+                str(specification),
+                str(output),
+                str(response),
+                budget_approval or "",
+                str(progress_file),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
         try:
             while process.poll() is None:

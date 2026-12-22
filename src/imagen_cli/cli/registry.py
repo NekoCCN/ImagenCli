@@ -97,6 +97,7 @@ COMMANDS = {
                 ("models use", "把一个模型设为 profile 默认；未声明时按 manual 登记"),
                 ("models list", "列出 profile 的已声明模型"),
                 ("image export", "本地图片与动图导出：格式转换、压缩、缩放、透明度映射和批处理"),
+                ("image batch", "对本机目录批量执行算子、预设或流水线，校验已完成输出后续跑"),
                 ("video export", "本地视频转码、压缩、缩放、截取和 GIF 导出"),
                 ("transform", "应用确定性变换，生成新文件或产物；文件默认不入库，且不覆盖源文件"),
                 ("compare", "计算两个产物的 PSNR 与 SSIM；只读，不创建新产物"),
@@ -128,6 +129,7 @@ COMMANDS = {
                 ("watermark video batch", "按目录处理视频并写入新目录；不覆盖源目录"),
                 ("watermark invisible", "用扩散重建移除不可见水印；需 GPU；超内存预算先确认"),
                 ("watermark resample", "降采样后用超分重建像素；只破坏像素统计，不证明水印已移除"),
+                ("watermark synthid", "生成来源核验报告，记录人工核验结果；不上传、不自动检测"),
                 ("watermark status", "报告隔离 raiw 环境、版本、能力与内存上限；不打印密钥"),
                 ("watermark setup", "预览或创建隔离 raiw 环境；需 --accept 才安装"),
                 ("watermark update", "新建并验证隔离 raiw 环境后切换；失败保留旧环境；需 --accept"),
@@ -135,6 +137,7 @@ COMMANDS = {
                 ("remote colab", "登记已登录的现有 Colab 会话；须预装同版本 worker"),
                 ("remote list", "列出已登记的远程端点；不打印凭据"),
                 ("remote status", "读取端点状态并刷新登记的 GPU 与 worker digest"),
+                ("remote inspect", "离线查看端点归属、未结束任务和关闭方式"),
                 ("remote remove", "移除一个远程端点登记"),
                 ("remote jobs list", "列出本地记录的远程 job；可按 provider 过滤"),
                 ("remote job get", "读取远程 job 的本地记录与实时状态"),
@@ -227,6 +230,7 @@ _SUMMARY_EN = {
     "models use": "Set a model as the profile default; registers it as manual when undeclared",
     "models list": "List the profile's declared models",
     "image export": "Convert, compress, resize and map alpha for images and animations locally",
+    "image batch": "Apply a local pipeline to a directory; resume verified results",
     "video export": "Transcode, compress, resize, trim or export video to GIF locally",
     "transform": "Apply a deterministic transform to a new file or artifact; "
     "files are not stored by default and the source is never overwritten",
@@ -276,6 +280,7 @@ _SUMMARY_EN = {
     "an over-budget run asks first",
     "watermark resample": "Downscale then upscale to rebuild pixels; new artifact, and "
     "no claim that the watermark is gone",
+    "watermark synthid": "Manual SynthID report; no upload or automatic detection",
     "watermark status": "Report the isolated raiw environment, version, capabilities and "
     "memory limit; prints no secret",
     "watermark setup": "Preview or create the isolated raiw environment; installs only "
@@ -286,6 +291,7 @@ _SUMMARY_EN = {
     "remote colab": "Register an authenticated Colab session with a matching worker installed",
     "remote list": "List registered remote endpoints; prints no credential",
     "remote status": "Read endpoint status and refresh its recorded GPU and worker digest",
+    "remote inspect": "Inspect local endpoint ownership, unresolved jobs and shutdown actions",
     "remote remove": "Remove one remote endpoint registration",
     "remote jobs list": "List locally recorded remote jobs; filter by provider",
     "remote job get": "Read a remote job's local record and live status",
@@ -413,7 +419,7 @@ def _superres_models() -> list[str]:
     """The upscaling catalog, read lazily so importing the registry stays cheap."""
     from imagen_cli.application.superres import MANIFEST
 
-    return sorted(MANIFEST)
+    return sorted(name for name, entry in MANIFEST.items() if entry["scale"] > 1)
 
 
 def _input_schema(name: str) -> dict[str, Any]:
@@ -586,6 +592,16 @@ def _input_schema(name: str) -> dict[str, Any]:
         from .video_export_schema import input_schema
 
         return input_schema()
+    elif name == "image batch":
+        properties = {
+            "directory": text,
+            "to": text,
+            "pipeline": text,
+            "op": text,
+            "preset": text,
+            "recursive": {"type": "boolean", "default": False},
+        }
+        required = ("directory", "to")
     elif name == "image export":
         from .video_export_schema import destinations, library_options
 
@@ -1091,6 +1107,15 @@ def _input_schema(name: str) -> dict[str, Any]:
             "max_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "default": 900},
         }
         required = ("artifact",)
+    elif name == "watermark synthid":
+        properties = {
+            "artifact": {"type": "string", "pattern": "^art_[0-9a-f]{32}$"},
+            "observation": {
+                "enum": ["unchecked", "detected", "not_detected", "inconclusive"],
+                "default": "unchecked",
+            },
+        }
+        required = ("artifact",)
     elif name == "watermark status":
         properties = {}
         required = ()
@@ -1121,7 +1146,7 @@ def _input_schema(name: str) -> dict[str, Any]:
             "gateway_credential_ref": {"type": "string", "pattern": _REF},
         }
         required = ("name", "endpoint", "credential_ref")
-    elif name in {"remote status", "remote remove"}:
+    elif name in {"remote status", "remote remove", "remote inspect"}:
         properties = {"name": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"}}
         required = ("name",)
     elif name == "remote list":
@@ -1259,6 +1284,8 @@ def _input_schema(name: str) -> dict[str, Any]:
             "x-provider-choices": {k: list(v) for k, v in GPU_CHOICES.items()},
         }
     schema = _object(properties, required)
+    if name == "image batch":
+        schema["oneOf"] = [{"required": [key]} for key in ("preset", "op", "pipeline")]
     if name.startswith("watermark ") and "artifact" in properties:
         schema["required"].remove("artifact")
         schema["oneOf"] = [{"required": ["artifact"]}, {"required": ["file"]}]
@@ -1272,7 +1299,7 @@ def _input_schema(name: str) -> dict[str, Any]:
             {"if": {"required": ["remote"]}, "then": {"required": ["artifact"]}},
         ]
         schema["allOf"] = rules
-        if name.endswith((" identify", " classify")):
+        if name.endswith((" identify", " classify", " synthid")):
             properties.pop("session", None)
         else:
             properties["to"] = {
@@ -1440,6 +1467,18 @@ def _data_schema(command: Command) -> dict[str, Any]:
         from .video_export_schema import output_schema
 
         return output_schema()
+    if command.name == "image batch":
+        text = {"type": "string"}
+        row = {"type": "object"}
+        fields = {
+            "directory": text,
+            "to": text,
+            "pipeline_sha256": text,
+            "recursive": {"type": "boolean"},
+            "items": {"type": "array", "items": row},
+            **{key: {"type": "integer"} for key in ("total", "succeeded", "skipped", "failed")},
+        }
+        return _object(fields, tuple(fields))
     if command.name == "image export":
         text = {"type": "string"}
         count = {"type": "integer", "minimum": 0}
@@ -1947,6 +1986,10 @@ def _data_schema(command: Command) -> dict[str, Any]:
         row = {"type": "object"}
         if command.name == "remote list":
             return _object({"remotes": {"type": "array", "items": row}}, ("remotes",))
+        if command.name == "remote inspect":
+            return _object(
+                {"endpoint": row, "shutdown": {"type": "string"}}, ("endpoint", "shutdown")
+            )
         if command.name == "remote remove":
             return _object({"removed": {"type": "string"}}, ("removed",))
         if command.name == "remote jobs list":
@@ -1968,6 +2011,8 @@ def _data_schema(command: Command) -> dict[str, Any]:
         # Registration and status return the description plus the probed metadata.
         return _object(
             {
+                "ownership": {"type": "string"},
+                "reused": {"type": "boolean"},
                 "name": {"type": ["string", "null"]},
                 "endpoint": {"type": "string"},
                 "gpu_vendor": {"type": ["string", "null"]},
@@ -1981,6 +2026,8 @@ def _data_schema(command: Command) -> dict[str, Any]:
             },
             ("name", "endpoint", "meta"),
         )
+    if command.name == "watermark synthid":
+        return _object({"report": {"type": "object"}}, ("report",))
     if command.name == "watermark status":
         return _object(
             {

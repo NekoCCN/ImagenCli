@@ -132,6 +132,26 @@ def _probe() -> dict[str, Any]:
     ):
         capabilities[name] = bool(capabilities.get(name)) and _usable(module)
     capabilities["matte"] = _matting_ready()
+    for family, module_name in (("matte", "matting"), ("superres", "superres")):
+        try:
+            adapter = __import__(f"imagen_cli.application.{module_name}", fromlist=["MANIFEST"])
+            available = bool(adapter.available_providers())
+            for model in adapter.MANIFEST:
+                if adapter.MANIFEST[model].get("suffix") == ".pt":
+                    key = f"{family}:{model}"
+                    capabilities[key] = False
+                    if adapter.weights_path(model).is_file() and _usable("torch"):
+                        try:
+                            adapter.ensure_weights(model, accept=False)
+                        except (ValueError, OSError, RuntimeError):
+                            continue
+                        capabilities[key] = True
+                    continue
+                capabilities[f"{family}:{model}"] = (
+                    available and adapter.weights_path(model).is_file()
+                )
+        except (ImportError, OSError, RuntimeError, ValueError):
+            continue
     tools = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
     frames = tools and _usable("av") and _usable("cv2")
     for name in ("video", "video_identify", "video_visible", "video_all", "video_invisible"):
@@ -144,11 +164,16 @@ def _probe() -> dict[str, Any]:
         from imagen_cli.application import superres
 
         ready = bool(superres.available_providers()) and any(
-            superres.weights_path(name).is_file() for name in superres.MANIFEST
+            superres.weights_path(name).is_file()
+            for name, entry in superres.MANIFEST.items()
+            if entry.get("suffix") != ".pt"
         )
     except (ImportError, OSError, RuntimeError, ValueError):
         ready = False
-    capabilities["superres"] = capabilities["resample"] = ready
+    capabilities["resample"] = ready
+    capabilities["superres"] = ready or any(
+        value for key, value in capabilities.items() if key.startswith("superres:")
+    )
     gpu = gpu_info()
     return {
         "status": "succeeded",
@@ -160,11 +185,11 @@ def _probe() -> dict[str, Any]:
 
 
 def _matting_ready() -> bool:
-    """True only when the runtime and every pinned matting weight are present."""
+    """Each endpoint can serve a subset of the model catalogue."""
     try:
         from imagen_cli.application import matting
 
-        return bool(matting.available_providers()) and all(
+        return bool(matting.available_providers()) and any(
             matting.weights_path(name).is_file() for name in matting.MANIFEST
         )
     except Exception:  # noqa: BLE001 - a missing extra is a capability gap
@@ -208,7 +233,11 @@ def _matte(source: Path, output: Path, params: dict[str, Any]) -> dict[str, Any]
 
 
 def _upscale(
-    source: Path, output: Path, params: dict[str, Any], *, resample: bool,
+    source: Path,
+    output: Path,
+    params: dict[str, Any],
+    *,
+    resample: bool,
 ) -> dict[str, Any]:
     from PIL import Image
 
@@ -233,14 +262,26 @@ def _upscale(
                 raise ValueError(f"{image.mode} color mode is not supported by watermark resample")
             prepared = image.convert("RGBA" if "A" in image.mode else "RGB")
             result, engine = watermark_resample._render(
-                prepared, image.mode, plan, model=model, backend=backend,
-                tile=tile, overlap=overlap, runner=None, progress=None,
+                prepared,
+                image.mode,
+                plan,
+                model=model,
+                backend=backend,
+                tile=tile,
+                overlap=overlap,
+                runner=None,
+                progress=None,
             )
             report.update(plan=plan, mode=image.mode, verified=False)
         else:
             prepared, color = postprocess_service.normalize_color(image)
             result, engine = superres.upscale(
-                prepared, model=model, backend=backend, tile=tile, overlap=overlap, accept=False,
+                prepared,
+                model=model,
+                backend=backend,
+                tile=tile,
+                overlap=overlap,
+                accept=False,
             )
             report["color_management"] = color
         result.save(output, format="PNG", icc_profile=prepared.info.get("icc_profile"))
@@ -290,27 +331,46 @@ def _visible_named(source: Path, output: Path, params: dict[str, Any]) -> dict[s
     sensitivity = params.get("sensitivity", "auto")
     provenance = visible_provenance(source)
     trust = watermark_registry.resolve_trust(
-        mark.key, sensitivity=sensitivity, provenance=provenance, strict_keys=set(),
+        mark.key,
+        sensitivity=sensitivity,
+        provenance=provenance,
+        strict_keys=set(),
     )
     relax = trust != "strict"
     detection = mark.detect(image, provenance=relax)
     if not detection.detected:
         _write_bgr(output, image, alpha)
-        return {"status": "no_watermark", "report": {
-            "status": "no_watermark", "label": mark.label, "marks": [],
-        }}
+        return {
+            "status": "no_watermark",
+            "report": {
+                "status": "no_watermark",
+                "label": mark.label,
+                "marks": [],
+            },
+        }
     result, _ = mark.remove(
-        image, backend=params.get("backend", "auto"), provenance=relax,
-        force=False, detection=detection,
+        image,
+        backend=params.get("backend", "auto"),
+        provenance=relax,
+        force=False,
+        detection=detection,
     )
     _write_bgr(output, result, alpha)
-    return {"status": "cleaned", "report": {
-        "status": "cleaned", "label": mark.label,
-        "marks": [{
-            "label": mark.label, "status": "cleaned",
-            "confidence_before": detection.confidence, "confidence_after": None,
-        }],
-    }}
+    return {
+        "status": "cleaned",
+        "report": {
+            "status": "cleaned",
+            "label": mark.label,
+            "marks": [
+                {
+                    "label": mark.label,
+                    "status": "cleaned",
+                    "confidence_before": detection.confidence,
+                    "confidence_after": None,
+                }
+            ],
+        },
+    }
 
 
 def _visible(source: Path, output: Path, params: dict[str, Any]) -> dict[str, Any]:
@@ -319,7 +379,8 @@ def _visible(source: Path, output: Path, params: dict[str, Any]) -> dict[str, An
     import remove_ai_watermarks as raiw
 
     report = raiw.remove_visible_detailed(
-        str(source), str(output),
+        str(source),
+        str(output),
         **{key: params[key] for key in ("backend", "sensitivity") if key in params},
     )
     marks = [
@@ -342,18 +403,23 @@ def _erase(source: Path, output: Path, params: dict[str, Any]) -> dict[str, Any]
     if image is None:
         raise ValueError("the source image could not be decoded")
     boxes = [
-        tuple(int(part) for part in raw.replace(" ", "").split(","))
-        for raw in params["regions"]
+        tuple(int(part) for part in raw.replace(" ", "").split(",")) for raw in params["regions"]
     ]
     result = erase(
-        image, boxes=boxes, backend=params.get("backend", "cv2"),
+        image,
+        boxes=boxes,
+        backend=params.get("backend", "cv2"),
         dilate=int(params.get("dilate", 3)),
         cv2_method=params.get("inpaint_method", "telea"),
     )
     _write_bgr(output, result, alpha)
-    return {"status": "succeeded", "report": {
-        "regions": len(boxes), "backend": params.get("backend", "cv2"),
-    }}
+    return {
+        "status": "succeeded",
+        "report": {
+            "regions": len(boxes),
+            "backend": params.get("backend", "cv2"),
+        },
+    }
 
 
 def _classify(source: Path, params: dict[str, Any]) -> dict[str, Any]:
@@ -365,8 +431,7 @@ def _classify(source: Path, params: dict[str, Any]) -> dict[str, Any]:
                 "source classification needs the 'source-classify' extra; "
                 "run: imagen watermark setup --extras visible,source-classify --accept"
             )
-        return {"status": "succeeded",
-                "report": source_classify.classify_source(source).to_dict()}
+        return {"status": "succeeded", "report": source_classify.classify_source(source).to_dict()}
     from remove_ai_watermarks import classify as classify_mod
 
     if not classify_mod.is_available():
@@ -374,8 +439,7 @@ def _classify(source: Path, params: dict[str, Any]) -> dict[str, Any]:
             "photo classification needs the 'classify' extra; "
             "run: imagen watermark setup --extras visible,classify --accept"
         )
-    return {"status": "succeeded",
-            "report": classify_mod.classify_pixels(source).to_dict()}
+    return {"status": "succeeded", "report": classify_mod.classify_pixels(source).to_dict()}
 
 
 def _all(source: Path, output: Path, params: dict[str, Any]) -> dict[str, Any]:
@@ -400,16 +464,18 @@ def _all(source: Path, output: Path, params: dict[str, Any]) -> dict[str, Any]:
         "tile": bool(params.get("tile")),
         "tile_size": params.get("tile_size", 1024),
         "tile_overlap": params.get("tile_overlap", 128),
-        "text_manifest": (Path(params["text_manifest"])
-                          if params.get("text_manifest") else None),
+        "text_manifest": (Path(params["text_manifest"]) if params.get("text_manifest") else None),
         "fidelity_anchor": bool(params.get("fidelity_anchor")),
     }
-    options = InvisibleOptions(**{key: value for key, value in values.items()
-                                  if value is not None})
+    options = InvisibleOptions(**{key: value for key, value in values.items() if value is not None})
     result = remove_all(
-        source, output, backend=params.get("backend", "auto"),
-        sensitivity=params.get("sensitivity", "auto"), invisible=options,
-        force=bool(params.get("force")), progress=progress,
+        source,
+        output,
+        backend=params.get("backend", "auto"),
+        sensitivity=params.get("sensitivity", "auto"),
+        invisible=options,
+        force=bool(params.get("force")),
+        progress=progress,
     )
     marks = [
         {
@@ -420,13 +486,16 @@ def _all(source: Path, output: Path, params: dict[str, Any]) -> dict[str, Any]:
         }
         for mark in getattr(result, "visible_marks", ())
     ]
-    return {"status": "succeeded", "report": {
-        "visible_label": result.visible_label,
-        "visible_status": result.visible_status,
-        "visible_marks": marks,
-        "invisible": result.invisible,
-        "stages": stages,
-    }}
+    return {
+        "status": "succeeded",
+        "report": {
+            "visible_label": result.visible_label,
+            "visible_status": result.visible_status,
+            "visible_marks": marks,
+            "invisible": result.invisible,
+            "stages": stages,
+        },
+    }
 
 
 def _invisible(source: Path, output: Path, params: dict[str, Any]) -> dict[str, Any]:
@@ -435,10 +504,22 @@ def _invisible(source: Path, output: Path, params: dict[str, Any]) -> dict[str, 
     pipeline = params.get("pipeline", "sdxl-zimage")
     engine = InvisibleEngine(pipeline=pipeline, cpu_offload=bool(params.get("cpu_offload")))
     options = {
-        key: params[key] for key in
-        ("strength", "seed", "vendor", "humanize", "unsharp", "tile", "tile_size",
-         "tile_overlap", "max_resolution", "adaptive_polish", "text_manifest",
-         "controlnet_conditioning_scale", "fidelity_anchor")
+        key: params[key]
+        for key in (
+            "strength",
+            "seed",
+            "vendor",
+            "humanize",
+            "unsharp",
+            "tile",
+            "tile_size",
+            "tile_overlap",
+            "max_resolution",
+            "adaptive_polish",
+            "text_manifest",
+            "controlnet_conditioning_scale",
+            "fidelity_anchor",
+        )
         if key in params
     }
     engine.remove_watermark(source, output, **options)
@@ -471,20 +552,23 @@ def _video_metadata(source: Path, output: Path) -> dict[str, Any]:
 
     report = inspect_video_metadata(source)
     result = remove_video_metadata(source, output)
-    return {"status": "succeeded",
-            "report": {"check": _jsonable(report), "result": _jsonable(result)}}
+    return {
+        "status": "succeeded",
+        "report": {"check": _jsonable(report), "result": _jsonable(result)},
+    }
 
 
 def _video_visible(source: Path, output: Path, params: dict[str, Any]) -> dict[str, Any]:
     from remove_ai_watermarks.video import remove_video_visible
 
     result = remove_video_visible(
-        source, output, mark=params.get("mark", "auto"),
+        source,
+        output,
+        mark=params.get("mark", "auto"),
         backend=params.get("backend", "cv2"),
         temporal_consistency=params.get("temporal_consistency", True),
     )
-    return {"status": "succeeded" if result.output else "no_watermark",
-            "report": _jsonable(result)}
+    return {"status": "succeeded" if result.output else "no_watermark", "report": _jsonable(result)}
 
 
 def _video_all(source: Path, output: Path, params: dict[str, Any]) -> dict[str, Any]:
@@ -502,8 +586,9 @@ def _video_all(source: Path, output: Path, params: dict[str, Any]) -> dict[str, 
         "seed": params.get("seed"),
     }
     result = remove_video_all(
-        source, output, **{key: value for key, value in options.items()
-                           if value is not None},
+        source,
+        output,
+        **{key: value for key, value in options.items() if value is not None},
     )
     return {"status": "succeeded", "report": _jsonable(result)}
 
@@ -521,8 +606,9 @@ def _video_invisible(source: Path, output: Path, params: dict[str, Any]) -> dict
         "device": params.get("device"),
     }
     result = remove_video_invisible(
-        source, output, **{key: value for key, value in options.items()
-                           if value is not None},
+        source,
+        output,
+        **{key: value for key, value in options.items() if value is not None},
     )
     return {"status": "succeeded", "report": _jsonable(result)}
 
@@ -544,12 +630,10 @@ def _invisible_options(params: dict[str, Any]) -> Any:
         "tile": bool(params.get("tile")),
         "tile_size": params.get("tile_size", 1024),
         "tile_overlap": params.get("tile_overlap", 128),
-        "text_manifest": (Path(params["text_manifest"])
-                          if params.get("text_manifest") else None),
+        "text_manifest": (Path(params["text_manifest"]) if params.get("text_manifest") else None),
         "fidelity_anchor": bool(params.get("fidelity_anchor")),
     }
-    return InvisibleOptions(**{key: value for key, value in values.items()
-                               if value is not None})
+    return InvisibleOptions(**{key: value for key, value in values.items() if value is not None})
 
 
 def _image_batch(request: dict[str, Any]) -> dict[str, Any]:
@@ -557,10 +641,13 @@ def _image_batch(request: dict[str, Any]) -> dict[str, Any]:
 
     params = request.get("params") or {}
     summary = remove_batch(
-        request["directory"], request["output_directory"],
-        mode=params.get("mode", "all"), backend=params.get("backend", "auto"),
+        request["directory"],
+        request["output_directory"],
+        mode=params.get("mode", "all"),
+        backend=params.get("backend", "auto"),
         sensitivity=params.get("sensitivity", "auto"),
-        invisible=_invisible_options(params), force=bool(params.get("force")),
+        invisible=_invisible_options(params),
+        force=bool(params.get("force")),
     )
     return {"status": "succeeded", "report": _jsonable(summary)}
 
@@ -581,7 +668,8 @@ def _video_batch(request: dict[str, Any]) -> dict[str, Any]:
         "seed": params.get("seed"),
     }
     result = remove_video_batch(
-        request["directory"], request["output_directory"],
+        request["directory"],
+        request["output_directory"],
         mode=params.get("mode", "all"),
         **{key: value for key, value in options.items() if value is not None},
     )
@@ -612,8 +700,9 @@ def handle(request: dict[str, Any]) -> dict[str, Any]:
         if operation == "probe":
             response.update(_probe())
         elif operation in {"watermark.batch", "watermark.video.batch"}:
-            response.update(_image_batch(request) if operation == "watermark.batch"
-                            else _video_batch(request))
+            response.update(
+                _image_batch(request) if operation == "watermark.batch" else _video_batch(request)
+            )
         else:
             source = Path(request["input"])
             params = request.get("params") or {}
@@ -626,9 +715,14 @@ def handle(request: dict[str, Any]) -> dict[str, Any]:
             elif operation in {"superres", "watermark.resample"}:
                 assert output is not None
                 validate_inference_params(operation, params)
-                response.update(_upscale(
-                    source, output, params, resample=operation == "watermark.resample",
-                ))
+                response.update(
+                    _upscale(
+                        source,
+                        output,
+                        params,
+                        resample=operation == "watermark.resample",
+                    )
+                )
             elif operation == "watermark.classify":
                 response.update(_classify(source, params))
             elif operation == "watermark.video.identify":
@@ -667,10 +761,12 @@ def handle(request: dict[str, Any]) -> dict[str, Any]:
         kind = type(error).__name__
         if kind == "UnsupportedPrecision":
             kind = "unsupported_in_this_image"
-        response.update({
-            "status": "failed",
-            "error": {"type": kind, "message": str(error)},
-        })
+        response.update(
+            {
+                "status": "failed",
+                "error": {"type": kind, "message": str(error)},
+            }
+        )
     return response
 
 

@@ -146,6 +146,8 @@ def example_input(name: str) -> dict[str, Any]:
     """A minimal value that validates against the command's advertised input schema."""
     schema = discover(name)["input_schema"]
     properties = schema["properties"]
+    if name == "image batch":
+        return {"directory": "input", "to": "processed", "op": "invert"}
     if {"file", "artifact"} <= properties.keys():
         # Choose the local source and destination together, not unrelated schema branches.
         video = name == "video export" or name.startswith("watermark video ")

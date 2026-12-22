@@ -9,19 +9,21 @@ from rich.text import Text
 from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import VerticalScroll
+from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Button, Input, Select, SelectionList, Static
 from textual.widgets.selection_list import Selection
 
 from imagen_cli.i18n import t
 from imagen_cli.providers.vocabulary import specs
 
+from .guidance import Suggestions, browse, guide_label, path_mode
 from .modal import Modal
 
 GEOMETRY = ("aspect_ratio", "image_size")
 
 
 class ChoiceForm(Modal[dict[str, str] | None]):
+    command = ""
     DEFAULT_CSS = """
     ChoiceForm { align: center middle; }
     ChoiceForm #choice-form { width: 90%; max-width: 100; height: 90%; padding: 1 2;
@@ -30,6 +32,7 @@ class ChoiceForm(Modal[dict[str, str] | None]):
     ChoiceForm Input, ChoiceForm Select { margin-bottom: 1; }
     """
     BINDINGS = [
+        Binding("f4", "guide", "Browse / presets"),
         Binding("escape", "cancel", "Cancel"),
         Binding("ctrl+enter", "submit", "Save"),
     ]
@@ -46,8 +49,11 @@ class ChoiceForm(Modal[dict[str, str] | None]):
         secrets: set[str] | None = None,
         validate_values: Callable[[dict[str, str]], None] | None = None,
         submit_label: str | None = None,
+        command: str = "",
     ) -> None:
         super().__init__()
+        if command:
+            self.command = command
         self.validate_values = validate_values
         self.submit_label = submit_label or t("Save", "保存")
         self.heading = title
@@ -63,7 +69,21 @@ class ChoiceForm(Modal[dict[str, str] | None]):
             yield Static(self.heading, id="form-status")
             for name, placeholder, default in self.fields:
                 yield from self.field_choices(name, default)
-                yield Static(name, id=f"label-{name}")
+                label = name
+                if self.command in {"image batch", "watermark synthid", "remote inspect"}:
+                    label = {
+                        "directory": t("Input folder", "输入目录"),
+                        "to": t("Output folder", "输出目录"),
+                        "recursive": t("Include subfolders", "包含子目录"),
+                        "op": t("Operation", "单项操作"),
+                        "pipeline": t("Pipeline JSON file", "流水线 JSON 文件"),
+                        "preset": t("Preset", "预设"),
+                        "observation": t("Manual observation", "人工核验结果"),
+                        "file": t("Media file", "媒体文件"),
+                        "artifact": t("Library", "库"),
+                        "name": t("Registered endpoint", "已登记端点"),
+                    }.get(name, name)
+                yield Static(label, id=f"label-{name}")
                 if name in self.multiple:
                     ticked = set(self.multiple[name])
                     # Textual draws the same toggle glyph on every row, so the tick lives in
@@ -101,15 +121,48 @@ class ChoiceForm(Modal[dict[str, str] | None]):
                     else:
                         yield Select[str](options, value=default or Select.NULL, id=name)
                 else:
-                    yield Input(
+                    field = Input(
                         value=default,
                         placeholder=placeholder,
                         id=name,
                         password=name in self.secrets,
                     )
+                    if name not in self.secrets and guide_label(self.command, name):
+                        with Horizontal(classes="field guided"):
+                            yield field
+                            yield from self.guide_button(name)
+                    else:
+                        yield field
             yield from self.extra_fields()
             yield Button(self.submit_label, id="submit", variant="primary")
             yield Button(t("Cancel", "取消"), id="cancel")
+
+    def guide_button(self, name: str) -> ComposeResult:
+        label = guide_label(self.command, name)
+        if label:
+            yield Button(f"{label} F4", id=f"guide-{name}", classes="guide")
+
+    def action_guide(self) -> None:
+        widget = self.focused
+        if isinstance(widget, Input) and self.query(f"#guide-{widget.id}"):
+            self._guide(str(widget.id))
+        elif isinstance(widget, Button) and widget.has_class("guide"):
+            self._guide(str(widget.id).removeprefix("guide-"))
+
+    def _guide(self, key: str) -> None:
+        field = self.query_one("#" + key, Input)
+        mode = path_mode(self.command, key)
+        if mode:
+            browse(self, field, mode)
+            return
+
+        def picked(value: str | None) -> None:
+            if value is not None and field.is_mounted:
+                field.value = value
+                field.focus()
+
+        label = self.query_one("#label-" + key, Static)
+        self.app.push_screen(Suggestions(str(label.render()), key), picked)
 
     def field_choices(self, name: str, default: str) -> ComposeResult:
         yield from ()
@@ -173,14 +226,19 @@ class ChoiceForm(Modal[dict[str, str] | None]):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        if event.button.id == "submit":
+        if event.button.has_class("guide"):
+            self._guide(str(event.button.id).removeprefix("guide-"))
+        elif event.button.id == "submit":
             self.submit()
         elif event.button.id == "cancel":
             self.action_cancel()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
-        self.focus_next()
+        # Enter advances to the next field. Tab can still reach the inline action.
+        next_widget = self.focus_next()
+        if isinstance(next_widget, Button) and next_widget.has_class("guide"):
+            self.focus_next()
 
     def action_submit(self) -> None:
         self.submit()
@@ -272,8 +330,10 @@ class ProviderForm(ChoiceForm):
                 ],
                 "family": [(family, family)],
                 "auth_mode": [("Bearer", "bearer"), ("X-API-Key", "x-api-key")],
-                "vibe_encoding_transport": [("Official JSON", "json"),
-                                            ("Gateway multipart / 网关", "multipart")],
+                "vibe_encoding_transport": [
+                    ("Official JSON", "json"),
+                    ("Gateway multipart / 网关", "multipart"),
+                ],
                 "reference_transport": [
                     ("Encoded Vibe (separate approval / 单独批准)", "encoded"),
                     ("Raw compatible service / 原始兼容模式", "raw"),
@@ -474,9 +534,8 @@ class ProviderForm(ChoiceForm):
                 credential_ref=values.get("credential_ref") or "private:draft",
                 revision=int(values["revision"]),
                 novelai_options={
-                    key: values[key] for key in (
-                        "auth_mode", "reference_transport", "vibe_encoding_transport"
-                    )
+                    key: values[key]
+                    for key in ("auth_mode", "reference_transport", "vibe_encoding_transport")
                 }
                 if values["provider"] == "novelai"
                 else None,
@@ -538,6 +597,8 @@ class ModelUseForm(ChoiceForm):
 class SheetForm(ChoiceForm):
     """File paths take precedence while preserving the session's saved selection."""
 
+    command = "sheet"
+
     def __init__(
         self,
         title: str,
@@ -557,10 +618,12 @@ class SheetForm(ChoiceForm):
     def on_mount(self) -> None:
         super().on_mount()
         self._refill()
-        self.query_one("#label-files", Static).update(t(
-            "Files (comma-separated paths or JSON array, replaces checked images)",
-            "文件（逗号分隔路径或 JSON 数组，填写后不使用勾选的图片）",
-        ))
+        self.query_one("#label-files", Static).update(
+            t(
+                "Files (comma-separated paths or JSON array, replaces checked images)",
+                "文件（逗号分隔路径或 JSON 数组，填写后不使用勾选的图片）",
+            )
+        )
 
     def values(self) -> dict[str, str]:
         values = super().values()
@@ -571,9 +634,12 @@ class SheetForm(ChoiceForm):
     def submit(self) -> None:
         values = self.values()
         if not values.get("files") and not values.get("artifacts"):
-            self.query_one("#form-status", Static).update(t(
-                "Enter file paths or select saved images.", "请填写文件路径或勾选已保存的图片。",
-            ))
+            self.query_one("#form-status", Static).update(
+                t(
+                    "Enter file paths or select saved images.",
+                    "请填写文件路径或勾选已保存的图片。",
+                )
+            )
             return
         super().submit()
 
@@ -900,13 +966,17 @@ class CreationForm(ChoiceForm):
             from imagen_cli.providers.novelai_parameters import PARAMETER_KINDS
 
             field = next(
-                (name for name in PARAMETER_KINDS
-                 if str(error).startswith(f"Invalid JSON in {name} /")),
+                (
+                    name
+                    for name in PARAMETER_KINDS
+                    if str(error).startswith(f"Invalid JSON in {name} /")
+                ),
                 None,
             )
             message = (
                 t(f"Invalid JSON in {field}", f"{field} JSON 格式错误")
-                if field else t(
+                if field
+                else t(
                     "Check count, typed NovelAI parameters and aligned reference roles/settings",
                     "请检查数量、NovelAI 类型参数及对齐的参考角色/设置",
                 )

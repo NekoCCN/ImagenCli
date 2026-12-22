@@ -1,6 +1,6 @@
 ---
 name: imagen-assets
-version: 1.17.0
+version: 1.19.0
 description: Use for Imagen sessions, artifact import or export, image conversion, compression, resizing, alpha mapping, animation, video transcoding and trimming, transforms, comparisons, contact sheets, upscaling, matting, image or video watermark work including directory batches, remote GPU workers, or workspace cleanup.
 ---
 
@@ -9,6 +9,8 @@ description: Use for Imagen sessions, artifact import or export, image conversio
 Explain choices, confirmations, and results in the user's language. Keep commands, flags, IDs, and JSON keys unchanged. Check installed `imagen help`/`schema` before using an unfamiliar command.
 
 ## Choose the source and destination
+
+For small files, `mambair-denoise-25` (color Gaussian noise) and `mambair-jpeg-30` (JPEG luminance repair) are same-size `superres run` models. Use `--backend cpu` with `ai-torch`. A remote worker must explicitly report `superres:<model>` readiness before upload. Check the pinned Apache-2.0 weights with `superres models --verify`; get consent before fetching. Prefer small crops for CPU scans.
 
 | Task | Start here | Prerequisite or result |
 |---|---|---|
@@ -76,6 +78,32 @@ Check exit code, `ok`, `status`, `data` and `error`. Verify the output path, dim
 
 ## Local processing
 
+Use `t` for postprocessing, `L` for ordered steps and `M` for local models. `F4` opens path and preset helpers. Preview is illustrative for model steps. Use `transform --pipeline` with a JSON file, or `--pipeline=-` for stdin. Keep credentials and download consent out of reusable recipes.
+
+```bash
+imagen transform --file photo.png --op 'rl_deblur:sigma=1.2,iterations=6' --to sharp.png --agent
+imagen image batch --directory input --to processed --preset 'Film' --recursive --agent
+imagen video export --file clip.mp4 --to smooth.mp4 --temporal-denoise --deflicker --interpolate --fps 30 --agent
+```
+
+Other filters: `soft_shadow`, `alpha_decontaminate`, `color_regions`, `light_curve`, `side_window`, `derain`, `desnow`, `dereflect`, `scratch_repair`, `defade`. `colorize` applies split toning, `inpaint` interpolates a rectangle, `portrait_retouch` smooths a selected ellipse, `object_segment` selects a connected region and `stereo_depth` needs a calibrated side-by-side stereo pair. Video `--superres realesrgan-x4plus-anime` runs an installed model frame by frame at constant fps. Add `--accept` only after explicit license consent.
+
+Use `image batch` for local files with one preset, op or pipeline, not for paid creation. Use disjoint directories. Retain `.imagen-batch` receipts; matching inputs and effective settings reuse verified outputs. Inspect failed and skipped items. Install weights separately before batch runs.
+
+Use `instance_labels` for numbered, disconnected regions matching the seed color (PNG, up to 255). `hdr_pair` takes aligned short and long exposures side by side and outputs tone-mapped SDR at half the width. For video `--temporal-sr` requires `--superres` and stabilizes static details across upscaled frames.
+
+### Diffusion repair
+
+For non-generative restoration use `instructir` with `ai-torch`, a local `model_dir` containing both InstructIR 7D `.pt` files and BGE Micro v2 `model.safetensors`, and `task=denoise|derain|dehaze|deblur|lowlight`. Verify both MIT licenses and set `accept=true` only with consent. TUI: `M` selects the model, `P` edits the task, `F4` chooses its directory.
+
+Use `transform --file photo.png --to repaired.png --pipeline repair.json --agent`. In the TUI choose `t`, `M`, Generative repair, then `P`. `F4` browses the model folder and mask. Supply a trusted SD 1.5 Diffusers folder with safetensors, tokenizer, scheduler, feature extractor and safety checker. Requires torch, diffusers, transformers and safetensors. Never fetch weights implicitly. Set `accept` to true only with explicit license consent for this run.
+
+```json
+[{"op":"generative","params":{"mode":"inpaint","model_dir":"/models/sd15-inpaint","mask":"mask.png","prompt":"continuous blue sky","strength":0.85,"steps":25,"seed":42,"feather":3,"device":"auto","accept":false}}]
+```
+
+`inpaint` and `remove` need a same-size 8-bit grayscale mask. White edits, black protects. `restore` optionally uses a face mask. `redraw` edits the entire image, `upscale` doubles both dimensions, and `outpaint` requires at least one positive pixel margin (`left`, `right`, `top`, `bottom`). Omit the mask for those three. `negative_prompt` describes unwanted details. Inference uses at most 768 pixels on the long edge. Generated details, including facial features, can differ from the original. For exact protected pixels use PNG and avoid later global filters.
+
 Pick one example per task. For `transform`, choose exactly one source (artifact ID or `--file`) and one recipe (`--op`, `--pipeline`, or `--preset`). Look up keys and parameters with `imagen ops`. `--op` takes one operator with inline parameters.
 
 ```bash
@@ -99,7 +127,9 @@ imagen sheet --artifacts art_a,art_b,art_c --columns 3 --agent
 
 ## Super-resolution and restoration
 
-`superres run` upscales; catalog peers `film-degrainer` and `dejpg-srformer-light` restore at the same size instead. Read the catalog task/source/license; do not infer capability from the command name.
+Anime: `apisr-rrdb-x2`, `apisr-grl-x4` (Xenova ONNX exports; review the original weight terms separately). Same-size models: `overexposure-compact`, `underexposure-compact`, `skin-contrast`. For soft alpha at 2048 input use `birefnet-hr-matting` (MIT, PinkPixel ONNX). Always inspect the selected endpoint and weight availability first.
+
+`superres run` supports upscaling and same-size restoration. Models with scale 1 include `film-degrainer`, `dejpg-srformer-light`, `overexposure-compact`, `underexposure-compact` and `skin-contrast`. Check the catalog task, scale, source and license. Resampling requires a model with scale greater than 1.
 
 ```bash
 imagen superres models --agent
@@ -128,6 +158,7 @@ imagen matting models --agent
 imagen matting doctor --agent
 imagen matting run --file photo.png --provider local --agent
 imagen matting run --file photo.png --model birefnet-lite --feather 2 --agent
+imagen matting run --file photo.png --model birefnet-hr-matting --to cutout.png --agent
 imagen matting run ARTIFACT_ID --agent
 imagen matting run ARTIFACT_ID --remote worker --agent
 imagen transform --file photo.png --op 'matte:model=birefnet-lite' --agent
@@ -141,6 +172,12 @@ imagen transform --file photo.png --op 'matte:model=birefnet-lite' --agent
 - Never guarantee a matte: thin strands, glass, and translucency can be judged wrong and leave background colour on the edge.
 
 ## Watermark inspection and removal
+
+`watermark synthid` records local media facts and a manual observation, never an automated verdict. Default `unchecked` means no verification. Use [Gemini verification](https://support.google.com/gemini/answer/16722517) only with upload consent. Record `detected`, `not_detected` or `inconclusive` only when the user provides the result for that exact file. Neither metadata stripping nor pixel processing proves erasure or authenticity.
+
+```bash
+imagen watermark synthid --file photo.png --agent
+```
 
 For a single local image or video prefer `--file PATH`; use `--artifact ID` for a library source. Read-only inspection needs no output. For processing, use `--to PATH` for a new file or `--store --session SESSION_ID` for library-only output. Remote runs require a published artifact and separate approval.
 
@@ -211,6 +248,12 @@ imagen watermark video batch ./videos --mode all --to ./videos_clean --agent
 Image modes: `visible`, `metadata`, `all`, `invisible`. Video modes: `all`, `visible`, `metadata`. Output directory must be outside the source and empty; existing files are never replaced. Batches write plain files: no session/artifact records and no budget digest per run; image `all`/`invisible` still need `--accept-license`. Report counts and every error in `data.report.errors`; a per-file failure does not stop the batch.
 
 ## Remote GPU endpoints
+
+Prefer existing registrations. `remote inspect` is offline and lists unresolved jobs in this workspace; `remote status` refreshes live capabilities. Reuse the same registration name and job digest. An unknown result is not permission to submit again. Removing a registration does not stop billing. Stop only resources you own with explicit authorization and verify their state at the provider.
+
+```bash
+imagen remote inspect worker --agent
+```
 
 Default to local. For Colab, ask the user to log in with the official CLI and supply an existing session with a matching worker version, dependencies and weights already installed. Register only with authorization; do not create a runtime or pass credentials. The Colab session name is not an Imagen session ID.
 
@@ -319,7 +362,7 @@ imagen session show SESSION_ID --agent
 - Check `worker status` before `--async`. An accepted `data.job.id` means queued, not completed. `worker start` can dispatch queued paid generation. Never start it without explicit authorization for that queue.
 - Human output shows a progress bar on stderr; `--output json` returns one result, `--output jsonl` streams `started`/`progress`/`terminal`. `job wait` timeout stops waiting, not processing. Local cancellation stops queued/running work and publishes no partial image.
 - After a publication failure or crash, `job reconcile` recovers staged bytes without recomputing. A live executor must finish or stop first. Canceled tasks stay canceled. A crash before staging leaves nothing to recover. `worker recover` takes over expired leases for observation and recovery only. It never resends creation requests.
-- TUI: Press `u` for model processing or `t` for ordinary processing. Choose an input from **Local** (disk) or **Library** (current session only), then choose the output location before entering the studio. **Local** is the default. Saving only to **Library** stores the result in the current session without writing a sibling file. External files run synchronously via `superres run --file` (same license/budget confirmations; no mid-run cancel). Press `s` to manage runtimes and weights. Downloads and per-run license confirmations are separate actions. Closing the page doesn't cancel a download. Agents use the CLI, not simulated TUI keys.
+- TUI: `u` is the model shortcut. `t` supports both filters and local models. **Local** is the default; **Library** uses only the current session. `s` manages runtimes and weights. Downloads and per-run confirmations are separate. Agents use the CLI, not simulated TUI keys.
 
 ## Reclaim disk space
 

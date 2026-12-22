@@ -70,6 +70,41 @@ def parse_op(specification: str) -> dict[str, Any]:
     return {"op": name, "params": params}
 
 
+def processing_steps(
+    *, pipeline: str | None = None, op: str | None = None, preset: str | None = None
+) -> list[dict[str, Any]]:
+    if pipeline is not None:
+        from imagen_cli.cli.input_readers import read_json
+
+        payload = read_json(pipeline, allow_array=True)
+        if isinstance(payload, dict):
+            from imagen_cli.application.postprocess_service import replay_pipeline
+
+            return replay_pipeline(payload)
+        return cast(list[dict[str, Any]], payload)
+    if op is not None:
+        return [parse_op(op)]
+    if preset is not None:
+        from imagen_cli.application.operator_catalog import PRESET_PIPELINES, resolve_preset
+
+        key = resolve_preset(preset)
+        if key is None:
+            matches = difflib.get_close_matches(preset, list(PRESET_PIPELINES), n=3)
+            suggestion = ""
+            if matches:
+                suggestion = i18n.t(
+                    f" Did you mean {', '.join(matches)}?", f"是不是 {'、'.join(matches)}？"
+                )
+            raise ValueError(
+                i18n.t(
+                    f"Unknown preset '{preset}'.{suggestion} Run `imagen ops` to list them.",
+                    f"未知预设 '{preset}'。{suggestion}运行 `imagen ops` 查看列表。",
+                )
+            )
+        return PRESET_PIPELINES[key]
+    raise ValueError("pipeline, op or preset is required")
+
+
 def transform_(
     repositories: Repositories | None = None,
     store: ArtifactStore | None = None,
@@ -92,45 +127,8 @@ def transform_(
     steps: list[dict[str, Any]]
     if model_params is not None:
         steps = [{"op": op_name, "params": model_params}]
-    elif pipeline is not None:
-        from imagen_cli.cli.input_readers import read_json
-
-        payload = read_json(pipeline, allow_array=True)
-        if isinstance(payload, dict):
-            from imagen_cli.application.postprocess_service import replay_pipeline
-
-            steps = replay_pipeline(payload)
-        else:
-            steps = cast(list[dict[str, Any]], payload)
-    elif op is not None:
-        steps = [parse_op(op)]
-    elif preset is not None:
-        from imagen_cli.application.operator_catalog import PRESET_PIPELINES
-
-        match = None
-        if preset in PRESET_PIPELINES:
-            match = PRESET_PIPELINES[preset]
-        else:
-            for k, v in PRESET_PIPELINES.items():
-                if preset.lower() in k.lower():
-                    match = v
-                    break
-        if match is None:
-            matches = difflib.get_close_matches(preset, list(PRESET_PIPELINES), n=3)
-            suggestion = ""
-            if matches:
-                suggestion = i18n.t(
-                    f" Did you mean {', '.join(matches)}?", f"是不是 {'、'.join(matches)}？"
-                )
-            raise ValueError(
-                i18n.t(
-                    f"Unknown preset '{preset}'.{suggestion} Run `imagen ops` to list them.",
-                    f"未知预设 '{preset}'。{suggestion}运行 `imagen ops` 查看列表。",
-                )
-            )
-        steps = match
     else:
-        raise ValueError("pipeline, op or preset is required")
+        steps = processing_steps(pipeline=pipeline, op=op, preset=preset)
     if file is not None or to is not None:
         if artifact is not None and (file is not None or store_result):
             raise ValueError(

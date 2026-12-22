@@ -467,6 +467,25 @@ class Container:
 
             validate(args, discover(command)["input_schema"])
             return export_media(self.repositories, self.artifact_store, command, args)
+        if command == "image batch":
+            from jsonschema import validate
+
+            from imagen_cli.application import processing_batch
+            from imagen_cli.cli.commands.postprocess import processing_steps
+
+            validate(args, discover(command)["input_schema"])
+            try:
+                steps = processing_steps(
+                    **{k: args[k] for k in ("pipeline", "op", "preset") if k in args}
+                )
+                summary = processing_batch.run(
+                    args["directory"], args["to"], steps, recursive=args.get("recursive", False)
+                )
+            except (OSError, ValueError) as error:
+                return "validation_error", {
+                    "error": {"type": "validation_error", "detail": str(error)}
+                }
+            return ("partial_success" if summary["failed"] else "succeeded"), summary
         if command == "transform":
             from jsonschema import validate
 
@@ -499,8 +518,26 @@ class Container:
             try:
                 if command == "remote list":
                     return "succeeded", {"remotes": remote_service.list_()}
+                if command == "remote inspect":
+                    from imagen_cli.application.remote_lifecycle import inspect_endpoint
+
+                    state = inspect_endpoint(self.repositories, args["name"])
+                    instructions = {
+                        "colab": "colab stop -s "
+                        + str(remote_service.get(args["name"]).get("colab_session", "")),
+                        "modal": "Review imagen deploy remove --vendor modal before stopping",
+                        "salad": "Stop in SaladCloud; forgetting a remote does not stop billing",
+                    }
+                    return "succeeded", {
+                        "endpoint": state,
+                        "shutdown": instructions.get(
+                            str(state.get("gpu_vendor")), "Manage at the provider"
+                        ),
+                    }
                 if command == "remote colab":
-                    return "succeeded", remote_service.add_colab(args["name"], args["session"])
+                    return "succeeded", remote_service.add_colab(
+                        args["name"], args["session"], repositories=self.repositories
+                    )
                 if command == "remote add":
                     return "succeeded", remote_service.add(
                         args["name"],
@@ -548,7 +585,7 @@ class Container:
                         args["job"],
                         private_store=self.private_state_store,
                     )
-                remote_service.remove(args["name"])
+                remote_service.remove(args["name"], repositories=self.repositories)
                 return "succeeded", {"removed": args["name"]}
             except remote_service.RemoteError as error:
                 return error.status, {"error": {"type": error.status, "detail": str(error)}}
@@ -677,6 +714,32 @@ class Container:
                 status = str(failures.get(error.status, error.status))
                 return status, {"error": {"type": status, "detail": str(error)}, **error.data}
 
+            if command == "watermark synthid":
+                from pathlib import Path
+
+                from imagen_cli.application import provenance
+
+                artifact = args.get("artifact")
+                if artifact:
+                    row = self.repositories.get("artifacts", artifact)
+                    path = self.artifact_store.get(artifact)
+                    if not row or row["save_state"] != "published" or path is None:
+                        return "not_found", {
+                            "error": {"type": "not_found", "detail": "Artifact unavailable"}
+                        }
+                else:
+                    path = Path(args["file"]).expanduser()
+                try:
+                    report = provenance.report(
+                        path, observation=args.get("observation", "unchecked")
+                    )
+                    if artifact and report["sha256"] != row["sha256"]:
+                        raise ValueError("source artifact bytes changed")
+                except (OSError, ValueError) as error:
+                    return "validation_error", {
+                        "error": {"type": "validation_error", "detail": str(error)}
+                    }
+                return "succeeded", {"report": report}
             if command == "watermark status":
                 return "succeeded", watermark_service.status()
             if command == "watermark setup":
@@ -1234,14 +1297,7 @@ class Container:
                 if target_op:
                     details[target_op] = _operator_details(operator_catalog, target_op)
                 elif target_preset:
-                    match_key = next(
-                        (
-                            k
-                            for k in operator_catalog.PRESET_PIPELINES
-                            if target_preset.lower() in k.lower()
-                        ),
-                        None,
-                    )
+                    match_key = operator_catalog.resolve_preset(target_preset)
                     if match_key is None:
                         raise ValueError(
                             _unknown_identifier(

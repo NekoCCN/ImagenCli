@@ -10,6 +10,8 @@ from typing import Any, cast
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
+from . import generative, instructir
+
 BAYER = [
     [0, 8, 2, 10],
     [12, 4, 14, 6],
@@ -356,18 +358,29 @@ def shadows_highlights(
     return image.convert("RGB").point(lookup * 3)
 
 
+def _source_alpha(image: Image.Image) -> Image.Image | None:
+    if "A" in image.getbands():
+        return image.getchannel("A")
+    if "transparency" in image.info:
+        return image.convert("RGBA").getchannel("A")
+    return None
+
+
 def white_balance(image: Image.Image, *, method: str = "gray_world") -> Image.Image:
     if method not in {"gray_world", "max_rgb"}:
         raise ValueError("unknown white balance method")
+    alpha = _source_alpha(image)
+    if alpha is not None and not alpha.getbbox():
+        return image.convert("RGBA")
     rgb = image.convert("RGB")
     channels = rgb.split()
     if method == "gray_world":
-        means = [_mean(channel) for channel in channels]
+        means = [_mean(channel, alpha) for channel in channels]
         target = sum(means) / 3
         scales = [target / mean if mean else 1.0 for mean in means]
     else:
         maxima = [
-            max(index for index, count in enumerate(channel.histogram()) if count)
+            max(index for index, count in enumerate(channel.histogram(mask=alpha)) if count)
             for channel in channels
         ]
         target = max(maxima)
@@ -376,11 +389,14 @@ def white_balance(image: Image.Image, *, method: str = "gray_world") -> Image.Im
         channel.point([min(255, round(index * scale)) for index in range(256)])
         for channel, scale in zip(channels, scales, strict=True)
     ]
-    return Image.merge("RGB", balanced)
+    result = Image.merge("RGB", balanced)
+    if alpha is not None:
+        result.putalpha(alpha)
+    return result
 
 
-def _mean(channel: Image.Image) -> float:
-    histogram = channel.histogram()
+def _mean(channel: Image.Image, mask: Image.Image | None) -> float:
+    histogram = channel.histogram(mask=mask)
     total = sum(histogram)
     return sum(index * count for index, count in enumerate(histogram)) / total
 
@@ -1227,8 +1243,16 @@ def lineart_extract(
         raise ValueError("threshold must be between 0.0 and 0.5")
 
     gray = image.convert("L")
-    g1 = gray.filter(ImageFilter.GaussianBlur(radius))
-    g2 = gray.filter(ImageFilter.GaussianBlur(radius * k))
+    alpha = _source_alpha(image)
+    if alpha is not None and alpha.getextrema() != (255, 255):
+        # Normalize each blurred luminance by the coverage of its own kernel.
+        gray.putalpha(alpha)
+        premultiplied = gray.convert("La")
+        g1 = premultiplied.filter(ImageFilter.GaussianBlur(radius)).convert("LA").getchannel(0)
+        g2 = premultiplied.filter(ImageFilter.GaussianBlur(radius * k)).convert("LA").getchannel(0)
+    else:
+        g1 = gray.filter(ImageFilter.GaussianBlur(radius))
+        g2 = gray.filter(ImageFilter.GaussianBlur(radius * k))
 
     b1 = g1.tobytes()
     b2 = g2.tobytes()
@@ -1239,7 +1263,10 @@ def lineart_extract(
         diff = b1[i] - gamma * b2[i]
         out[i] = 0 if diff < thresh_val else 255
 
-    return Image.frombytes("L", gray.size, bytes(out)).convert("RGB")
+    result = Image.frombytes("L", gray.size, bytes(out)).convert("RGB")
+    if alpha is not None:
+        result.putalpha(alpha)
+    return result
 
 
 def aces_tonemap(
@@ -1758,11 +1785,7 @@ def subsurface_scattering(
         cr_arr = np.asarray(cr, dtype=np.int16)
         # 排除镜面强反光区（高光不参与内部 SSS 漫射，防止冲白）
         skin_mask = (
-            (cb_arr >= 77)
-            & (cb_arr <= 127)
-            & (cr_arr >= 133)
-            & (cr_arr <= 173)
-            & (lum_arr < 240)
+            (cb_arr >= 77) & (cb_arr <= 127) & (cr_arr >= 133) & (cr_arr <= 173) & (lum_arr < 240)
         )
         mask_img = Image.fromarray((skin_mask * 255).astype(np.uint8), mode="L")
         mask_img = mask_img.filter(ImageFilter.GaussianBlur(radius=max(1, radius // 2)))
@@ -1969,8 +1992,8 @@ def anime_line_enhance(
     if closing_radius > 0:
         k_size = closing_radius * 2 + 1
         edge_img = Image.fromarray(np.clip(edge_resp * 4.0, 0.0, 255.0).astype(np.uint8), mode="L")
-        closed_img = (
-            edge_img.filter(ImageFilter.MaxFilter(k_size)).filter(ImageFilter.MinFilter(k_size))
+        closed_img = edge_img.filter(ImageFilter.MaxFilter(k_size)).filter(
+            ImageFilter.MinFilter(k_size)
         )
         edge_resp = np.asarray(closed_img, dtype=np.float32) / 4.0
 
@@ -2039,9 +2062,7 @@ def edge_antialias(
     rgb = image.convert("RGB")
     mask = rgb.convert("L").filter(ImageFilter.FIND_EDGES)
     mask = mask.point(lambda value: 255 if value >= threshold else 0)
-    mask = mask.filter(ImageFilter.MaxFilter(3)).filter(
-        ImageFilter.GaussianBlur(max(0.5, radius))
-    )
+    mask = mask.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(max(0.5, radius)))
     mask = mask.point(lambda value: round(value * strength))
     result = Image.composite(rgb.filter(ImageFilter.GaussianBlur(radius)), rgb, mask)
     if alpha is not None:
@@ -2184,8 +2205,19 @@ def _optional_ops() -> dict[str, Callable[..., Image.Image]]:
 
     operations: dict[str, Callable[..., Image.Image]] = {}
     for module in (
-        "filters_numpy", "filters_structure", "filters_advanced", "filters_restoration",
-        "filters_rank", "filters_fast", "filters_frequency", "superres", "matting"
+        "filters_numpy",
+        "filters_structure",
+        "filters_advanced",
+        "filters_restoration",
+        "filters_rank",
+        "filters_fast",
+        "filters_frequency",
+        "filters_adaptive",
+        "filters_repair",
+        "filters_retouch",
+        "filters_spatial",
+        "superres",
+        "matting",
     ):
         try:
             registered = importlib.import_module(f"imagen_cli.application.{module}").OPS
@@ -2204,6 +2236,8 @@ def _optional_ops() -> dict[str, Callable[..., Image.Image]]:
     return operations
 
 
+OPS["generative"] = generative.op
+OPS["instructir"] = instructir.op
 OPS.update(_optional_ops())
 
 FORMATS = {"png": "PNG", "jpeg": "JPEG", "jpg": "JPEG", "webp": "WEBP", "avif": "AVIF"}

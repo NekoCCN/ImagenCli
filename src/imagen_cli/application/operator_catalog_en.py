@@ -53,6 +53,11 @@ INTROS_MATTING = {
 }
 
 OPERATORS: dict[str, dict[str, str]] = {
+    "side_window": {
+        "name": "Side window",
+        "description": "Select the closest of eight local means.",
+    },
+    "light_curve": {"name": "Light curve", "description": "Apply a bounded gain to all channels."},
     "film_grain": {
         "name": "Film Grain",
         "description": "Synthesizes pseudo-random Gaussian silver-halide grain weighted by "
@@ -318,6 +323,20 @@ OPERATORS: dict[str, dict[str, str]] = {
 }
 
 PARAMETERS: dict[str, dict[str, dict[str, str]]] = {
+    "matte": {
+        "model": {"label": "Model", "description": "Local matting model"},
+        "tile": {"label": "Tile", "description": "Tile side in pixels, 0 uses the model size"},
+        "overlap": {"label": "Overlap", "description": "Tile margin in pixels"},
+        "feather": {"label": "Feather", "description": "Alpha edge blur radius"},
+    },
+    "side_window": {
+        "radius": {"label": "Radius", "description": "Side window radius in pixels"},
+        "strength": {"label": "Strength", "description": "Blend with the original"},
+    },
+    "light_curve": {
+        "amount": {"label": "Amount", "description": "Positive brightens, negative darkens"},
+        "iterations": {"label": "Iterations", "description": "Number of curve passes"},
+    },
     "film_grain": {
         "amount": {"label": "Grain strength", "description": "Grain intensity factor (0.01–0.4)"},
         "monochrome": {
@@ -803,33 +822,38 @@ PARAMETERS: dict[str, dict[str, dict[str, str]]] = {
 GROUPS = {"综合配方": "Combined recipes"}
 
 PRESET_NAMES = {
+    "黑白文档": "Mono scan",
+    "暖调旧照": "Vintage",
+    "明亮鲜彩": "Vivid",
     "像素化": "Pixelate",
     "调色板": "Palette",
-    "线稿": "Line art",
+    "线稿": "High-pass lines",
     "抖动": "Dither",
     "锐化": "Sharpen",
     "赛璐璐": "Cel shade",
-    "去AI塑料感": "Anti-AI Organic",
-    "抗AI生成伪影综合治理": "Anti-AI Artifacts Suppression",
-    "二次元平涂去杂": "Anime Cel Surface Smoothing",
-    "动漫色彩提纯": "Anime Color Purity",
-    "二次元线条强化与描墨": "Anime Line Inking",
-    "二次元赛璐珞顶级精修": "Anime Cel Master",
-    "ACG 赛璐璐轻修复": "ACG Cel Cleanup",
-    "ACG 压缩截图修复": "ACG Compressed Still",
-    "日系通透空气感": "Shinkai Airy",
-    "热血集中线": "Manga Action Focus",
-    "黑白漫画网点": "Manga Screentone",
-    "立绘贴纸白边": "Die-cut Sticker",
+    "去AI塑料感": "Soften",
+    "抗AI生成伪影综合治理": "Deartifact",
+    "二次元平涂去杂": "Cel smooth",
+    "动漫色彩提纯": "Color cleanup",
+    "二次元线条强化与描墨": "Ink",
+    "二次元赛璐珞顶级精修": "Cel ink",
+    "ACG 赛璐璐轻修复": "Cel repair",
+    "ACG 压缩截图修复": "Screenshot repair",
+    "日系通透空气感": "Vignette glow",
+    "热血集中线": "Focus lines",
+    "黑白漫画网点": "Screentone",
+    "抠图贴纸": "Sticker",
+    "抠图虚化": "Background blur",
+    "立绘贴纸白边": "White outline",
     "XDoG动漫线稿": "XDoG Lineart",
-    "XDoG动漫手绘线稿": "Line Art",
-    "复古90年代胶片": "Retro 90s Film",
+    "XDoG动漫手绘线稿": "Fine lines",
+    "复古90年代胶片": "Film",
     "赛璐璐手绘": "Cel Shade",
     "像素复古风": "Pixel Art",
     "动漫超分辨率 4x": "Anime SR",
     "通用超分辨率 4x": "General SR",
-    "日系治愈空气柔光": "Anime Soft Glow",
-    "大魄力动感鱼眼": "Anime Fisheye",
+    "日系治愈空气柔光": "Glow",
+    "大魄力动感鱼眼": "Fisheye",
     "橙青影视色彩平衡": "Teal & Orange",
     "ACES电影级色调": "ACES Filmic Tone",
     "引导滤波细节增强": "Guided Filter Detail",
@@ -837,9 +861,94 @@ PRESET_NAMES = {
     "剧场版宽银幕眩光": "Anamorphic Flare",
     "日系晴空色彩迁移": "Color Transfer",
     "元数据提纯": "Metadata Cleanup",
+    "local_laplacian_sampled": "Local detail",
+    "weighted_guided_smooth": "Weighted guide",
+    "wls_detail": "WLS detail",
+    "periodic_notch_auto": "Auto notch",
+    "fast_guided_smooth": "Fast guide",
+    "weighted_median": "Weighted median",
+    "guided_smooth": "Guided smooth",
+    "rolling_guidance": "Rolling guide",
+    "flow_line": "Flow lines",
+    "kuwahara_anisotropic": "Directional smooth",
+    "bounded_sharpen": "Bounded sharpen",
+    "multiscale_detail": "Multiscale detail",
+    "linear_resize": "Linear resize",
+    "l0_smooth": "L0 smooth",
+    "domain_transform": "Domain smooth",
+    "wls_smooth": "WLS smooth",
+    "rtv_smooth": "RTV smooth",
+    "periodic_notch": "Manual notch",
+    "illumination_correct": "Light correction",
+    "chroma_denoise": "Chroma denoise",
+    "edge_antialias": "Antialias",
+    "cel_banding_reduce": "Deband",
 }
 
 INTROS: dict[str, dict[str, str]] = {
+    "ACG 赛璐璐轻修复": {
+        "title": "Cel repair",
+        "summary": "Reduce chroma noise and gradient banding.",
+        "principle": "Chroma filtering, surface smoothing and ordered dithering.",
+        "benefit": "Cleaner flat colors",
+        "loss": "May soften texture",
+        "scenarios": "Animation",
+        "use_case": "Clean up cel shading",
+    },
+    "ACG 压缩截图修复": {
+        "title": "Screenshot repair",
+        "summary": "Reduce color noise, halos and jagged edges.",
+        "principle": "Chroma filtering followed by dehalo and local antialiasing.",
+        "benefit": "Cleaner outlines",
+        "loss": "May soften small lettering",
+        "scenarios": "Screenshots",
+        "use_case": "Repair compressed stills",
+    },
+    "side_window": {
+        "title": "Side window",
+        "summary": "Choose the closest of eight local means.",
+        "principle": "Side Window Filtering with coverage-weighted RGB box averages.",
+        "scenarios": "Flat colors",
+        "benefit": "Limits bleeding across edges",
+        "loss": "May flatten fine textures",
+        "use_case": "Smooth flat illustrations",
+    },
+    "light_curve": {
+        "title": "Light curve",
+        "summary": "Adjust exposure while preserving channel ratios.",
+        "principle": "Zero-DCE inspired curve on max RGB with fixed parameters, not DCE-Net.",
+        "scenarios": "Dim photos",
+        "benefit": "Raises shadows with less highlight clipping",
+        "loss": "Can amplify shadow noise",
+        "use_case": "Brighten a dark photo",
+    },
+    "黑白文档": {
+        "title": "Monochrome document",
+        "summary": "Grayscale, auto contrast, then mild sharpening.",
+        "principle": "Clip 1% from each histogram tail and sharpen edges.",
+        "scenarios": "Scans",
+        "benefit": "Improves text contrast",
+        "loss": "Removes color and may erase faint marks",
+        "use_case": "Prepare scans and notes",
+    },
+    "暖调旧照": {
+        "title": "Warm vintage photo",
+        "summary": "Reduce contrast and blend in sepia.",
+        "principle": "Compress contrast before tinting.",
+        "scenarios": "Photos",
+        "benefit": "Softens contrast",
+        "loss": "Shifts original colors toward brown",
+        "use_case": "Make a vintage copy of a photo",
+    },
+    "明亮鲜彩": {
+        "title": "Bright colors",
+        "summary": "Raise brightness and then saturation.",
+        "principle": "Scale brightness and color intensity.",
+        "scenarios": "Dim photos",
+        "benefit": "Makes muted colors stand out",
+        "loss": "May clip highlights",
+        "use_case": "Lift a dull photograph",
+    },
     "local_laplacian_sampled": {
         "title": "Sampled local Laplacian detail remapping",
         "summary": "Remaps and interpolates pyramid coefficients at several reference luminances; "
@@ -1800,8 +1909,7 @@ _USE_CASES = {
         "Tune fine detail across scales, lowering or boosting small textures"
     ),
     "weighted_guided_smooth": (
-        "Smooth color areas while keeping edges; "
-        "useful for noise and compression artifacts"
+        "Smooth color areas while keeping edges; useful for noise and compression artifacts"
     ),
     "wls_detail": "Adjust brightness detail by scale; cut haze or restore texture",
     "periodic_notch_auto": "Remove periodic interference such as screentones, fabric and grids",
@@ -1822,8 +1930,7 @@ _USE_CASES = {
     "赛璐璐": "Flatten color areas and add contours for a cel-shaded look",
     "去AI塑料感": "Reduce the AI-generated look; soften skin and highlights",
     "抗AI生成伪影综合治理": (
-        "Reduce the AI-generated look; "
-        "suppress high-frequency artifacts and plastic texture"
+        "Reduce the AI-generated look; suppress high-frequency artifacts and plastic texture"
     ),
     "二次元平涂去杂": "Clean flat color and remove stray color and fine noise",
     "动漫色彩提纯": "Clean shadows and make colors more vivid",
@@ -1989,10 +2096,191 @@ for _name, _note in _NOTES.items():
     INTROS[_name]["benefit"], INTROS[_name]["loss"] = _note
 
 
+for _id, _title, _summary, _loss, _params in (
+    (
+        "instructir",
+        "Restore | InstructIR",
+        "Instruction-guided restoration at original size",
+        "May alter fine textures or color",
+        {"model_dir": "InstructIR and BGE folder", "task": "Restoration task"},
+    ),
+    (
+        "instance_labels",
+        "Instance labels",
+        "Label four-connected regions by seed color",
+        "Touching objects merge; maximum 255 labels",
+        {
+            "seed_x": "Seed X",
+            "seed_y": "Seed Y",
+            "threshold": "Color threshold",
+            "min_area": "Minimum pixels",
+        },
+    ),
+    (
+        "hdr_pair",
+        "HDR exposure pair",
+        "Merge aligned short and long exposures side by side into SDR",
+        "Motion can cause ghosting",
+        {"stops": "Exposure difference (EV)", "exposure": "Compensation (EV)"},
+    ),
+    (
+        "dereflect",
+        "Suppress glare",
+        "Suppress localized neutral glare",
+        "May affect white lines",
+        {"radius": "Radius", "threshold": "Threshold", "strength": "Strength"},
+    ),
+    (
+        "defade",
+        "Restore contrast",
+        "Stretch the visible range of each channel",
+        "Can shift colors",
+        {"strength": "Strength"},
+    ),
+    (
+        "scratch_repair",
+        "Repair scratches",
+        "Fill narrow scratches from matching neighbors",
+        "May remove fine lines",
+        {"radius": "Radius", "threshold": "Threshold", "strength": "Strength"},
+    ),
+    (
+        "inpaint",
+        "Rectangle fill",
+        "Interpolate from the rectangle boundary",
+        "Blurs complex textures",
+        {
+            "x": "Center X",
+            "y": "Center Y",
+            "width": "Width fraction",
+            "height": "Height fraction",
+            "strength": "Strength",
+        },
+    ),
+    (
+        "colorize",
+        "Split toning",
+        "Map luminance to cool shadows and warm midtones",
+        "Does not recover historical colors",
+        {"strength": "Strength"},
+    ),
+    (
+        "portrait_retouch",
+        "Portrait smoothing",
+        "Smooth within a selected ellipse",
+        "May soften fine texture",
+        {
+            "x": "Center X",
+            "y": "Center Y",
+            "width": "Width fraction",
+            "height": "Height fraction",
+            "radius": "Radius",
+            "strength": "Strength",
+        },
+    ),
+    (
+        "object_segment",
+        "Seeded segmentation",
+        "Select connected pixels similar to the seed",
+        "May merge similar colors",
+        {"seed_x": "Seed X", "seed_y": "Seed Y", "threshold": "Threshold"},
+    ),
+    (
+        "stereo_depth",
+        "Stereo depth",
+        "Estimate depth from rectified side-by-side views",
+        "Uncertain matches are black",
+        {
+            "focal_px": "Focal length (px)",
+            "baseline_mm": "Baseline (mm)",
+            "max_depth_mm": "Depth limit (mm)",
+            "max_disparity": "Maximum disparity",
+            "radius": "Radius",
+        },
+    ),
+    (
+        "generative",
+        "Generative repair",
+        "Redraw, fill, remove, extend, restore or upscale with local diffusion",
+        "May invent details or change facial features",
+        {
+            "mode": "Mode",
+            "model_dir": "Trusted local model folder",
+            "mask": "Mask (white edits, black protects)",
+            "prompt": "Prompt",
+            "negative_prompt": "Negative prompt",
+            "strength": "Strength",
+            "steps": "Steps",
+            "seed": "Seed",
+            "feather": "Inward feather (px)",
+            "left": "Extend left",
+            "right": "Extend right",
+            "top": "Extend top",
+            "bottom": "Extend bottom",
+            "device": "Device",
+        },
+    ),
+    (
+        "rl_deblur",
+        "Deblur",
+        "Regularized Richardson-Lucy on luminance",
+        "May introduce ringing",
+        {"sigma": "Gaussian blur scale", "iterations": "Passes", "regularization": "Damping"},
+    ),
+    (
+        "soft_shadow",
+        "Lift shadows",
+        "Estimate gain from nearby highlights",
+        "May reduce contrast",
+        {"radius": "Radius", "strength": "Gain strength"},
+    ),
+    (
+        "derain",
+        "Remove rain streaks",
+        "Suppress short near-vertical bright lines",
+        "May soften bright details",
+        {"radius": "Radius", "threshold": "Contrast", "strength": "Strength"},
+    ),
+    (
+        "desnow",
+        "Remove snow",
+        "Fill small bright flakes from nearby pixels",
+        "May affect stars and highlights",
+        {"radius": "Radius", "threshold": "Contrast", "strength": "Strength"},
+    ),
+    (
+        "alpha_decontaminate",
+        "Defringe",
+        "Match opaque neighbors by color",
+        "May shift edge colors",
+        {"radius": "Radius", "strength": "Blend strength"},
+    ),
+    (
+        "color_regions",
+        "Color regions",
+        "Local color mean shift",
+        "May merge fine details",
+        {"radius": "Radius", "threshold": "RGB distance", "iterations": "Passes"},
+    ),
+):
+    OPERATORS[_id] = {"name": _title, "description": _summary}
+    PARAMETERS[_id] = {k: {"label": v, "description": v} for k, v in _params.items()}
+    INTROS[_id] = {
+        "title": _title,
+        "summary": _summary,
+        "principle": _summary,
+        "use_case": _title,
+        "benefit": _title,
+        "loss": _loss,
+        "scenarios": _title,
+    }
+
+
 def intro_en(key: str) -> dict[str, str] | None:
     """English intro text for a catalog key, or None when no translation exists."""
     target = ALIASES.get(key, key)
     entry = INTROS_MATTING.get(target) or INTROS.get(target)
     if entry is None:
-        entry = INTROS.get(target.split(" (", 1)[0])
+        base = target.split(" (", 1)[0]
+        entry = INTROS_MATTING.get(base) or INTROS.get(base)
     return entry

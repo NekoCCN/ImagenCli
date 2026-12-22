@@ -172,6 +172,7 @@ class ExportForm(ChoiceForm):
                             )
                         if key not in self.choices or key in self.custom:
                             yield Input(value=default, placeholder=self.hints.get(key, ""), id=key)
+                            yield from self.guide_button(key)
             yield Static(self.hint, id="form-status", classes="panel-hint")
             with Horizontal(classes="dialog-actions"):
                 yield Button(t("Export", "导出"), id="submit", variant="primary")
@@ -304,7 +305,7 @@ class ImageExportForm(ExportForm):
             "自动校正方向 · 清除元数据 · 仅新建文件",
         )
         self.choices["source"] = [
-            (t("Local file", "本地文件"), "file"),
+            (t("Local file", "本机文件"), "file"),
             (t("Batch · directory", "批量 · 目录"), "directory"),
             (t("Session image", "会话产物"), "artifact"),
         ]
@@ -447,17 +448,43 @@ class ImageExportForm(ExportForm):
 class VideoExportForm(ExportForm):
     command = "video export"
 
+    def on_select_changed(self, event: Select.Changed) -> None:
+        if event.select.id == "superres":
+            self.query_one("#accept", Select).value = "false"
+        super().on_select_changed(event)
+
+    def values(self) -> dict[str, str]:
+        values = super().values()
+        if values.get("superres") == "off":
+            values.pop("superres")
+        if values.get("backend") == "auto":
+            values.pop("backend")
+        return values
+
     def required_fields(self, values: dict[str, str]) -> list[str]:
         return [self._source(), "format" if self.library else "to"]
 
     def media_fields(self) -> dict[str, str]:
+        from imagen_cli.application.superres import MANIFEST, PROVIDERS
+        from imagen_cli.application.video_export import SR_MODELS
+
+        self.defaults.update(superres="off", backend="auto", accept="false")
+        self.choices["superres"] = [
+            (t("Off", "关闭"), "off"),
+            *(
+                (f"{model} ×{scale} · {MANIFEST[model]['license']}", model)
+                for model, scale in SR_MODELS.items()
+            ),
+        ]
+        self.choices["backend"] = [(t("Auto", "自动"), "auto"), *((k, k) for k in PROVIDERS)]
+        self.hints["tile"] = t("32 to 512, default 256", "32 至 512，默认 256")
         self.formats = {key: key for key in self.specs["format"]["enum"]}
         self.hint = t(
             "Local FFmpeg · preserve aspect ratio · new files only",
-            "本地 FFmpeg · 保持宽高比 · 仅新建文件",
+            "本机 FFmpeg · 保持宽高比 · 仅新建文件",
         )
         self.hints.update(
-            file=t("Local video path", "本地视频路径"),
+            file=t("Local video path", "本机视频路径"),
             to=t("New file, e.g. clip.mp4", "新文件，例如 clip.mp4"),
             crf=t("0–51 · lower is higher quality", "0–51 · 越低画质越高"),
             fps=t("0.1–120 · blank keeps source rate", "0.1–120 · 留空沿用原帧率"),
@@ -471,12 +498,28 @@ class VideoExportForm(ExportForm):
             "crf": t("Quality (CRF)", "画质 (CRF)"),
             "mute": t("Remove audio", "移除音频"),
             "fps": t("Frame rate", "帧率 (fps)"),
+            "interpolate": t("Motion interpolation", "运动补帧"),
+            "temporal_denoise": t("Temporal denoise", "时序降噪"),
+            "deflicker": t("Deflicker", "去闪烁"),
+            "superres": t("Local SR", "本机超分"),
+            "temporal_sr": t("Stabilize SR", "超分稳帧"),
+            "backend": t("SR backend", "超分后端"),
+            "tile": t("SR tile", "超分分块"),
+            "accept": t("Accept license", "本次接受许可"),
             "start": t("Start (s)", "开始 (秒)"),
             "duration": t("Duration (s)", "时长 (秒)"),
         }
 
     def media_active(self, extension: str) -> set[str]:
-        active = {"fps", "start", "duration"}
+        active = {"fps", "start", "duration", "interpolate", "temporal_denoise", "deflicker"}
+        active.add("superres")
+        model = self.field_value("superres")
+        if model != "off":
+            from imagen_cli.application.superres import MANIFEST
+
+            active.update(("backend", "accept", "temporal_sr"))
+            if not MANIFEST[model].get("fixed_input"):
+                active.add("tile")
         gif = extension == "gif"
         self.query_one("#fps", Input).placeholder = (
             t("0.1–120 · GIF default 12", "0.1–120 · GIF 默认 12") if gif else self.hints["fps"]
@@ -486,9 +529,15 @@ class VideoExportForm(ExportForm):
         return active
 
     def media_valid(self, values: dict[str, str]) -> bool:
+        if "superres" in values and values.get("accept") != "true":
+            self._invalid("accept", t("Accept the model license first.", "请先确认模型许可。"))
+            return False
+        if values.get("interpolate") == "true" and not values.get("fps"):
+            self._invalid("fps", t("Choose a target frame rate.", "补帧需要指定目标帧率。"))
+            return False
         for key in ("file", "to"):
             path = values.get(key, "")
             if path.startswith(("//", "\\\\")) or "://" in path:
-                self._invalid(key, t("Enter a local file path.", "请输入本地文件路径。"))
+                self._invalid(key, t("Enter a local file path.", "请输入本机文件路径。"))
                 return False
         return True

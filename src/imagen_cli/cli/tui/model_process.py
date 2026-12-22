@@ -233,10 +233,14 @@ class ModelProcessScreen(Modal[bool]):
         )
         tasks = {
             "denoise": t("Denoise · same size", "降噪 · 保持尺寸"),
+            "exposure": t("Exposure · same size", "曝光修复 · 保持尺寸"),
+            "skin-contrast": t("Skin contrast · same size", "肤色对比 · 保持尺寸"),
             "dejpeg": t("JPEG repair · same size", "JPEG 修复 · 保持尺寸"),
             "upscale": t("Upscale", "超分"),
         }
         task_label = tasks.get(row["task"], row["task"])
+        if row["model"].startswith("mambair-"):
+            task_label = t("CPU only", "仅 CPU") + " · " + task_label
         self.description.update(
             Text(
                 "\n".join(
@@ -395,6 +399,9 @@ class ModelProcessScreen(Modal[bool]):
             return
         remote = str(self.mode.value).removeprefix("remote:")
         use_remote = self.artifact is not None and str(self.mode.value).startswith("remote:")
+        if row["model"].startswith("mambair-") and self.backend.value not in ("cpu", "auto"):
+            self.status.update(t("MambaIR requires CPU", "MambaIR 请选择 CPU"))
+            return
         if not use_remote and not row["downloaded"]:
             self.status.update(t("Download the selected weights first", "请先下载所选权重"))
             return

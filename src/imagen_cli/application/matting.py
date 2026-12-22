@@ -49,6 +49,25 @@ MANIFEST: dict[str, dict[str, Any]] = {
         "std": IMAGENET_STD,
         "output": "logits",
     },
+    "birefnet-hr-matting": {
+        "url": (
+            "https://huggingface.co/PinkPixel/birefnet-hr-matting-onnx/resolve/"
+            "792518b9d4dfe9793891712677de25e554f948c6/model.onnx"
+        ),
+        "sha256": "a548a1f3307250766bef50b174026b3cfa39a695bc1e42ec131c14fe82797ffd",
+        "license": "MIT",
+        "category": "general",
+        "usage": "High-resolution hair, fur and translucent edges at 2048px model input",
+        "source": "https://huggingface.co/PinkPixel/birefnet-hr-matting-onnx",
+        "note": "BiRefNet_HR-matting by ZhengPeng7; ONNX export by PinkPixel",
+        "size": 932150975,
+        "input_name": "image",
+        "input_size": 2048,
+        "resample": Image.Resampling.BILINEAR,
+        "mean": IMAGENET_MEAN,
+        "std": IMAGENET_STD,
+        "output": "alpha",
+    },
 }
 
 
@@ -196,11 +215,12 @@ def _make_runner(
     name = inputs[0].name
     entry = MANIFEST[model]
     side = int(entry["input_size"])
+    resample = entry.get("resample", Image.Resampling.BICUBIC)
     mean = numpy.asarray(entry["mean"], dtype=numpy.float32)
     std = numpy.asarray(entry["std"], dtype=numpy.float32)
 
     def run(tile: Image.Image) -> Any:
-        resized = tile.convert("RGB").resize((side, side), Image.Resampling.BICUBIC)
+        resized = tile.convert("RGB").resize((side, side), resample)
         array = numpy.asarray(resized, dtype=numpy.float32) / 255.0
         array = (array - mean) / std
         chw = numpy.transpose(array, (2, 0, 1))[None].astype(numpy.float32)
@@ -209,14 +229,16 @@ def _make_runner(
         output = session_run(session, {name: chw}, backend)
         if not numpy.isfinite(output).all():
             raise ValueError("model output must contain only finite values")
-        logits = numpy.asarray(output)
-        if logits.ndim == 4:
-            logits = logits[0, 0]
-        elif logits.ndim == 3:
-            logits = logits[0]
-        if logits.ndim != 2:
+        values = numpy.asarray(output)
+        if values.ndim == 4:
+            values = values[0, 0]
+        elif values.ndim == 3:
+            values = values[0]
+        if values.ndim != 2:
             raise ValueError("matting model output must be a single-channel map")
-        return _sigmoid(logits)
+        if entry["output"] == "alpha":
+            return numpy.clip(values, 0, 1)
+        return _sigmoid(values)
 
     actual_provider = session.get_providers()[0]
     engine = {
@@ -444,7 +466,8 @@ def catalog(*, verify: bool = False, include_api: bool = True) -> dict[str, Any]
     import imagen_cli.application.matting_api as matting_api
 
     models = []
-    for name, entry in sorted(MANIFEST.items()):
+    # Keep the lightweight default first, ahead of the larger HR download.
+    for name, entry in MANIFEST.items():
         row = entry_row(name, entry, verify=verify)
         row["task"] = "matting"
         # Matting keeps the source dimensions; the column exists for both families.
@@ -637,7 +660,7 @@ def doctor(model: str | None = None, *, backend: str = "auto") -> dict[str, Any]
 
     selected = model
     if selected is None:
-        for name in sorted(MANIFEST):
+        for name in MANIFEST:
             if weights_path(name).is_file():
                 selected = name
                 break

@@ -192,6 +192,96 @@ async def choose_local(app, pilot):
     await until(pilot, lambda: bool(app.screen.query("#file")))
 
 
+def test_guided_export_search_cancel_save_and_resize(app, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / "test [red].png"
+    Image.new("RGB", (40, 24), "red").save(source)
+
+    async def run():
+        async with app.run_test(size=(80, 24)) as pilot:
+            app.action_image_export()
+            await choose_local(app, pilot)
+            form = app.screen
+            await pilot.wait_for_scheduled_animations()
+            assert await pilot.click("#guide-file")
+            await pilot.click("#picker-search")
+            await pilot.press("r", "e", "d", "enter")
+            await until(pilot, lambda: app.screen is form)
+            assert form.field_value("file") == str(source)
+            form.query_one("#file").focus()
+            await pilot.press("f4", "escape")
+            assert app.screen is form and form.field_value("file") == str(source)
+            assert await pilot.click("#guide-to")
+            name = app.screen.query_one("#picker-name", Input)
+            name.value = "copy.png"
+            name.focus()
+            await pilot.press("enter")
+            assert form.field_value("to") == str(tmp_path / "copy.png")
+            assert not (tmp_path / "copy.png").exists()
+            form.query_one("#resize", Select).value = "percent"
+            await until(pilot, lambda: form.query_one("#guide-percent").region.height == 1)
+            form.query_one("#percent").focus()
+            await pilot.press("f4")
+            await pilot.wait_for_scheduled_animations()
+            assert await pilot.click("#preset-50")
+            assert form.field_value("percent") == "50"
+            await submit(app, pilot)
+            with Image.open(tmp_path / "copy.png") as result:
+                assert result.size == (20, 12)
+
+    asyncio.run(run())
+
+
+def test_guided_batch_uses_current_folder_and_preserves_cancel(app, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "inputs"
+    folder.mkdir()
+
+    async def run():
+        async with app.run_test(size=(100, 30)) as pilot:
+            app.action_image_export()
+            await choose_local(app, pilot)
+            form = app.screen
+            form.query_one("#source", Select).value = "directory"
+            await until(pilot, lambda: form.query_one("#guide-directory").region.height == 1)
+            assert await pilot.click("#guide-directory")
+            await pilot.click("#picker-search")
+            await pilot.press("i", "n", "p", "enter")
+            assert await pilot.click("#picker-confirm")
+            assert form.field_value("directory") == str(folder)
+            form.query_one("#to", Input).value = str(tmp_path)
+            assert await pilot.click("#guide-to")
+            assert not app.screen.query("#picker-name")
+            await pilot.press("escape")
+            assert form.field_value("to") == str(tmp_path)
+
+    asyncio.run(run())
+
+
+def test_guided_sheet_appends_paths_containing_commas(app, tmp_path, monkeypatch):
+    from imagen_cli.cli.tui.app import _convert_arguments
+
+    monkeypatch.chdir(tmp_path)
+    paths = [tmp_path / name for name in ("a,b.png", "c.png")]
+    for path in paths:
+        Image.new("RGB", (4, 4)).save(path)
+
+    async def run():
+        async with app.run_test(size=(140, 40)) as pilot:
+            app._open_command_form("sheet", {"file": ""}, routed=True)
+            await pilot.wait_for_scheduled_animations()
+            form = app.screen
+            for path in paths:
+                form.query_one("#files").focus()
+                await pilot.press("f4")
+                picker = app.screen
+                picker.table.move_cursor(row=picker.entries().index(path))
+                await pilot.press("enter")
+            assert _convert_arguments("sheet", form.values())["files"] == list(map(str, paths))
+
+    asyncio.run(run())
+
+
 async def submit(app, pilot):
     form = app.screen
     button = form.query_one("#submit", Button)

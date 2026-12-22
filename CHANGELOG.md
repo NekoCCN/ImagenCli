@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.41
+
+### 中文
+
+- 按 `t` 打开后处理，`L` 编排滤镜和模型，`M` 添加模型，`P` 逐步调参，`F4` 浏览路径和常用值。`imagen image batch` 支持去重与续跑。
+- 新增 SD 1.5 局部重绘、消除、扩图、旧照修复、整图重绘和 2 倍扩散放大。支持灰度蒙版、向内羽化与随机种子。
+- 接入 InstructIR、MambaIR、APISR 和 BiRefNet HR，增加双曝光合成、选区分割、双目深度、去划痕等工具。模型权重按需单独准备，使用前请核对许可。
+- 视频导出支持 Real-ESRGAN 逐帧超分和 `--temporal-sr` 稳帧，以及时序降噪、去闪烁和插帧。
+- `imagen watermark synthid` 记录人工核验结果和文件摘要。`imagen remote inspect` 查看端点和任务状态，复用已有注册并防止重复提交。
+
+### English
+
+- Open postprocessing with `t`, compose with `L`, add models with `M`, edit steps with `P` and browse with `F4`. `imagen image batch` deduplicates inputs and resumes verified results.
+- Use SD 1.5 for masked edits, removal, outpainting, restoration, redraw and 2× diffusion upscaling. Control the seed and feather inside the mask.
+- Add InstructIR, MambaIR, APISR, BiRefNet HR, exposure fusion, segmentation, stereo depth and scratch repair. Prepare weights separately and review their licenses before use.
+- Export video with frame-by-frame Real-ESRGAN, `--temporal-sr` stabilization, temporal denoising, deflickering and interpolation.
+- Record manual verification and file digests with `imagen watermark synthid`. Inspect endpoints with `imagen remote inspect`, reuse registrations and avoid duplicate submissions.
+
 ## 0.1.40
 
 ### 中文

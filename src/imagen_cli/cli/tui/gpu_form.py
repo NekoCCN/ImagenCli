@@ -23,6 +23,7 @@ class GPUForm(ChoiceForm):
         custom: set[str],
         optional: set[str],
         validate_values: Callable[[dict[str, str]], None],
+        command: str = "",
     ) -> None:
         self.deployment = "remote_gpu" not in choices
         self.target = "vendor" if self.deployment else "remote"
@@ -42,7 +43,7 @@ class GPUForm(ChoiceForm):
         else:
             self.endpoints = {n: gpu_choices(r) for n, r in remote_service.remotes().items()}
             choices["remote"] = [
-                (t("Local", "本地"), ""),
+                (t("Local", "本机"), ""),
                 *((n, n) for n in sorted(self.endpoints)),
             ]
             choices["remote_gpu"] = []
@@ -54,6 +55,7 @@ class GPUForm(ChoiceForm):
             optional=optional,
             validate_values=validate_values,
             submit_label=t("Run", "执行"),
+            command=command,
         )
 
     def on_mount(self) -> None:

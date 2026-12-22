@@ -7,7 +7,7 @@ from typing import Any
 
 from imagen_cli import i18n
 
-from . import operator_catalog_en
+from . import operator_catalog_en, superres
 
 
 @dataclass(frozen=True)
@@ -99,6 +99,19 @@ PRESET_PIPELINES: dict[str, list[dict[str, Any]]] = {
     ],
     "抖动": [{"op": "dither", "params": {"mode": "atkinson"}}],
     "锐化": [{"op": "sharpen", "params": {"radius": 2, "percent": 160}}],
+    "黑白文档": [
+        {"op": "grayscale"},
+        {"op": "autocontrast", "params": {"cutoff": 1}},
+        {"op": "sharpen", "params": {"radius": 1.0, "percent": 80, "threshold": 3}},
+    ],
+    "暖调旧照": [
+        {"op": "contrast", "params": {"factor": 0.9}},
+        {"op": "sepia", "params": {"strength": 0.55}},
+    ],
+    "明亮鲜彩": [
+        {"op": "brightness", "params": {"factor": 1.08}},
+        {"op": "saturation", "params": {"factor": 1.15}},
+    ],
     "赛璐璐": [{"op": "cel_shade", "params": {"levels": 3}}],
     "去AI塑料感 (Anti-AI Organic)": [
         {
@@ -814,16 +827,7 @@ OPERATORS: list[OperatorItem] = [
                 "超分模型",
                 "choice",
                 "realesrgan-x4plus-anime",
-                choices=[
-                    "realesrgan-x4plus-anime",
-                    "realesr-animevideov3",
-                    "realesrgan-x4plus",
-                    "realesrgan-x2plus",
-                    "swinir-s-x2",
-                    "swinir-s-x4",
-                    "film-degrainer",
-                    "dejpg-srformer-light",
-                ],
+                choices=[*superres.MANIFEST],
                 description="用于推理重构的预训练权重结构",
             ),
             Parameter(
@@ -860,7 +864,7 @@ OPERATORS: list[OperatorItem] = [
                 "抠图模型",
                 "choice",
                 "birefnet-lite",
-                choices=["birefnet-lite"],
+                choices=["birefnet-lite", "birefnet-hr-matting"],
                 description="许可为 MIT 的本地权重；下载前会先显示来源与许可",
             ),
             Parameter(
@@ -1975,16 +1979,355 @@ OPERATORS.append(
         category="utility",
         category_label=CATEGORIES["utility"],
         description=(
-            "应用 EXIF 方向后重新编码，丢弃 EXIF、XMP、IPTC、C2PA 与 PNG 文本块；"
-            "ICC 色彩配置保留。"
+            "应用 EXIF 方向后重新编码，丢弃 EXIF、XMP、IPTC、C2PA 与 PNG 文本块；ICC 色彩配置保留。"
         ),
         default_op="strip_metadata",
         default_params={},
     )
 )
 
+OPERATORS.extend(
+    [
+        OperatorItem(
+            "side_window",
+            "侧窗平滑",
+            "anti_ai",
+            CATEGORIES["anti_ai"],
+            "从八个方向选取最接近原色的局部均值。",
+            "side_window",
+            {"radius": 2, "strength": 1.0},
+            [
+                Parameter("radius", "半径", "int", 2, 1, 12, description="侧窗半径，单位为像素"),
+                Parameter("strength", "强度", "float", 1.0, 0, 1, description="与原图混合的比例"),
+            ],
+        ),
+        OperatorItem(
+            "light_curve",
+            "曲线提亮",
+            "photo",
+            CATEGORIES["photo"],
+            "按最大颜色通道计算增益，保留通道比例。",
+            "light_curve",
+            {"amount": 0.4, "iterations": 2},
+            [
+                Parameter("amount", "亮度", "float", 0.4, -1, 1, description="正值提亮，负值压暗"),
+                Parameter("iterations", "迭代次数", "int", 2, 1, 8, description="重复应用亮度曲线"),
+            ],
+        ),
+    ]
+)
+
+for _op, _label, _category, _description, _params in (
+    (
+        "instructir",
+        "综合修复",
+        "superres",
+        "InstructIR 按指定任务修复图像，保持原尺寸。",
+        [
+            Parameter(
+                "model_dir",
+                "模型目录",
+                "str",
+                "",
+                required=True,
+                description="InstructIR 与 BGE 权重所在目录",
+            ),
+            Parameter(
+                "task",
+                "任务",
+                "choice",
+                "denoise",
+                choices=["denoise", "derain", "dehaze", "deblur", "lowlight"],
+                description="降噪、去雨、去雾、去模糊、暗光增强",
+            ),
+        ],
+    ),
+    (
+        "instance_labels",
+        "实例编号",
+        "matting",
+        "对种子相似色四连通区域逐个编号，背景为零。",
+        [
+            Parameter("seed_x", "种子横坐标", "float", 0.5, 0, 1, description="横向位置比例"),
+            Parameter("seed_y", "种子纵坐标", "float", 0.5, 0, 1, description="纵向位置比例"),
+            Parameter("threshold", "色差", "float", 0.2, 0, 1, description="容许色差"),
+            Parameter(
+                "min_area", "最小面积", "int", 4, 1, 12000000, description="保留区域的最少像素数"
+            ),
+        ],
+    ),
+    (
+        "hdr_pair",
+        "双曝合成",
+        "photo",
+        "左短曝、右长曝，两图对齐后在线性空间合成并映射到标准动态范围。",
+        [
+            Parameter("stops", "曝光差", "float", 2, 0.1, 12, description="长短曝光相差的档数"),
+            Parameter(
+                "exposure", "曝光补偿", "float", 0, -8, 8, description="映射前调整的曝光档数"
+            ),
+        ],
+    ),
+    (
+        "dereflect",
+        "去反光",
+        "photo",
+        "减轻两侧较暗的局部白色反光。",
+        [
+            Parameter("radius", "半径", "int", 8, 1, 128, description="半径"),
+            Parameter("threshold", "阈值", "float", 0.1, 0.01, 1, description="阈值"),
+            Parameter("strength", "强度", "float", 0.7, 0, 1, description="强度"),
+        ],
+    ),
+    (
+        "defade",
+        "褪色修复",
+        "photo",
+        "按通道拉伸旧照的有效色阶。",
+        [Parameter("strength", "强度", "float", 0.85, 0, 1, description="强度")],
+    ),
+    (
+        "scratch_repair",
+        "去划痕",
+        "anti_ai",
+        "沿对侧颜色最接近的方向填补细划痕。",
+        [
+            Parameter("radius", "半径", "int", 2, 1, 12, description="半径"),
+            Parameter("threshold", "阈值", "float", 0.18, 0.01, 1, description="阈值"),
+            Parameter("strength", "强度", "float", 1, 0, 1, description="强度"),
+        ],
+    ),
+    (
+        "inpaint",
+        "矩形修补",
+        "anti_ai",
+        "用矩形边界像素插值补全区域。",
+        [
+            Parameter("x", "中心横坐标", "float", 0.5, 0, 1, description="中心横坐标"),
+            Parameter("y", "中心纵坐标", "float", 0.5, 0, 1, description="中心纵坐标"),
+            Parameter("width", "宽度比例", "float", 0.2, 0.001, 1, description="宽度比例"),
+            Parameter("height", "高度比例", "float", 0.2, 0.001, 1, description="高度比例"),
+            Parameter("strength", "强度", "float", 1, 0, 1, description="强度"),
+        ],
+    ),
+    (
+        "colorize",
+        "双色上色",
+        "photo",
+        "按亮度映射冷色暗部与暖色中间调。",
+        [Parameter("strength", "强度", "float", 0.8, 0, 1, description="强度")],
+    ),
+    (
+        "portrait_retouch",
+        "人像柔肤",
+        "photo",
+        "在指定椭圆内保边柔化肤质。",
+        [
+            Parameter("x", "中心横坐标", "float", 0.5, 0, 1, description="中心横坐标"),
+            Parameter("y", "中心纵坐标", "float", 0.5, 0, 1, description="中心纵坐标"),
+            Parameter("width", "宽度比例", "float", 0.5, 0.001, 1, description="宽度比例"),
+            Parameter("height", "高度比例", "float", 0.65, 0.001, 1, description="高度比例"),
+            Parameter("radius", "半径", "int", 3, 1, 8, description="半径"),
+            Parameter("strength", "强度", "float", 0.65, 0, 1, description="强度"),
+        ],
+    ),
+    (
+        "object_segment",
+        "选区分割",
+        "matting",
+        "选择种子点连通的相似色区域，输出黑白蒙版。",
+        [
+            Parameter("seed_x", "种子横坐标", "float", 0.5, 0, 1, description="种子横坐标"),
+            Parameter("seed_y", "种子纵坐标", "float", 0.5, 0, 1, description="种子纵坐标"),
+            Parameter("threshold", "阈值", "float", 0.2, 0, 1, description="阈值"),
+        ],
+    ),
+    (
+        "stereo_depth",
+        "双目深度",
+        "utility",
+        "输入校正后的左右并排图，输出深度灰度图。",
+        [
+            Parameter(
+                "focal_px", "焦距（像素）", "float", 800, 1, 100000, description="焦距（像素）"
+            ),
+            Parameter(
+                "baseline_mm", "基线（毫米）", "float", 60, 0.01, 10000, description="基线（毫米）"
+            ),
+            Parameter(
+                "max_depth_mm",
+                "深度上限（毫米）",
+                "float",
+                10000,
+                1,
+                10000000,
+                description="深度上限（毫米）",
+            ),
+            Parameter("max_disparity", "最大视差", "int", 32, 1, 256, description="最大视差"),
+            Parameter("radius", "半径", "int", 2, 1, 8, description="半径"),
+        ],
+    ),
+    (
+        "generative",
+        "生成修复",
+        "superres",
+        "用本机扩散模型重绘、补全、扩图或放大。白色蒙版内允许重绘。",
+        [
+            Parameter(
+                "mode",
+                "模式",
+                "choice",
+                "redraw",
+                choices=["redraw", "inpaint", "remove", "outpaint", "restore", "upscale"],
+                description="重绘、补全、移除、扩图、修复、放大",
+            ),
+            Parameter(
+                "model_dir",
+                "模型目录",
+                "str",
+                "",
+                required=True,
+                description="可信的本机扩散模型目录",
+            ),
+            Parameter("mask", "蒙版", "str", "", description="与输入同尺寸，白色重绘，黑色保护"),
+            Parameter("prompt", "提示词", "str", "", description="描述目标内容"),
+            Parameter(
+                "negative_prompt",
+                "反向提示词",
+                "str",
+                "",
+                description="描述需要避免的内容",
+                is_advanced=True,
+            ),
+            Parameter("strength", "强度", "float", 0.35, 0.01, 1, description="越大越偏离原图"),
+            Parameter("steps", "步数", "int", 25, 1, 100, description="扩散调度步数"),
+            Parameter("seed", "种子", "int", 0, 0, 2147483647, description="随机种子"),
+            Parameter("feather", "羽化", "int", 0, 0, 64, description="在蒙版内侧渐变的像素数"),
+            *[
+                Parameter(key, label, "int", 0, 0, 1024, description="扩图增加的像素数")
+                for key, label in (
+                    ("left", "左扩"),
+                    ("right", "右扩"),
+                    ("top", "上扩"),
+                    ("bottom", "下扩"),
+                )
+            ],
+            Parameter(
+                "device",
+                "设备",
+                "choice",
+                "auto",
+                choices=["auto", "cpu", "cuda"],
+                description="本机计算设备",
+            ),
+        ],
+    ),
+    (
+        "rl_deblur",
+        "去模糊",
+        "anti_ai",
+        "在亮度通道迭代反卷积，抑制噪声放大。",
+        [
+            Parameter("sigma", "模糊尺度", "float", 1.2, 0.5, 4, description="假设的高斯模糊半径"),
+            Parameter("iterations", "迭代次数", "int", 6, 1, 20, description="迭代更新次数"),
+            Parameter(
+                "regularization", "正则强度", "float", 0.08, 0, 1, description="约束细节增益"
+            ),
+        ],
+    ),
+    (
+        "soft_shadow",
+        "阴影提亮",
+        "photo",
+        "参考邻近亮区，减轻局部阴影。",
+        [
+            Parameter("radius", "半径", "int", 24, 2, 128, description="参考邻域的像素半径"),
+            Parameter("strength", "强度", "float", 0.7, 0, 1, description="阴影补偿比例"),
+        ],
+    ),
+    (
+        "derain",
+        "去雨丝",
+        "photo",
+        "减淡接近竖直的短亮雨丝。",
+        [
+            Parameter("radius", "半径", "int", 3, 2, 8, description="参考雨丝两侧的距离"),
+            Parameter(
+                "threshold", "亮差", "float", 0.15, 0.01, 1, description="雨丝相对背景的最小亮差"
+            ),
+            Parameter("strength", "强度", "float", 0.85, 0, 1, description="背景填充比例"),
+        ],
+    ),
+    (
+        "desnow",
+        "去雪点",
+        "photo",
+        "用周围颜色修补小块亮白雪点。",
+        [
+            Parameter("radius", "半径", "int", 3, 2, 8, description="参考雪点周围的距离"),
+            Parameter(
+                "threshold", "亮差", "float", 0.2, 0.01, 1, description="雪点相对背景的最小亮差"
+            ),
+            Parameter("strength", "强度", "float", 0.9, 0, 1, description="背景填充比例"),
+        ],
+    ),
+    (
+        "alpha_decontaminate",
+        "去溢色",
+        "acg",
+        "参考不透明前景颜色修复半透明边缘。",
+        [
+            Parameter("radius", "半径", "int", 3, 1, 8, description="边缘参考范围"),
+            Parameter("strength", "强度", "float", 1.0, 0, 1, description="颜色校正比例"),
+        ],
+    ),
+    (
+        "color_regions",
+        "色块分离",
+        "acg",
+        "通过局部均值漂移合并相近颜色。",
+        [
+            Parameter("radius", "半径", "int", 2, 1, 6, description="邻域半径"),
+            Parameter(
+                "threshold", "色差阈值", "float", 0.15, 0.01, 1, description="归一化 RGB 距离"
+            ),
+            Parameter("iterations", "迭代次数", "int", 3, 1, 8, description="均值漂移次数"),
+        ],
+    ),
+):
+    OPERATORS.append(
+        OperatorItem(
+            _op,
+            _label,
+            _category,
+            CATEGORIES[_category],
+            _description,
+            _op,
+            {p.name: p.default for p in _params},
+            _params,
+        )
+    )
+
 # New recipes share the displayed defaults; historical recipes above stay unchanged.
 _NEW_OPERATORS = (
+    "instance_labels",
+    "hdr_pair",
+    "dereflect",
+    "defade",
+    "scratch_repair",
+    "inpaint",
+    "colorize",
+    "portrait_retouch",
+    "object_segment",
+    "stereo_depth",
+    "derain",
+    "desnow",
+    "rl_deblur",
+    "soft_shadow",
+    "alpha_decontaminate",
+    "color_regions",
+    "side_window",
+    "light_curve",
     "local_laplacian_sampled",
     "weighted_guided_smooth",
     "wls_detail",
@@ -2070,6 +2413,24 @@ def localized_intro(key: str) -> dict[str, str] | None:
 # -------------------------------------------------------------------------
 
 INTROS: dict[str, dict[str, str]] = {
+    "暖调旧照": {
+        "title": "暖调旧照",
+        "summary": "先降低对比度，再混入棕褐色。",
+        "principle": "压缩明暗差并混合复古色调。",
+        "scenarios": "照片副本",
+        "benefit": "柔化明暗反差",
+        "loss": "原色会偏暖",
+        "use_case": "为照片制作怀旧版本",
+    },
+    "明亮鲜彩": {
+        "title": "明亮鲜彩",
+        "summary": "先提亮，再小幅增加饱和度。",
+        "principle": "依次调整亮度与色彩强度。",
+        "scenarios": "偏暗的照片",
+        "benefit": "让暗淡的颜色更醒目",
+        "loss": "高光可能过曝",
+        "use_case": "调整暗淡的照片",
+    },
     "local_laplacian_sampled": {
         "title": "采样局部拉普拉斯细节重映射",
         "principle": "按 Local Laplacian Filters（2011）式 1 的幂函数重映射细节，"
@@ -2696,6 +3057,17 @@ INTROS: dict[str, dict[str, str]] = {
 
 
 for _op, (_principle, _scenarios) in {
+    "instructir": ("使用文本特征调节 InstructIR 修复网络。", "按退化类型选择任务。"),
+    "instance_labels": ("按四连通区域输出灰度编号。", "分开同色物体，输出无损 PNG。"),
+    "hdr_pair": ("在线性光下按高光余量融合双曝光，再压缩亮度。", "固定机位的高反差场景。"),
+    "dereflect": ("减轻两侧较暗的局部白色反光。", "去反光。"),
+    "defade": ("按通道拉伸旧照的有效色阶。", "褪色修复。"),
+    "scratch_repair": ("沿对侧颜色最接近的方向填补细划痕。", "去划痕。"),
+    "inpaint": ("用矩形边界像素插值补全区域。", "矩形修补。"),
+    "colorize": ("按亮度映射冷色暗部与暖色中间调。", "双色上色。"),
+    "portrait_retouch": ("在指定椭圆内保边柔化肤质。", "人像柔肤。"),
+    "object_segment": ("选择种子点连通的相似色区域，输出黑白蒙版。", "选区分割。"),
+    "stereo_depth": ("输入校正后的左右并排图，输出深度灰度图。", "双目深度。"),
     "guided_smooth": (
         "在编码 sRGB 中做局部线性回归；epsilon 为归一化引导值的平方单位。",
         "适用于平涂色块平滑；低对比细线可能被减弱。",
@@ -2724,6 +3096,24 @@ for _op, (_principle, _scenarios) in {
         "解码到线性 sRGB，预乘 Alpha 后浮点重采样，再解预乘并编码。",
         "适用于透明边缘缩放；倍率与尺寸互斥，非学习型细节恢复。",
     ),
+    "rl_deblur": ("亮度通道的正则化 Richardson-Lucy 迭代。", "轻微失焦。"),
+    "soft_shadow": ("从较亮邻域估计局部增益。", "减轻柔和阴影。"),
+    "generative": (
+        "扩散采样重建图像，局部模式只合成蒙版内的内容。",
+        "重绘、补全、移除、扩图、旧照修复与放大。",
+    ),
+    "derain": ("检测两侧较暗的短亮线。", "减淡近竖直雨丝。"),
+    "desnow": ("检测四周较暗的小亮斑。", "减淡近景雪点。"),
+    "alpha_decontaminate": ("双边加权匹配不透明前景。", "抠图边缘去色。"),
+    "color_regions": ("在固定窗口内迭代颜色均值。", "简化局部色块。"),
+    "side_window": (
+        "按 Side Window Filtering 的八个侧窗计算透明度加权均值，按 RGB 距离选择。",
+        "平涂图降噪；细节可能变平。",
+    ),
+    "light_curve": (
+        "借用 Zero-DCE 的迭代曲线，使用固定参数而非神经网络预测。",
+        "暗部提亮；过强会放大噪声。",
+    ),
     "chroma_denoise": (
         "分离 YCbCr 后只对 Cb/Cr 做中值滤波，再合并回 RGB。",
         "适用于压缩动漫截图的彩色噪点；细小彩色细节也会被平均。",
@@ -2748,6 +3138,9 @@ for _op in _NEW_OPERATORS:
 
 
 PRESET_CATEGORIES: dict[str, str] = {
+    "黑白文档": "颜色明暗",
+    "暖调旧照": "颜色明暗",
+    "明亮鲜彩": "颜色明暗",
     "像素化": "风格光学",
     "调色板": "风格光学",
     "线稿": "线条与色块",
@@ -2810,30 +3203,70 @@ CATEGORIES_LIST: list[str] = [
 
 
 _BROWSE_NAMES = {
-    "XDoG动漫手绘线稿 (Line Art)": "高斯差分线稿提取",
-    "去AI塑料感 (Anti-AI Organic)": "局部平滑与高光扩散",
-    "抗AI生成伪影综合治理 (Anti-AI Artifacts Suppression)": "高频衰减与局部平滑",
-    "二次元平涂去杂 (Anime Cel Surface Smoothing)": "局部平滑与暗部降饱和",
-    "ACG 赛璐璐轻修复 (ACG Cel Cleanup)": "色噪、色带与平涂轻修复",
-    "ACG 压缩截图修复 (ACG Compressed Still)": "压缩截图彩噪与锯齿修复",
-    "动漫色彩提纯 (Anime Color Purity)": "暗部降饱和与色差增益",
-    "二次元线条强化与描墨 (Anime Line Inking)": "暗线提取与加深",
-    "二次元赛璐珞顶级精修 (Anime Cel Master)": "局部平滑、暗线加深与降饱和",
-    "日系通透空气感 (Shinkai Airy)": "通道调色、高光扩散与边缘压暗",
-    "热血集中线 (Manga Action Focus)": "叠加径向线条",
-    "黑白漫画网点 (Manga Screentone)": "亮度转网点",
-    "抠图贴纸 (Cutout Sticker)": "抠图后加白边与投影",
-    "抠图虚化 (Cutout Bokeh)": "抠图后虚化背景",
-    "立绘贴纸白边 (Die-cut Sticker)": "透明轮廓扩边与投影",
-    "复古90年代胶片 (Retro 90s Film)": "色阶压缩、边缘压暗与噪声叠加",
-    "动漫超分辨率 4x (Anime SR)": "插画模型四倍放大",
-    "通用超分辨率 4x (General SR)": "通用模型四倍放大",
-    "日系治愈空气柔光 (Anime Soft Glow)": "高光扩散、饱和度与暗线颜色调整",
-    "大魄力动感鱼眼 (Anime Fisheye)": "径向畸变与线条叠加",
-    "橙青影视色彩平衡 (Teal & Orange)": "分区调色、色阶压缩与噪声叠加",
-    "赛璐璐": "色阶量化与轮廓叠加",
-    "l0_smooth": "稀疏梯度平滑",
+    "暖调旧照": "旧照",
+    "明亮鲜彩": "增艳",
+    "XDoG动漫手绘线稿 (Line Art)": "细线稿",
+    "去AI塑料感 (Anti-AI Organic)": "柔化",
+    "抗AI生成伪影综合治理 (Anti-AI Artifacts Suppression)": "去伪影",
+    "二次元平涂去杂 (Anime Cel Surface Smoothing)": "平涂去杂",
+    "ACG 赛璐璐轻修复 (ACG Cel Cleanup)": "平涂修复",
+    "ACG 压缩截图修复 (ACG Compressed Still)": "截图修复",
+    "动漫色彩提纯 (Anime Color Purity)": "净色",
+    "二次元线条强化与描墨 (Anime Line Inking)": "描线",
+    "二次元赛璐珞顶级精修 (Anime Cel Master)": "平涂描线",
+    "日系通透空气感 (Shinkai Airy)": "暗角柔光",
+    "热血集中线 (Manga Action Focus)": "集中线",
+    "黑白漫画网点 (Manga Screentone)": "网点",
+    "抠图贴纸 (Cutout Sticker)": "抠图贴纸",
+    "抠图虚化 (Cutout Bokeh)": "背景虚化",
+    "立绘贴纸白边 (Die-cut Sticker)": "贴纸白边",
+    "复古90年代胶片 (Retro 90s Film)": "胶片",
+    "动漫超分辨率 4x (Anime SR)": "插画放大",
+    "通用超分辨率 4x (General SR)": "通用放大",
+    "日系治愈空气柔光 (Anime Soft Glow)": "柔光",
+    "大魄力动感鱼眼 (Anime Fisheye)": "鱼眼",
+    "橙青影视色彩平衡 (Teal & Orange)": "橙青",
+    "赛璐璐": "平涂",
+    "local_laplacian_sampled": "局部细节",
+    "weighted_guided_smooth": "加权引导",
+    "wls_detail": "保边细节",
+    "periodic_notch_auto": "自动陷波",
+    "fast_guided_smooth": "快速引导",
+    "weighted_median": "加权中值",
+    "guided_smooth": "引导平滑",
+    "rolling_guidance": "迭代平滑",
+    "flow_line": "流线提取",
+    "kuwahara_anisotropic": "定向平滑",
+    "bounded_sharpen": "限幅锐化",
+    "multiscale_detail": "分层细节",
+    "linear_resize": "线性缩放",
+    "l0_smooth": "稀疏平滑",
+    "domain_transform": "递归平滑",
+    "wls_smooth": "加权平滑",
+    "rtv_smooth": "纹理平滑",
+    "periodic_notch": "手动陷波",
+    "illumination_correct": "光照校正",
+    "edge_antialias": "抗锯齿",
+    "chroma_denoise": "色彩降噪",
+    "cel_banding_reduce": "色带抑制",
 }
+
+
+_FEATURED = {
+    "线稿",
+    "黑白文档",
+    "暖调旧照",
+    "明亮鲜彩",
+    "去AI塑料感",
+    "ACG 压缩截图修复",
+    "ACG 赛璐璐轻修复",
+    "复古90年代胶片",
+    "橙青影视色彩平衡",
+}
+
+
+def featured(key: str) -> bool:
+    return key.split(" (", 1)[0] in _FEATURED
 
 
 def browse_entries(*, include_aliases: bool = False) -> list[dict[str, str]]:
@@ -2842,6 +3275,8 @@ def browse_entries(*, include_aliases: bool = False) -> list[dict[str, str]]:
     A single-operator preset is not a recipe: it is that operator with tuned
     parameters, so it is documented on the operator page instead of listed here.
     """
+    from .processing_labels import method_label
+
     entries = []
     pipelines: list[list[dict[str, Any]]] = []
     for key, pipeline in PRESET_PIPELINES.items():
@@ -2868,20 +3303,46 @@ def browse_entries(*, include_aliases: bool = False) -> list[dict[str, str]]:
                 "4x", "4倍"
             )
             group = "综合配方" if len(pipeline) > 1 else PRESET_CATEGORIES[key]
+        if len(pipeline) == 1 and key in OPERATORS_BY_OP:
+            name = method_label(pipeline[0]["op"], name)
         entries.append({"key": key, "name": name, "group": group})
     return entries
 
 
 def display_preset_name(key: str) -> str:
-    """English display name for a preset key; the key itself stays the identifier."""
-    if i18n.is_chinese():
-        return key
+    """Localized display name; the stored key stays the identifier."""
     base = key.split(" (", 1)[0]
     for entry in browse_entries(include_aliases=True):
-        if entry["key"] in {key, base}:
+        if entry["key"].split(" (", 1)[0] == base:
             return entry["name"]
     item = get_operator_item(key)
     return localized_operator(item).name if item is not None else key
+
+
+def resolve_preset(name: str) -> str | None:
+    """Exact keys and bilingual short names precede legacy substring matching."""
+    if name in PRESET_PIPELINES:
+        return name
+    if "|" in name:
+        from .processing_labels import resolve_method
+
+        op = resolve_method(name)
+        return next((k for k, v in PRESETS.items() if len(v) == 1 and v[0]["op"] == op), None)
+    for key in PRESET_PIPELINES:
+        base = key.split(" (", 1)[0]
+        english = operator_catalog_en.PRESET_NAMES.get(base, base)
+        if name == _BROWSE_NAMES.get(key, base) or name.casefold() == english.casefold():
+            return key
+    for key in _NEW_OPERATORS:
+        if key not in PRESET_PIPELINES:
+            continue
+        item = OPERATORS_BY_OP[key]
+        if (
+            name == item.name
+            or name.casefold() == operator_catalog_en.OPERATORS[key]["name"].casefold()
+        ):
+            return key
+    return next((key for key in PRESET_PIPELINES if name.lower() in key.lower()), None)
 
 
 # Shared descriptions for individual operations and composed recipes.
@@ -3076,8 +3537,7 @@ _OPERATION_EFFECTS = {
         "元数据清理",
         "应用 EXIF 方向后重新编码，丢弃 EXIF、XMP、IPTC、C2PA 与 PNG 文本块，保留 ICC。",
         "去掉来源清单、隐藏提示词和文本块，PNG 到 PNG 像素不变。",
-        "输出格式由 encode 步骤决定，改存 JPEG/WebP 会重新压缩；"
-        "像素级不可见水印不受影响。",
+        "输出格式由 encode 步骤决定，改存 JPEG/WebP 会重新压缩；像素级不可见水印不受影响。",
     ),
 }
 _OPERATION_USE_CASES = {
@@ -3129,10 +3589,7 @@ INTROS["元数据提纯"] = {
         "编码只保留 ICC 色彩配置，来源清单和文本块不会被复制。"
     ),
     "benefit": "去掉端点的 AI 来源标记、隐藏提示词和文本块，PNG 到 PNG 像素不变。",
-    "loss": (
-        "输出格式由 encode 步骤决定，改存 JPEG/WebP 会重新压缩；"
-        "像素级不可见水印不受影响。"
-    ),
+    "loss": ("输出格式由 encode 步骤决定，改存 JPEG/WebP 会重新压缩；像素级不可见水印不受影响。"),
     "use_case": "清理端点写入的来源元数据，另存为干净副本",
     "scenarios": (
         "适用于端点返回图片带有 C2PA、XMP、EXIF 或 PNG 文本块的情况；"
@@ -3158,6 +3615,7 @@ _USE_CASES = {
     "chroma_transfer": "把参考图的整体色调迁移到当前图",
     "像素化": "做像素风、马赛克或低分辨率效果",
     "调色板": "限制颜色数量，做复古或海报化配色",
+    "黑白文档": "整理扫描件和手写笔记",
     "线稿": "提取轮廓，做线稿或漫画底稿",
     "抖动": "用点阵近似色阶，做复古印刷质感",
     "锐化": "增强边缘和细节，让画面更利落",
@@ -3210,6 +3668,26 @@ _USE_CASES = {
     "ACG 赛璐璐轻修复": "轻量清理色噪、色带和细碎杂色",
     "ACG 压缩截图修复": "修复压缩动漫截图的彩噪、白边和锯齿",
     "chroma_denoise": "只清理彩色噪点，尽量保住线稿",
+    "rl_deblur": "修复轻微失焦",
+    "soft_shadow": "减轻局部阴影",
+    "instructir": "本机 CPU 按指定任务修复图像",
+    "instance_labels": "为相似色区域分配实例编号",
+    "hdr_pair": "合成左右并排的短曝光和长曝光",
+    "dereflect": "减轻两侧较暗的局部白色反光",
+    "defade": "按通道拉伸旧照的有效色阶",
+    "scratch_repair": "沿对侧颜色最接近的方向填补细划痕",
+    "inpaint": "用矩形边界像素插值补全区域",
+    "colorize": "按亮度映射冷色暗部与暖色中间调",
+    "portrait_retouch": "在指定椭圆内保边柔化肤质",
+    "object_segment": "选择种子点连通的相似色区域，输出黑白蒙版",
+    "stereo_depth": "输入校正后的左右并排图，输出深度灰度图",
+    "generative": "使用扩散模型生成细节",
+    "derain": "减淡短雨丝",
+    "desnow": "减淡小雪点",
+    "alpha_decontaminate": "修复透明边缘",
+    "color_regions": "合并平涂色块",
+    "side_window": "清理大块平涂中的噪点",
+    "light_curve": "提亮偏暗的照片",
     "edge_antialias": "减轻放大后的阶梯锯齿",
     "cel_banding_reduce": "打散平涂渐变里的色带",
     "guided_smooth": "保边平滑，压低噪点和生成纹理",
@@ -3262,6 +3740,26 @@ _NOTES = {
     "multiscale_detail": ["按尺度调整对比和细节", "增强高频会放大噪声"],
     "linear_resize": ["透明边缘缩放更干净", "非学习型细节恢复，倍率与尺寸互斥"],
     "chroma_denoise": ["压低彩色噪点并保留亮度线条", "细小彩色细节会被平均"],
+    "rl_deblur": ["恢复边缘反差", "可能增加振铃"],
+    "soft_shadow": ["提亮暗区", "可能降低局部反差"],
+    "instructir": ["按任务增强画面", "可能改变细节或局部颜色"],
+    "instance_labels": ["分离同色物体", "接触的区域会合并，最多支持 255 个实例"],
+    "hdr_pair": ["保留高光和暗部层次", "未对齐或运动的物体可能出现重影"],
+    "dereflect": ["去反光", "也会影响白色细线"],
+    "defade": ["褪色修复", "可能改变原有色调"],
+    "scratch_repair": ["去划痕", "可能消除细线"],
+    "inpaint": ["矩形修补", "复杂纹理会模糊"],
+    "colorize": ["双色上色", "配色不代表原始颜色"],
+    "portrait_retouch": ["人像柔肤", "可能削弱肤质细节"],
+    "object_segment": ["选区分割", "相近颜色可能合并"],
+    "stereo_depth": ["双目深度", "遮挡和不可靠匹配为黑色"],
+    "generative": ["补全缺损和扩展画面", "可能虚构细节或改变人脸特征"],
+    "derain": ["减少亮雨丝", "可能误伤短亮线"],
+    "desnow": ["减少亮雪点", "可能误伤星点和高光"],
+    "alpha_decontaminate": ["减轻底色污染", "边缘颜色可能偏移"],
+    "color_regions": ["简化色块", "细节可能合并"],
+    "side_window": ["平滑色块并减少跨边缘混色", "细小纹理也会变平"],
+    "light_curve": ["提亮暗部并保留高光层次", "暗部噪声也会增强"],
     "edge_antialias": ["减轻阶梯锯齿", "边缘可能略软，文字需检查"],
     "cel_banding_reduce": ["打散渐变色带且结果可复现", "平坦区域会出现轻微颗粒"],
 }
@@ -3276,6 +3774,11 @@ for _name in INTROS:
         INTROS[_name]["benefit"], INTROS[_name]["loss"] = _note
 
 
+for _key, _short_name in _BROWSE_NAMES.items():
+    if _key in INTROS and len(PRESET_PIPELINES[_key]) > 1:
+        INTROS[_key]["title"] = _short_name
+
+
 def get_intro_text(key: str) -> str:
     """Return formatted introductory text for TUI transform screen."""
     item = localized_intro(key)
@@ -3286,8 +3789,9 @@ def get_intro_text(key: str) -> str:
             category_badge = f" [bold cyan][{shown}][/]"
             break
     if item:
+        title = display_preset_name(key) if key in PRESETS else item["title"]
         return (
-            f"[bold cyan]{item['title']}[/]{category_badge}\n"
+            f"[bold cyan]{title}[/]{category_badge}\n"
             + i18n.t("Operation: ", "操作：")
             + f"[white]{item['summary']}[/]\n"
             + i18n.t("Possible advantages: ", "可能的优势：")

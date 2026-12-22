@@ -1,8 +1,9 @@
-"""Optional ONNX super-resolution: tiled, backend explicit, weights never bundled."""
+"""Tiled restoration with pinned ONNX models or MambaIR CPU state dictionaries."""
 
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import io
 import tempfile
 import time
@@ -29,11 +30,41 @@ from imagen_cli.application.model_weights import (
 
 # Every downloadable entry is pinned to a SHA-256. Community ONNX conversions
 # are labelled as such; entries without a URL require the user to place weights.
+_MAMBA_URL = (
+    "https://huggingface.co/cguoh/MambaIR/resolve/"
+    "08119352234515c536cba32eb0f8531cab856970/MambaIRv1_ckpt/"
+)
 MANIFEST: dict[str, dict[str, Any]] = {
+    "mambair-denoise-25": {
+        "url": _MAMBA_URL + "ColorDN_MambaIR_level25.pth",
+        "sha256": "a8c742bd2b57a375d81f13c13122bdee8e99dfe4459d97c6ce88dc40d3feee1d",
+        "scale": 1,
+        "task": "denoise",
+        "license": "Apache-2.0",
+        "category": "restoration",
+        "usage": "Color Gaussian denoising, sigma 25 (PyTorch CPU)",
+        "source": "https://huggingface.co/cguoh/MambaIR",
+        "note": "MambaIR v1, CPU only; requires ai-torch. Use small images.",
+        "suffix": ".pt",
+    },
+    "mambair-jpeg-30": {
+        "url": _MAMBA_URL + "MambaIR_CAR_q30.pth",
+        "sha256": "25be29d0087afc7ea560922a75d25b2dc1c30e7bbdbafff3b60982101bfc5b67",
+        "scale": 1,
+        "task": "dejpeg",
+        "license": "Apache-2.0",
+        "category": "restoration",
+        "usage": "JPEG Q30 luminance restoration (PyTorch CPU)",
+        "source": "https://huggingface.co/cguoh/MambaIR",
+        "note": "MambaIR v1, CPU only; requires ai-torch. Use small images.",
+        "suffix": ".pt",
+    },
     "film-degrainer": {
         "url": "https://huggingface.co/notaneimu/onnx-image-models/resolve/main/1x-Film-Degrainer-1-000.onnx",
         "sha256": "8dae380741328caf5bf3abe29636732dc2db9b7e7a9a812d7314279cc7e682fa",
-        "scale": 1, "task": "denoise", "license": "CC0-1.0",
+        "scale": 1,
+        "task": "denoise",
+        "license": "CC0-1.0",
         "category": "restoration",
         "usage": "Film and cel stills with visible grain or sensor noise",
         "source": "https://openmodeldb.info/models/1x-Film-Degrainer-1-000",
@@ -42,18 +73,22 @@ MANIFEST: dict[str, dict[str, Any]] = {
     "dejpg-srformer-light": {
         "url": "https://huggingface.co/notaneimu/onnx-image-models/resolve/main/1xDeJPG_SRFormer_light_fp32_64.onnx",
         "sha256": "63e85f102025f024aa92eb2d9a73851b5c3a342e6aedebd02f2bff985ef3bd3b",
-        "scale": 1, "task": "dejpeg", "multiple": 8, "fixed_input": 64,
+        "scale": 1,
+        "task": "dejpeg",
+        "multiple": 8,
+        "fixed_input": 64,
         "license": "CC-BY-4.0",
         "category": "restoration",
         "usage": "Compressed anime stills and screenshots with JPEG blocking",
         "source": "https://openmodeldb.info/models/1x-DeJPG-SRFormer-light",
         "note": "DeJPG_SRFormer_light by Helaman; ONNX conversion by notaneimu; "
-                "attribution and indication of changes required",
+        "attribution and indication of changes required",
     },
     "realesrgan-x4plus": {
         "url": "https://huggingface.co/SceneWorks/real-esrgan-onnx/resolve/main/real_esrgan_x4.onnx",
         "sha256": "5c586662929cbc686c1a5c38d9c060dbdb4ea5863a1f7672b8c0761e6b89c033",
-        "scale": 4, "license": "BSD-3-Clause",
+        "scale": 4,
+        "license": "BSD-3-Clause",
         "category": "general",
         "usage": "Photos and mixed content",
         "source": "https://huggingface.co/SceneWorks/real-esrgan-onnx",
@@ -61,7 +96,9 @@ MANIFEST: dict[str, dict[str, Any]] = {
     "realesrgan-x2plus": {
         "url": "https://huggingface.co/SceneWorks/real-esrgan-onnx/resolve/main/real_esrgan_x2.onnx",
         "sha256": "7115ba92e8a1bfa63d68558ef006ef3d91273a068d321b1439f8bb1c9179002c",
-        "scale": 2, "license": "BSD-3-Clause", "multiple": 2,
+        "scale": 2,
+        "license": "BSD-3-Clause",
+        "multiple": 2,
         "category": "general",
         "usage": "Photos and mixed content at 2x",
         "source": "https://huggingface.co/SceneWorks/real-esrgan-onnx",
@@ -69,7 +106,8 @@ MANIFEST: dict[str, dict[str, Any]] = {
     "realesrgan-x4plus-anime": {
         "url": "https://huggingface.co/xiongjie/lightweight-real-ESRGAN-anime/resolve/main/RealESRGAN_x4plus_anime_4B32F.onnx",
         "sha256": "2208c7ae8db793330abf1248fbce15585ad317e921c456265572836b92926c9a",
-        "scale": 4, "license": "BSD-3-Clause (upstream weights)",
+        "scale": 4,
+        "license": "BSD-3-Clause (upstream weights)",
         "category": "acg",
         "usage": "Anime illustrations and cel-shaded art at 4x",
         "source": "https://huggingface.co/xiongjie/lightweight-real-ESRGAN-anime",
@@ -78,26 +116,104 @@ MANIFEST: dict[str, dict[str, Any]] = {
     "realesr-animevideov3": {
         "url": "https://huggingface.co/skillsafe-ai/realesr-animevideov3/resolve/main/model.onnx",
         "sha256": "78baa685a1a92cac6e14ab2af2a8ad0ef56fa48629563b1414e3a7acc54d86e2",
-        "scale": 4, "license": "BSD-3-Clause",
+        "scale": 4,
+        "license": "BSD-3-Clause",
         "category": "acg",
         "usage": "Cel animation frames and anime stills with flat color areas",
         "source": "https://huggingface.co/skillsafe-ai/realesr-animevideov3",
         "note": "AnimeVideo-v3 by Xintao Wang; reproducible ONNX conversion with pinned "
-                "upstream digest and reference tensors",
+        "upstream digest and reference tensors",
     },
     "swinir-s-x2": {
         "url": "https://huggingface.co/notaneimu/onnx-image-models/resolve/main/002_lightweightSR_DIV2K_s64w8_SwinIR-S_x2.onnx",
         "sha256": "33706e22f983dfe2a16d10482392a957b22e342d106adf1a7886ef161903540a",
-        "scale": 2, "license": "Apache-2.0 (upstream); export repo tagged other",
+        "scale": 2,
+        "license": "Apache-2.0 (upstream); export repo tagged other",
         "source": "https://huggingface.co/notaneimu/onnx-image-models",
-        "multiple": 8, "fixed_input": 64,
+        "multiple": 8,
+        "fixed_input": 64,
     },
     "swinir-s-x4": {
         "url": "https://huggingface.co/notaneimu/onnx-image-models/resolve/main/002_lightweightSR_DIV2K_s64w8_SwinIR-S_x4.onnx",
         "sha256": "052d17a1ba08fa625f64305c9bf7e9ea5cf738e8fcd3a4e0b8160bce1c4ee7c2",
-        "scale": 4, "license": "Apache-2.0 (upstream); export repo tagged other",
+        "scale": 4,
+        "license": "Apache-2.0 (upstream); export repo tagged other",
         "source": "https://huggingface.co/notaneimu/onnx-image-models",
-        "multiple": 8, "fixed_input": 64,
+        "multiple": 8,
+        "fixed_input": 64,
+    },
+    "apisr-rrdb-x2": {
+        "url": (
+            "https://huggingface.co/Xenova/2x_APISR_RRDB_GAN_generator-onnx/resolve/"
+            "6361f81701564a71fe9aed63b1f1a150e0340e8f/onnx/model.onnx"
+        ),
+        "sha256": "c0c1bd343db0da03de28c5eb82c1cadfd5c77f909c9351fffda047dd116a3a24",
+        "scale": 2,
+        "multiple": 4,
+        "license": "GPL-3.0",
+        "category": "acg",
+        "usage": "Restore compressed anime frames and line art at 2x",
+        "source": "https://huggingface.co/Xenova/2x_APISR_RRDB_GAN_generator-onnx",
+        "note": "APISR RRDB GAN by Kiteretsu77; ONNX export by Xenova",
+    },
+    "apisr-grl-x4": {
+        "url": (
+            "https://huggingface.co/Xenova/4x_APISR_GRL_GAN_generator-onnx/resolve/"
+            "5e55535f4fce1f4b3e4ab1c24835b86f08e7ba8f/onnx/model.onnx"
+        ),
+        "sha256": "fcd4116ebbfadc958e443d07a87b97494a06b2e0f6db1c3811335ba7b21edcfb",
+        "scale": 4,
+        # The GRL graph's reflect pad fails on four-pixel edge tiles.
+        "multiple": 8,
+        "license": "GPL-3.0",
+        "category": "acg",
+        "usage": "Recover fine outlines and textures in low-resolution anime stills at 4x",
+        "source": "https://huggingface.co/Xenova/4x_APISR_GRL_GAN_generator-onnx",
+        "note": "APISR GRL GAN by Kiteretsu77; ONNX export by Xenova",
+    },
+    "overexposure-compact": {
+        "url": (
+            "https://huggingface.co/notaneimu/onnx-image-models/resolve/"
+            "f7bf1c91e94ef516900f68456528fa781e2e7174/1xOverExposureCorrection_compact.onnx"
+        ),
+        "sha256": "cbbe5762ad848bb9a0ae64bbc8cd9bda4f6b3803838dde816091d6359857e9e2",
+        "scale": 1,
+        "task": "exposure",
+        "license": "CC-BY-4.0",
+        "category": "restoration",
+        "usage": "Tone down overexposed photos at original size",
+        "source": "https://openmodeldb.info/models/1x-OverExposureCorrection-compact",
+        "note": "OverExposureCorrection compact by Helaman; ONNX conversion by notaneimu; "
+        "attribution and indication of changes required",
+    },
+    "underexposure-compact": {
+        "url": (
+            "https://huggingface.co/notaneimu/onnx-image-models/resolve/"
+            "f7bf1c91e94ef516900f68456528fa781e2e7174/1xUnderExposureCorrection_compact.onnx"
+        ),
+        "sha256": "89cb9c0a5a6ca9796bf5c57aaddcfc75e815ce24a819cc3cd9c4dbe3df1bbe01",
+        "scale": 1,
+        "task": "exposure",
+        "license": "CC-BY-4.0",
+        "category": "restoration",
+        "usage": "Brighten underexposed photos at original size",
+        "source": "https://openmodeldb.info/models/1x-UnderExposureCorrection-compact",
+        "note": "UnderExposureCorrection compact by Helaman; ONNX conversion by notaneimu; "
+        "attribution and indication of changes required",
+    },
+    "skin-contrast": {
+        "url": (
+            "https://huggingface.co/notaneimu/onnx-image-models/resolve/"
+            "f7bf1c91e94ef516900f68456528fa781e2e7174/1xSkinContrast-SuperUltraCompact.onnx"
+        ),
+        "sha256": "7852cfd13d951c97754f7593a5c440b0f3a44504fbf9bfd3bec439b50823bde5",
+        "scale": 1,
+        "task": "skin-contrast",
+        "license": "CC0-1.0",
+        "category": "restoration",
+        "usage": "Enhance skin contrast in portraits; may also affect the background",
+        "source": "https://openmodeldb.info/models/1x-SkinContrast-SuperUltraCompact",
+        "note": "SkinContrast SuperUltraCompact by brigadeiro; ONNX conversion by notaneimu",
     },
 }
 
@@ -105,8 +221,10 @@ PROVIDERS: dict[str, tuple[str, list[str]]] = {
     "cuda": ("CUDAExecutionProvider", ["CUDAExecutionProvider", "CPUExecutionProvider"]),
     "coreml": ("CoreMLExecutionProvider", ["CoreMLExecutionProvider", "CPUExecutionProvider"]),
     "dml": ("DmlExecutionProvider", ["DmlExecutionProvider", "CPUExecutionProvider"]),
-    "openvino": ("OpenVINOExecutionProvider",
-                 ["OpenVINOExecutionProvider", "CPUExecutionProvider"]),
+    "openvino": (
+        "OpenVINOExecutionProvider",
+        ["OpenVINOExecutionProvider", "CPUExecutionProvider"],
+    ),
     "cpu": ("CPUExecutionProvider", ["CPUExecutionProvider"]),
 }
 AUTO_ORDER = ("cuda", "coreml", "dml", "openvino", "cpu")
@@ -167,9 +285,7 @@ def _backend_provider(backend: str) -> str:
     return PROVIDERS[backend][0]
 
 
-_PROVIDER_PROBE = (
-    "import onnxruntime;print('\\n'.join(onnxruntime.get_available_providers()))"
-)
+_PROVIDER_PROBE = "import onnxruntime;print('\\n'.join(onnxruntime.get_available_providers()))"
 
 
 def _subprocess_providers() -> list[str]:
@@ -203,8 +319,7 @@ def _choose_provider(backend: str | None, device: str | None) -> list[str]:
         name, chain = PROVIDERS[requested]
         if name not in providers:
             raise ValueError(
-                f"backend {requested} is unavailable; available: "
-                + ", ".join(sorted(providers))
+                f"backend {requested} is unavailable; available: " + ", ".join(sorted(providers))
             )
         return chain
     for candidate in AUTO_ORDER:
@@ -214,10 +329,10 @@ def _choose_provider(backend: str | None, device: str | None) -> list[str]:
     return ["CPUExecutionProvider"]
 
 
-def weights_path(model: str, suffix: str = ".onnx") -> Path:
+def weights_path(model: str, suffix: str | None = None) -> Path:
     if model not in MANIFEST:
         raise ValueError("unknown super-resolution model")
-    return weight_path(model, suffix)
+    return weight_path(model, suffix or MANIFEST[model].get("suffix", ".onnx"))
 
 
 def digest_path(model: str, suffix: str = ".onnx") -> Path:
@@ -242,26 +357,33 @@ def _download(url: str, target: Path) -> None:
     download(url, target)
 
 
-def ensure_weights(model: str, *, accept: bool = False, suffix: str = ".onnx",
-                   download: Callable[[str, Path], None] | None = None) -> Path:
+def ensure_weights(
+    model: str,
+    *,
+    accept: bool = False,
+    suffix: str | None = None,
+    download: Callable[[str, Path], None] | None = None,
+) -> Path:
     if model not in MANIFEST:
         raise ValueError("unknown super-resolution model")
+    native = MANIFEST[model].get("suffix", ".onnx")
+    suffix = native if suffix is None else suffix
     return ensure_weight(
         model,
-        MANIFEST[model].get("sha256") if suffix == ".onnx" else None,
+        MANIFEST[model].get("sha256") if suffix == native else None,
         MANIFEST[model].get("url"),
         suffix=suffix,
         accept=accept,
         # Keep the module-level seam: callers and tests patch `superres._download`.
         download_fn=download or _download,
-        label="ONNX",
+        label="MambaIR" if native == ".pt" else "ONNX",
         max_bytes=MAX_WEIGHT_BYTES,
     )
 
 
-
-def _make_torch_runner(model: str, *, device: str | None,
-                       accept: bool) -> tuple[Runner, dict[str, Any]]:
+def _make_torch_runner(
+    model: str, *, device: str | None, accept: bool
+) -> tuple[Runner, dict[str, Any]]:
     raise ValueError(
         "unsafe local TorchScript loading is disabled, including with ai-torch; "
         "use a pinned ONNX export; no automatic backend substitution"
@@ -289,9 +411,7 @@ def _preflight_onnx(data: bytes) -> None:
         while pending:
             message = pending.pop()
             kind = message.DESCRIPTOR.full_name
-            if kind == "onnx.TensorProto" and (
-                message.data_location == 1 or message.external_data
-            ):
+            if kind == "onnx.TensorProto" and (message.data_location == 1 or message.external_data):
                 raise ValueError("ONNX external data is not allowed")
             if kind in {"onnx.NodeProto", "onnx.FunctionProto", "onnx.OperatorSetIdProto"}:
                 if message.domain != "":
@@ -359,8 +479,7 @@ def is_out_of_memory(error: BaseException) -> bool:
     return any(marker in message for marker in _OUT_OF_MEMORY_MARKERS)
 
 
-def _open_session(factory: Any, data: bytes, *, providers: list[str],
-                  backend: str | None) -> Any:
+def _open_session(factory: Any, data: bytes, *, providers: list[str], backend: str | None) -> Any:
     """Build a session, naming a construction-time allocation failure properly."""
     try:
         return factory(data, providers=providers)
@@ -371,8 +490,7 @@ def _open_session(factory: Any, data: bytes, *, providers: list[str],
                 "lower the tile size, use a smaller model, or choose the cpu backend"
             ) from error
         raise ValueError(
-            "the execution provider could not load the model: "
-            + str(error).splitlines()[-1][:200]
+            "the execution provider could not load the model: " + str(error).splitlines()[-1][:200]
         ) from error
 
 
@@ -397,8 +515,27 @@ def session_run(session: Any, feeds: dict[str, Any], backend: str | None) -> Any
         ) from error
 
 
-def _make_runner(model: str, *, backend: str | None, device: str | None,
-                 accept: bool) -> tuple[Runner, dict[str, Any]]:
+def _make_runner(
+    model: str, *, backend: str | None, device: str | None, accept: bool
+) -> tuple[Runner, dict[str, Any]]:
+    if MANIFEST.get(model, {}).get("suffix") == ".pt":
+        if any(v not in (None, "auto", "cpu") for v in (backend, device)):
+            raise ValueError("MambaIR requires the CPU backend")
+        try:
+            from imagen_cli.application import mambair
+        except (ImportError, OSError) as error:
+            raise ValueError("MambaIR requires the ai-torch extra") from error
+        data = ensure_weights(model, accept=accept).read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != MANIFEST[model]["sha256"]:
+            raise ValueError("MambaIR weights digest mismatch")
+        return mambair.runner(data, jpeg=model == "mambair-jpeg-30"), {
+            "backend": "cpu",
+            "provider": "PyTorch",
+            "device": "cpu",
+            "dtype": "fp32",
+            "weights_sha256": digest,
+        }
     if backend == "torch":
         return _make_torch_runner(model, device=device, accept=accept)
     numpy = _numpy()
@@ -416,7 +553,9 @@ def _make_runner(model: str, *, backend: str | None, device: str | None,
     _preflight_onnx(data)
     # Use the checked bytes, not a path that could change after preflight.
     session = _open_session(
-        onnxruntime.InferenceSession, data, providers=providers,
+        onnxruntime.InferenceSession,
+        data,
+        providers=providers,
         backend=backend or device,
     )
     _require_provider(session, backend or device)
@@ -468,8 +607,15 @@ def _round_up(value: int, multiple: int) -> int:
     return ((value + multiple - 1) // multiple) * multiple
 
 
-def tiled_upscale(array: Any, runner: Runner, *, scale: int, tile: int = 256,
-                  overlap: int = 16, progress: Any = None) -> Any:
+def tiled_upscale(
+    array: Any,
+    runner: Runner,
+    *,
+    scale: int,
+    tile: int = 256,
+    overlap: int = 16,
+    progress: Any = None,
+) -> Any:
     """Run overlapping tiles and write their disjoint cores into one output buffer."""
     numpy = _numpy()
     if tile < 4 or not 0 <= overlap < tile:
@@ -504,16 +650,29 @@ def tiled_upscale(array: Any, runner: Runner, *, scale: int, tile: int = 256,
             )
             output[destination] = numpy.clip(piece[area], 0, 255).astype(numpy.uint8)
             completed += 1
-            report(progress, "processing", completed=completed, total=total,
-                   unit="tiles", operation="superres")
+            report(
+                progress,
+                "processing",
+                completed=completed,
+                total=total,
+                unit="tiles",
+                operation="superres",
+            )
     return output
 
 
-def upscale(image: Image.Image, *, model: str = "realesrgan-x4plus",
-            backend: str | None = None, device: str | None = None,
-            tile: int = 256, overlap: int = 16, accept: bool = False,
-            runner: Runner | None = None,
-            progress: Any = None) -> tuple[Image.Image, dict[str, Any]]:
+def upscale(
+    image: Image.Image,
+    *,
+    model: str = "realesrgan-x4plus",
+    backend: str | None = None,
+    device: str | None = None,
+    tile: int = 256,
+    overlap: int = 16,
+    accept: bool = False,
+    runner: Runner | None = None,
+    progress: Any = None,
+) -> tuple[Image.Image, dict[str, Any]]:
     from imagen_cli.application.progress import current_progress, report
 
     progress = progress if progress is not None else current_progress.get()
@@ -531,8 +690,9 @@ def upscale(image: Image.Image, *, model: str = "realesrgan-x4plus",
         runner, engine = _make_runner(model, backend=backend, device=device, accept=accept)
     alpha = image.getchannel("A") if "A" in image.getbands() else None
     array = numpy.asarray(image.convert("RGB"), dtype=numpy.uint8)
-    result = tiled_upscale(array, runner, scale=scale, tile=tile, overlap=overlap,
-                          progress=progress)
+    result = tiled_upscale(
+        array, runner, scale=scale, tile=tile, overlap=overlap, progress=progress
+    )
     converted = Image.fromarray(result, "RGB")
     if alpha is not None:
         converted = converted.convert("RGBA")
@@ -545,12 +705,24 @@ def upscale(image: Image.Image, *, model: str = "realesrgan-x4plus",
     return converted, engine
 
 
-def op(image: Image.Image, *, model: str = "realesrgan-x4plus",
-       backend: str | None = None, device: str | None = None, tile: int = 256,
-       overlap: int = 16, accept: bool = False) -> Image.Image:
+def op(
+    image: Image.Image,
+    *,
+    model: str = "realesrgan-x4plus",
+    backend: str | None = None,
+    device: str | None = None,
+    tile: int = 256,
+    overlap: int = 16,
+    accept: bool = False,
+) -> Image.Image:
     return upscale(
-        image, model=model, backend=backend, device=device, tile=tile,
-        overlap=overlap, accept=accept,
+        image,
+        model=model,
+        backend=backend,
+        device=device,
+        tile=tile,
+        overlap=overlap,
+        accept=accept,
     )[0]
 
 
@@ -570,8 +742,7 @@ DOCTOR_AUTO_ORDER = ("cuda", "openvino", "cpu")
 def _runtime_report() -> dict[str, Any]:
     from importlib import metadata
 
-    for name in ("onnxruntime-gpu", "onnxruntime-openvino",
-                 "onnxruntime-directml", "onnxruntime"):
+    for name in ("onnxruntime-gpu", "onnxruntime-openvino", "onnxruntime-directml", "onnxruntime"):
         try:
             return {"package": name, "version": metadata.version(name)}
         except metadata.PackageNotFoundError:
@@ -590,12 +761,14 @@ def _doctor_backend(backend: str, providers: list[str]) -> tuple[str | None, boo
     return (backend, False) if _backend_provider(backend) in providers else (None, False)
 
 
-def _doctor_model(model: str | None) -> str | None:
+def _doctor_model(model: str | None, backend: str = "auto") -> str | None:
     if model is not None:
         if model not in MANIFEST:
             raise ValueError("unknown super-resolution model")
         return model
     for name in sorted(MANIFEST):
+        if backend not in ("auto", "cpu") and MANIFEST[name].get("suffix") == ".pt":
+            continue
         if weights_path(name).is_file():
             return name
     return None
@@ -605,6 +778,13 @@ def doctor(model: str | None = None, *, backend: str = "auto") -> dict[str, Any]
     """Prove the requested backend with one tile; never downloads or saves an artifact."""
     providers = available_providers()
     used, fallback = _doctor_backend(backend, providers)
+    selected = _doctor_model(model, backend)
+    mamba = selected is not None and MANIFEST[selected].get("suffix") == ".pt"
+    if mamba:
+        if backend not in ("auto", "cpu"):
+            raise ValueError("MambaIR requires the CPU backend")
+        used = "cpu" if importlib.util.find_spec("torch") else None
+        fallback = False
     data: dict[str, Any] = {
         "providers": providers,
         "requested_backend": backend,
@@ -620,7 +800,15 @@ def doctor(model: str | None = None, *, backend: str = "auto") -> dict[str, Any]
         "status": "ready" if used else "missing",
         "missing": [],
     }
+    if mamba and used:
+        from importlib import metadata
+
+        data["runtime"] = {"package": "torch", "version": metadata.version("torch")}
+        data["providers"] = ["PyTorch"]
     if used is None:
+        if mamba:
+            data.update(model=selected, missing=["torch"], hint="MambaIR requires ai-torch")
+            return data
         if backend != "auto":
             data["missing"] = [_backend_provider(backend)]
             data["hint"] = (
@@ -635,7 +823,6 @@ def doctor(model: str | None = None, *, backend: str = "auto") -> dict[str, Any]
                 "no ONNX provider is available; run: imagen superres install --backend cpu --accept"
             )
         return data
-    selected = _doctor_model(model)
     data["model"] = selected
     if selected is None:
         data["hint"] = "no downloaded weights; run: imagen superres install --model NAME --accept"
@@ -645,7 +832,11 @@ def doctor(model: str | None = None, *, backend: str = "auto") -> dict[str, Any]
         try:
             output, engine = upscale(
                 Image.new("RGB", (32, 32), (127, 127, 127)),
-                model=selected, backend=used, tile=32, overlap=0, accept=False,
+                model=selected,
+                backend=used,
+                tile=32,
+                overlap=0,
+                accept=False,
             )
         except ValueError as error:
             # A provider can be listed and still fail to load; name the broken
@@ -707,10 +898,21 @@ def install(
     for name in names:
         if name not in MANIFEST:
             raise ValueError("unknown super-resolution model")
+    torch_models = [name for name in names if MANIFEST[name].get("suffix") == ".pt"]
+    if torch_models and (len(torch_models) != len(names) or backend != "cpu"):
+        raise ValueError("Install MambaIR separately with the CPU backend")
     provider = _backend_provider(backend)
-    runtime_ready = provider in available_providers()
+    runtime_ready = (
+        importlib.util.find_spec("torch") is not None
+        if torch_models
+        else provider in available_providers()
+    )
     runtime_data: dict[str, Any] | None = None
     if accept and not runtime_ready:
+        if torch_models:
+            raise ValueError(
+                "MambaIR requires the ai-torch extra; install it before fetching weights"
+            )
         if runtime_install is None:
             from imagen_cli.application import runtime_service
 
@@ -758,6 +960,8 @@ def install(
             else "No model selected: --accept installs only the runtime. "
             "Add --model NAME (see: imagen superres models) to include weights."
         )
+    if torch_models and not runtime_ready:
+        data["hint"] = "Install the ai-torch extra before fetching MambaIR weights."
     return data
 
 
@@ -797,24 +1001,30 @@ def benchmark(
         )
         started = time.perf_counter()
         output, engine = upscale(
-            small, model=model, backend=backend, tile=tile, overlap=overlap,
+            small,
+            model=model,
+            backend=backend,
+            tile=tile,
+            overlap=overlap,
         )
         elapsed = round((time.perf_counter() - started) * 1000)
         measured = output
         if output.size != reference.size:
             measured = output.resize(reference.size, Image.Resampling.LANCZOS)
-        results.append({
-            "model": model,
-            "scale": scale,
-            "width": output.width,
-            "height": output.height,
-            "input": [small.width, small.height],
-            "psnr": round(filters_numpy.psnr(reference, measured), 4),
-            "ssim": round(filters_numpy.ssim(reference, measured), 6),
-            "ssim_metric": "local_gaussian_pillow_l_v1",
-            "duration_ms": elapsed,
-            "engine": engine,
-        })
+        results.append(
+            {
+                "model": model,
+                "scale": scale,
+                "width": output.width,
+                "height": output.height,
+                "input": [small.width, small.height],
+                "psnr": round(filters_numpy.psnr(reference, measured), 4),
+                "ssim": round(filters_numpy.ssim(reference, measured), 6),
+                "ssim_metric": "local_gaussian_pillow_l_v1",
+                "duration_ms": elapsed,
+                "engine": engine,
+            }
+        )
     return {
         "artifact": artifact,
         "reference": [reference.width, reference.height],

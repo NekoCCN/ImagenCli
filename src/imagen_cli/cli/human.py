@@ -60,8 +60,10 @@ def _conflict_reason(code: object) -> str:
     if code == "unsafe":
         return t("symlinked path; inspect the destination", "符号链接路径；请检查目标目录")
     if code == "exists":
-        return t("already installed; use imagen skills update with the same target and scope",
-                 "已安装；使用相同目标和范围运行 imagen skills update")
+        return t(
+            "already installed; use imagen skills update with the same target and scope",
+            "已安装；使用相同目标和范围运行 imagen skills update",
+        )
     if code == "modified":
         return t("edited after install", "安装后被修改过")
     return str(code or t("not managed by Imagen", "不是 Imagen 安装的"))
@@ -127,9 +129,7 @@ def _detail_result_lines(data: dict[str, Any]) -> list[str]:
     if isinstance(data.get("archive"), str):
         lines.append(t(f"Exported to {data['archive']}", f"已导出到 {data['archive']}"))
         if data.get("turns") is not None:
-            lines.append(
-                f"{data.get('turns')} turns · {data.get('artifacts')} artifacts"
-            )
+            lines.append(f"{data.get('turns')} turns · {data.get('artifacts')} artifacts")
     batch = data.get("batch")
     if isinstance(batch, dict) and batch.get("id"):
         summary = data.get("summary") or {}
@@ -172,27 +172,31 @@ def _detail_result_lines(data: dict[str, Any]) -> list[str]:
             )
         )
     if "runtime_installed" in data and isinstance(data.get("models"), list):
-        runtime_state = t("available", "可用") if data["runtime_installed"] else t(
-            "missing", "缺失"
+        runtime_state = (
+            t("available", "可用") if data["runtime_installed"] else t("missing", "缺失")
         )
         lines.append(t(f"ONNX runtime: {runtime_state}", f"ONNX 运行时：{runtime_state}"))
         for row in data["models"][:_MAX_ROWS]:
             scale = f" · x{row['scale']}" if row.get("scale") else ""
             if row.get("backend") == "api:replicate":
                 # A hosted model has no file to download; readiness means a key is set.
-                ready = t("key present", "已配置令牌") if row.get("available") else t(
-                    "no token", "缺少令牌"
+                ready = (
+                    t("key present", "已配置令牌")
+                    if row.get("available")
+                    else t("no token", "缺少令牌")
                 )
-                pending = "" if row.get("implemented", True) else t(
-                    " · not implemented", " · 未实现"
+                pending = (
+                    "" if row.get("implemented", True) else t(" · not implemented", " · 未实现")
                 )
                 lines.append(
                     f"{row.get('model')}{scale} · api:replicate"
                     f" · {row.get('license', '')} · {ready}{pending}"
                 )
                 continue
-            state = t("downloaded", "已下载") if row.get("downloaded") else t(
-                "not downloaded", "未下载"
+            state = (
+                t("downloaded", "已下载")
+                if row.get("downloaded")
+                else t("not downloaded", "未下载")
             )
             lines.append(
                 f"{row.get('model')}{scale} · {row.get('task', 'upscale')}"
@@ -218,21 +222,27 @@ def _skill_result_lines(data: dict[str, Any]) -> list[str]:
     lines: list[str] = []
     for row in _rows(data, "installed")[:_MAX_ROWS]:
         lines.append(
-            t(f"Installed {row.get('name')} → {row.get('path')}",
-              f"已安装 {row.get('name')} → {row.get('path')}")
+            t(
+                f"Installed {row.get('name')} → {row.get('path')}",
+                f"已安装 {row.get('name')} → {row.get('path')}",
+            )
         )
     for row in _rows(data, "removed")[:_MAX_ROWS]:
         lines.append(
-            t(f"Removed {row.get('name')} ({row.get('path')})",
-              f"已卸载 {row.get('name')}（{row.get('path')}）")
+            t(
+                f"Removed {row.get('name')} ({row.get('path')})",
+                f"已卸载 {row.get('name')}（{row.get('path')}）",
+            )
         )
     for row in _rows(data, "missing")[:_MAX_ROWS]:
-        lines.append(t(
-            f"Not installed: {row.get('path')}. Install with imagen skills install "
-            f"{row.get('name')} --target {row.get('agent')} --scope {data.get('scope')}",
-            f"尚未安装：{row.get('path')}。运行 imagen skills install "
-            f"{row.get('name')} --target {row.get('agent')} --scope {data.get('scope')}",
-        ))
+        lines.append(
+            t(
+                f"Not installed: {row.get('path')}. Install with imagen skills install "
+                f"{row.get('name')} --target {row.get('agent')} --scope {data.get('scope')}",
+                f"尚未安装：{row.get('path')}。运行 imagen skills install "
+                f"{row.get('name')} --target {row.get('agent')} --scope {data.get('scope')}",
+            )
+        )
     updated = data.get("updated")
     if isinstance(updated, list) and updated:
         names = ", ".join(str(name) for name in updated)
@@ -260,8 +270,10 @@ def _skill_result_lines(data: dict[str, Any]) -> list[str]:
         )
     for row in _rows(data, "failed")[:_MAX_ROWS]:
         lines.append(
-            t(f"Failed {row.get('name')} ({row.get('path')})",
-              f"失败 {row.get('name')}（{row.get('path')}）")
+            t(
+                f"Failed {row.get('name')} ({row.get('path')})",
+                f"失败 {row.get('name')}（{row.get('path')}）",
+            )
         )
     return lines
 
@@ -299,7 +311,10 @@ def _detail_lines(key: str, entry: dict[str, Any]) -> list[str]:
     """One catalog entry: what it does, what it costs, and how to tune it."""
     nested = entry.get("intro")
     intro: dict[str, Any] = nested if isinstance(nested, dict) else entry
-    lines = [f"  ✦ {intro.get('title', key)}"]
+    from imagen_cli.application.operator_catalog import display_preset_name
+
+    title = display_preset_name(key) if "pipeline" in entry else intro.get("title", key)
+    lines = [f"  ✦ {title}"]
     if intro.get("summary"):
         lines.append(t(f"    Operation: {intro['summary']}", f"    操作：{intro['summary']}"))
     if intro.get("benefit"):
@@ -326,15 +341,13 @@ def _detail_lines(key: str, entry: dict[str, Any]) -> list[str]:
     if intro.get("principle"):
         lines.append(t(f"    How: {intro['principle']}", f"    原理：{intro['principle']}"))
     if entry.get("presets"):
-        from imagen_cli.application.operator_catalog import display_preset_name
-
         used_by = "、".join(display_preset_name(str(key)) for key in entry["presets"])
         lines.append(t(f"    Recipes using it: {used_by}", f"    使用它的配方：{used_by}"))
     if entry.get("variants"):
         lines.append(t("    Preset variants:", "    预设变体："))
         for variant in entry["variants"]:
             pairs = ",".join(f"{name}={_shown(value)}" for name, value in variant["params"].items())
-            lines.append(f"      {variant['preset']} · {pairs}")
+            lines.append(f"      {display_preset_name(variant['preset'])} · {pairs}")
     for step in entry.get("steps") or [entry]:
         lines.extend(_parameter_lines(step))
     if entry.get("example"):
@@ -401,8 +414,10 @@ def _reference_lines(plan: dict[str, Any]) -> list[str]:
         lines.append("Authentication: " + str(options.get("auth_mode")))
         lines.append("Reference transport: " + str(options.get("reference_transport")))
     for index, item in enumerate(references):
-        lines.append(f"Reference {index + 1}: {item.get('kind')} · "
-                     + json.dumps(item.get("settings", {}), ensure_ascii=False, sort_keys=True))
+        lines.append(
+            f"Reference {index + 1}: {item.get('kind')} · "
+            + json.dumps(item.get("settings", {}), ensure_ascii=False, sort_keys=True)
+        )
         if item.get("sha256"):
             lines.append("  SHA256 " + str(item["sha256"]))
         if item.get("encoding"):
@@ -491,8 +506,10 @@ def _plain_lines(value: dict[str, Any]) -> list[str]:
         backend = row.get("backend")
         badge = ""
         if backend == "api:replicate":
-            ready = t("key present", "已配置令牌") if row.get("available") else t(
-                "no token", "缺少令牌"
+            ready = (
+                t("key present", "已配置令牌")
+                if row.get("available")
+                else t("no token", "缺少令牌")
             )
             badge = f" · {backend} · {ready}"
         elif backend == "local" and row.get("state"):
@@ -948,6 +965,39 @@ def _export_size(item: dict[str, Any]) -> str:
 def _text_summary(value: dict[str, Any]) -> str | None:
     """Summaries that are plain text by design; None means use the panel layout."""
     data = value.get("data") or {}
+    report = data.get("report")
+    if "pipeline_sha256" in data and "items" in data:
+        counts = [f"{key}: {data[key]}" for key in ("total", "succeeded", "skipped", "failed")]
+        return "\n".join(
+            [
+                " · ".join(counts),
+                str(data["to"]),
+                *[
+                    f"{item['status']} · {item['source']} · {item.get('error') or item.get('path')}"
+                    for item in data["items"]
+                ],
+            ]
+        )
+    if isinstance(report, dict) and isinstance(report.get("synthid"), dict) and "gemini" in report:
+        observation = report["synthid"].get("observation", "unchecked")
+        label = {
+            "unchecked": t("Not checked", "未核验"),
+            "detected": t("Detected (manual)", "检出（人工记录）"),
+            "not_detected": t("Not detected (manual)", "未检出（人工记录）"),
+            "inconclusive": t("Inconclusive (manual)", "不确定（人工记录）"),
+        }.get(str(observation), t("Unknown", "未知"))
+        return "\n".join(
+            [
+                f"SynthID · {label}",
+                f"{report['format']} · {report['bytes']} B",
+                f"SHA-256: {report['sha256']}",
+                t(
+                    "Local file facts only. No upload or automatic detection.",
+                    "仅检查本机文件信息，未上传、未自动检测。",
+                ),
+                t("Verify in Gemini: ", "在 Gemini 中核验：") + report["gemini"]["source_url"],
+            ]
+        )
     if data.get("mode") == "directory" and "items" in data and "succeeded" in data:
         lines = [
             t(
@@ -979,15 +1029,23 @@ def _text_summary(value: dict[str, Any]) -> str | None:
             )
         ]
         entries = browse_entries()
+        from imagen_cli.application.operator_catalog import featured
+
         for group in dict.fromkeys(entry["group"] for entry in entries):
-            lines.append(f"\n{group}")
+            lines.append(f"\n{group}" + t(" · Featured", " · 精选"))
             for entry in entries:
-                if entry["group"] == group:
-                    key = entry["key"].split(" (", 1)[0]
-                    lines.extend((f"  {entry['name']}", f'    --preset "{key}"'))
+                if entry["group"] == group and featured(entry["key"]):
+                    lines.append(f'  --preset "{entry["name"]}"')
+            other = [e["name"] for e in entries if e["group"] == group and not featured(e["key"])]
+            lines.append(t("  More: ", "  更多：") + " · ".join(other))
         lines.append(t("\nOperations (--op):", "\n底层算子（--op）："))
         shown = {entry["key"] for entry in entries}
-        lines.extend(f"  {op}" for op in data.get("operations", []) if op not in shown)
+        from imagen_cli.application.processing_labels import method_label
+
+        for op in data.get("operations", []):
+            if op not in shown:
+                label = method_label(op, "")
+                lines.append(f"  {op}  {label}" if " | " in label else f"  {op}")
         lines.append(
             t(
                 "\nInspect one: imagen ops --op NAME"

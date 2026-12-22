@@ -53,11 +53,27 @@ def test_cli_human_catalog_lists_recipes_and_operators_separately():
     for color in (False, True):
         text = render({"ok": True, "status": "succeeded", "data": data}, columns=80, color=color)
         assert "综合配方" in text
-        assert "去AI塑料感" in text
+        assert '--preset "柔化"' in text
+        assert "去AI塑料感" not in text
         assert "guided_smooth" in text  # listed once, as an operator
         assert "引导保边平滑" not in text  # the alias is not a second entry
         assert "Anime Cel Master" not in text
         assert "…" not in text
+
+
+def test_short_names_resolve_to_original_presets_in_both_languages():
+    from imagen_cli import i18n
+
+    for language in ("zh-CN", "en"):
+        token = i18n.set_language(language)
+        try:
+            for entry in catalog.browse_entries(include_aliases=True):
+                assert catalog.resolve_preset(entry["name"]) == entry["key"]
+                assert catalog.resolve_preset(entry["key"]) == entry["key"]
+                if language == "zh-CN" and len(catalog.PRESETS[entry["key"]]) > 1:
+                    assert len(entry["name"]) <= 4
+        finally:
+            i18n.reset_language(token)
 
 
 def test_operator_detail_explains_each_simple_parameter(tmp_path):

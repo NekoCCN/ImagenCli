@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from imagen_cli.application import superres
 from imagen_cli.i18n import t
 from imagen_cli.storage.artifacts import MAX_VIDEO_BYTES
 
@@ -25,6 +26,8 @@ LIMITS = {
 }
 INTEGER_FIELDS = {"width", "height", "max_edge", "crf"}
 MAX_PIXELS = 8192 * 4320
+SR_MODELS = {k: int(v["scale"]) for k, v in superres.MANIFEST.items() if v["scale"] > 1}
+SR_TILE = (32, 512)
 # Seekable stdin, not pipe: (trailing moov atoms need seeks). Neither file: nor
 # network protocols are available to nested inputs, even when probing.
 INPUT = [
@@ -63,7 +66,7 @@ def _run(tool: str, source: Path, options: list[str]) -> bytes:
             ) from exc
 
 
-def _probe(path: Path) -> tuple[int, int]:
+def _probe(path: Path) -> tuple[int, int, float, str]:
     raw = _run(
         "ffprobe",
         path,
@@ -71,13 +74,14 @@ def _probe(path: Path) -> tuple[int, int]:
             "-select_streams",
             "V:0",
             "-show_entries",
-            "stream=width,height:stream_side_data=rotation",
+            "stream=width,height,duration,avg_frame_rate:stream_side_data=rotation:format=duration",
             "-of",
             "json",
             *INPUT,
         ],
     )
-    streams = json.loads(raw).get("streams")
+    metadata = json.loads(raw)
+    streams = metadata.get("streams")
     if not streams:
         raise ValueError(t("No video stream.", "未找到视频流。"))
     video = streams[0]
@@ -85,8 +89,9 @@ def _probe(path: Path) -> tuple[int, int]:
     if min(w, h) < 2 or max(w, h) > 8192 or w * h > MAX_PIXELS:
         raise ValueError(t("Invalid video dimensions.", "视频尺寸超出范围。"))
     if any(item.get("rotation", 0) % 180 == 90 for item in video.get("side_data_list", [])):
-        return h, w
-    return w, h
+        w, h = h, w
+    duration = video.get("duration", metadata.get("format", {}).get("duration", 0))
+    return w, h, float(duration), video.get("avg_frame_rate", "0/0")
 
 
 def _validate(args: dict[str, Any]) -> str:
@@ -105,6 +110,23 @@ def _validate(args: dict[str, Any]) -> str:
         raise ValueError(t("Invalid or mismatched video format.", "视频格式无效或扩展名不匹配。"))
     if fmt == "gif" and "crf" in args:
         raise ValueError(t("GIF does not support --crf.", "GIF 不支持 --crf。"))
+    if "superres" in args:
+        if args.get("accept") is not True:
+            raise ValueError(t("Model license requires --accept.", "模型许可需要 --accept。"))
+        if not isinstance(args["superres"], str) or args["superres"] not in SR_MODELS:
+            raise ValueError(t("Unknown SR model.", "未知超分模型。"))
+        if "backend" in args and args["backend"] not in superres.PROVIDERS:
+            raise ValueError(t("Unknown SR backend.", "未知超分后端。"))
+        tile = args.get("tile", 256)
+        if type(tile) is not int or not SR_TILE[0] <= tile <= SR_TILE[1]:
+            raise ValueError(t("Invalid SR tile.", "超分分块尺寸无效。"))
+    elif {"accept", "tile", "backend", "temporal_sr"} & args.keys():
+        raise ValueError(t("Model options require --superres.", "模型参数需要 --superres。"))
+    for key in ("temporal_denoise", "deflicker", "interpolate", "temporal_sr"):
+        if key in args and not isinstance(args[key], bool):
+            raise ValueError(t(f"Invalid {key}.", f"{key} 参数无效。"))
+    if args.get("interpolate") and "fps" not in args:
+        raise ValueError(t("--interpolate requires --fps.", "--interpolate 需要指定 --fps。"))
     for key in LIMITS.keys() & args.keys():
         low, high = LIMITS[key]
         value = args[key]
@@ -142,28 +164,91 @@ def _resize(size: tuple[int, int], args: dict[str, Any]) -> tuple[int, int]:
 
 def _encode(source: Path, output: Path, args: dict[str, Any]) -> tuple[int, int]:
     fmt = output.suffix[1:]
-    w, h = _resize(_probe(source), args)
+    width, height, duration, rate = _probe(source)
+    scale = SR_MODELS[args["superres"]] if "superres" in args else 1
+    if width * height * scale**2 > MAX_PIXELS or max(width, height) * scale > 8192:
+        raise ValueError(t("SR frame too large.", "超分帧尺寸过大。"))
+    w, h = _resize((width * scale, height * scale), args)
     opts = ["-nostdin", "-n", "-xerror", "-abort_on", "empty_output_stream"]
     if "start" in args:
         opts += ["-ss", str(args["start"])]
-    opts += [*INPUT, "-map", "0:V:0", "-map_metadata", "-1", "-map_chapters", "-1"]
+    inputs = [*opts, *INPUT]
+    opts = [*inputs, "-map", "0:V:0", "-map_metadata", "-1", "-map_chapters", "-1"]
     if "duration" in args:
         opts += ["-t", str(args["duration"])]
-    filters = [f"scale={w}:{h}:flags=lanczos"]
-    if "fps" in args or fmt == "gif":
-        filters.insert(0, f"fps={args.get('fps', 12)}")
-    opts += ["-vf", ",".join(filters)]
+    filters = []
+    if args.get("deflicker"):
+        filters.append("deflicker=size=2:mode=am")
+    if args.get("temporal_denoise"):
+        filters.append("atadenoise=s=9")
+    if args.get("interpolate"):
+        if min(width, height) < 16:
+            raise ValueError(
+                t("Interpolation needs at least 16x16.", "补帧需要至少 16×16 的输入。")
+            )
+        # Flush minterpolate's two-frame lookahead without extending the video track.
+        filters.extend(
+            [
+                "tpad=stop=2:stop_mode=clone",
+                f"minterpolate=fps={args['fps']}:mi_mode=mci:mb_size=8",
+            ]
+        )
+        remaining = duration - args.get("start", 0)
+        if remaining > 0:
+            filters.append(f"trim=duration={remaining:.6f}")
+    elif "fps" in args or fmt == "gif":
+        filters.append(f"fps={args.get('fps', 12)}")
+    encode = ["-vf", f"scale={w}:{h}:flags=lanczos"]
     if fmt == "gif":
-        opts += ["-an", "-loop", "0"]
+        encode += ["-an", "-loop", "0"]
     else:
         webm = fmt == "webm"
-        opts += ["-pix_fmt", "yuv420p", "-crf", str(args.get("crf", 32 if webm else 23))]
-        opts += ["-c:v", "libvpx-vp9", "-b:v", "0"] if webm else ["-c:v", "libx264"]
-        if args.get("mute"):
-            opts += ["-an"]
-        else:
-            opts += ["-map", "0:a:0?", "-c:a", "libopus" if webm else "aac"]
-    _run("ffmpeg", source, [*opts, "-f", MUXERS[fmt], str(output)])
+        encode += ["-pix_fmt", "yuv420p", "-crf", str(args.get("crf", 32 if webm else 23))]
+        encode += ["-c:v", "libvpx-vp9", "-b:v", "0"] if webm else ["-c:v", "libx264"]
+    audio = []
+    if fmt != "gif" and not args.get("mute"):
+        audio = ["-map", "0:a:0?", "-c:a", "libopus" if fmt == "webm" else "aac"]
+    if scale > 1:
+        from imagen_cli.application.video_superres import stream_frames
+
+        rate = str(args.get("fps", 12 if fmt == "gif" else rate))
+        if "fps" not in args and fmt != "gif":
+            filters.append(f"fps={rate}")
+        filters.append(f"scale={width}:{height}")
+        silent = output.with_stem("silent") if audio else output
+        stream_frames(
+            source,
+            [*opts, "-vf", ",".join(filters)],
+            [*encode, "-f", MUXERS[fmt], str(silent)],
+            args,
+            width,
+            height,
+            scale,
+            rate,
+        )
+        if audio:
+            # Only the freshly encoded private file is opened by path.
+            mux = [
+                *inputs,
+                "-protocol_whitelist",
+                "file",
+                "-i",
+                str(silent),
+                "-map",
+                "1:v:0",
+                "-c:v",
+                "copy",
+                "-map_metadata",
+                "-1",
+                "-map_chapters",
+                "-1",
+            ]
+            if "duration" in args:
+                mux += ["-t", str(args["duration"])]
+            _run("ffmpeg", source, [*mux, *audio, "-f", MUXERS[fmt], str(output)])
+    else:
+        encode[1] = ",".join([*filters, encode[1]])
+        _run("ffmpeg", source, [*opts, *encode, *audio, "-f", MUXERS[fmt], str(output)])
     return w, h
 
 

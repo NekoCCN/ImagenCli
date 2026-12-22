@@ -8,6 +8,27 @@ from PIL import Image
 
 from imagen_cli.application import media_ops
 
+
+@pytest.mark.parametrize(
+    ("name", "options"),
+    [("white_balance", {}), ("white_balance", {"method": "max_rgb"}), ("lineart_extract", {})],
+)
+def test_transparent_background_does_not_affect_visible_pixels(name, options):
+    op = media_ops.OPS[name]
+    source = Image.new("RGBA", (24, 12), (60, 90, 120, 255))
+    source.paste((60, 90, 120, 128), (12, 0, 14, 12))
+    results = []
+    for hidden in [(255, 0, 0, 0), (0, 255, 255, 0)]:
+        source.paste(hidden, (0, 0, 12, 12))
+        result = op(source, **options)
+        assert result.mode == "RGBA"
+        assert result.getchannel("A").tobytes() == source.getchannel("A").tobytes()
+        results.append(result.crop((12, 0, 24, 12)).tobytes())
+        empty = Image.new("RGBA", source.size, hidden)
+        assert op(empty, **options).getchannel("A").getextrema() == (0, 0)
+    assert results[0] == results[1]
+
+
 PARAMS: dict[str, dict[str, Any]] = {
     "resize": {"scale": 2},
     "crop": {"left": 1, "top": 1},
@@ -83,7 +104,9 @@ CASES = {
     "color_transfer": {"style": "anime_sky", "strength": 0.8},
     "line_color": {"strength": 0.5, "darkness": 0.4},
     "color_balance": {
-        "shadows": [0.1, 0.0, -0.1], "midtones": [0.0, 0.1, 0.0], "highlights": [-0.1, 0.0, 0.1]
+        "shadows": [0.1, 0.0, -0.1],
+        "midtones": [0.0, 0.1, 0.0],
+        "highlights": [-0.1, 0.0, 0.1],
     },
     "fisheye": {"strength": 0.2, "zoom": 1.0},
     "vibrance": {"amount": 0.3},
@@ -327,5 +350,3 @@ def test_anime_line_enhance_sharpens_and_inks_strokes():
         media_ops.anime_line_enhance(img, thickness=0.1)
     with pytest.raises(ValueError, match="closing_radius"):
         media_ops.anime_line_enhance(img, closing_radius=10)
-
-

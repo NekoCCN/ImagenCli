@@ -1,6 +1,6 @@
 ---
 name: imagen-batch
-version: 1.4.3
+version: 1.4.5
 description: Use when submitting multiple Imagen image requests, choosing provider concurrency, inspecting batch child jobs, or handling partial batch failures.
 ---
 
@@ -9,6 +9,9 @@ description: Use when submitting multiple Imagen image requests, choosing provid
 Explain scope, approvals, progress, and results in the user's language. Keep CLI syntax, JSON keys, status values, model/profile IDs, and each user-approved prompt's language unchanged.
 
 ## Choose the workflow
+
+For local postprocessing, use `image batch` from `imagen-assets` instead of submitting creation requests. Reuse the same output directory to resume. Check the per-file results before retrying. Remote jobs must be reconciled by ID before any new submission.
+For `generative` steps confirm license consent for the whole batch. One mask applies to every input and must match each image at that step. Use separate runs for different masks.
 
 | Situation | Next step |
 |---|---|

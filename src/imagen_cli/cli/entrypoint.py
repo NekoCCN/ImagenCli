@@ -159,8 +159,17 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             continue
         if _token.startswith("--"):
             if "=" not in _token and _token not in {
-                "--agent", "--no-interactive", "--dry-run", "--wait", "--async",
-                "--yes", "--force", "--help", "--zh", "--en", "--version",
+                "--agent",
+                "--no-interactive",
+                "--dry-run",
+                "--wait",
+                "--async",
+                "--yes",
+                "--force",
+                "--help",
+                "--zh",
+                "--en",
+                "--version",
             }:
                 _skip_value = True
             continue
@@ -180,9 +189,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             help_flag = True
         elif token == "--agent":
             if agent:
-                raise UsageError(
-                    i18n.t("Option --agent appears twice.", "选项 --agent 重复出现。")
-                )
+                raise UsageError(i18n.t("Option --agent appears twice.", "选项 --agent 重复出现。"))
             agent = True
         elif token in {"--zh", "--en"}:
             if language_seen:
@@ -253,6 +260,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                 "to",
                 "from-turn",
                 "verify",
+                "observation",
                 "memory-mb",
                 "tile-size",
                 "max-resolution",
@@ -363,15 +371,27 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             }
             if name not in OPTION_METADATA and not local_option:
                 raise UsageError(i18n.t(f"Unknown option --{name}.", f"未知选项 --{name}。"))
-            field = {"input": "inputs", "reference": "references", "region": "regions",
-                     "regions": "regions",
-                     "controlnet-scale": "controlnet_conditioning_scale"}.get(
+            field = {
+                "input": "inputs",
+                "reference": "references",
+                "region": "regions",
+                "regions": "regions",
+                "controlnet-scale": "controlnet_conditioning_scale",
+            }.get(
                 name,
                 name.replace("-", "_") if name != "async" else "async_",
             )
             target = parameters if local_option else controls
-            repeated = name in {"input", "reference", "skill", "target", "region", "regions",
-                                "set-env", "files"}
+            repeated = name in {
+                "input",
+                "reference",
+                "skill",
+                "target",
+                "region",
+                "regions",
+                "set-env",
+                "files",
+            }
             if field in target and not repeated:
                 raise UsageError(
                     i18n.t(f"Option --{name} appears twice.", f"选项 --{name} 重复出现。")
@@ -556,9 +576,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                 "imagen help",
             )
         if target_command is not None and target_command not in COMMANDS:
-            group = sorted(
-                name for name in COMMANDS if name.startswith(f"{target_command} ")
-            )
+            group = sorted(name for name in COMMANDS if name.startswith(f"{target_command} "))
             if group:
                 raise UsageError(
                     i18n.t(
@@ -590,32 +608,40 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
     schema = discover(command)["input_schema"]
     if "timeout" in controls:
         raw_timeout = controls["timeout"]
-        if (command in LOCAL_TIMEOUT_COMMANDS
-                and schema["properties"]["timeout"]["type"] == "number"):
+        if (
+            command in LOCAL_TIMEOUT_COMMANDS
+            and schema["properties"]["timeout"]["type"] == "number"
+        ):
             # Local processing consumes the command argument, not SharedOptions.timeout.
             try:
                 local_timeout = float(raw_timeout)
             except ValueError:
-                raise UsageError(i18n.t(
-                    f"--timeout must be a number, got '{raw_timeout}'.",
-                    f"--timeout 必须是数字，当前为 '{raw_timeout}'。",
-                )) from None
+                raise UsageError(
+                    i18n.t(
+                        f"--timeout must be a number, got '{raw_timeout}'.",
+                        f"--timeout 必须是数字，当前为 '{raw_timeout}'。",
+                    )
+                ) from None
             maximum = OPTION_METADATA["timeout"]["maximum"]
             if not math.isfinite(local_timeout) or local_timeout > maximum:
-                raise UsageError(i18n.t(
-                    f"--timeout must be finite and at most {maximum}.",
-                    f"--timeout 必须是有限数字，且不大于 {maximum}。",
-                ))
+                raise UsageError(
+                    i18n.t(
+                        f"--timeout must be finite and at most {maximum}.",
+                        f"--timeout 必须是有限数字，且不大于 {maximum}。",
+                    )
+                )
             parameters["timeout"] = local_timeout
             del controls["timeout"]
         else:
             try:
                 controls["timeout"] = int(raw_timeout)
             except ValueError:
-                raise UsageError(i18n.t(
-                    f"--timeout must be a whole number, got '{raw_timeout}'.",
-                    f"--timeout 必须是整数，当前为 '{raw_timeout}'。",
-                )) from None
+                raise UsageError(
+                    i18n.t(
+                        f"--timeout must be a whole number, got '{raw_timeout}'.",
+                        f"--timeout 必须是整数，当前为 '{raw_timeout}'。",
+                    )
+                ) from None
     options = SharedOptions(**controls)
     if "timeout" in controls and options.timeout < 1 and command not in LOCAL_TIMEOUT_COMMANDS:
         raise UsageError(
@@ -733,9 +759,13 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
         return command, parameters, options
     if command == "session import-image":
         if len(words) != 2:
-            raise _need(command, words, 2,
-                        "a session id and an image or video path",
-                        "会话标识和图片或视频路径")
+            raise _need(
+                command,
+                words,
+                2,
+                "a session id and an image or video path",
+                "会话标识和图片或视频路径",
+            )
         parameters["session"] = words[0]
         parameters["path"] = words[1]
         validate(parameters, schema)
@@ -764,8 +794,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
         if "pipeline" not in parameters and "op" not in parameters and "preset" not in parameters:
             raise UsageError(
                 i18n.t(
-                    "transform needs --preset, --op or --pipeline; "
-                    "run `imagen ops` to list them.",
+                    "transform needs --preset, --op or --pipeline; run `imagen ops` to list them.",
                     "transform 需要 --preset、--op 或 --pipeline；运行 `imagen ops` 查看列表。",
                 ),
                 "imagen ops",
@@ -790,10 +819,12 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
     if command in {"skills list", "skills install", "skills update", "skills uninstall"}:
         if words:
             if "skill" in parameters:
-                raise UsageError(i18n.t(
-                    "Use positional skill names or --skill, not both.",
-                    "技能名称使用位置参数或 --skill，不能同时使用。",
-                ))
+                raise UsageError(
+                    i18n.t(
+                        "Use positional skill names or --skill, not both.",
+                        "技能名称使用位置参数或 --skill，不能同时使用。",
+                    )
+                )
             parameters["skill"] = words
         if parameters.pop("global", False):
             if parameters.get("scope") == "project":
@@ -910,13 +941,12 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             raise _need(command, words, 1, "one model name", "一个模型名")
         parameters["model"] = words[0]
         words = []
-    if command in {"compare", "sheet"}:
+    if command in {"compare", "sheet", "image batch"}:
         if words:
             raise _no_positional(command, words)
         validate(parameters, discover(command)["input_schema"])
         return command, parameters, options
-    if command in {"superres fetch", "superres install",
-                   "superres doctor", "superres benchmark"}:
+    if command in {"superres fetch", "superres install", "superres doctor", "superres benchmark"}:
         if words:
             raise _no_positional(command, words)
         validate(parameters, discover(command)["input_schema"])
@@ -1056,9 +1086,7 @@ def main(
                 stderr.write(
                     i18n.t("Weights directory: ", "权重目录：") + f"{weights_directory()}\n"
                 )
-                selected = choose(
-                    [label for label, _ in choices], stdin=sys.stdin, stderr=stderr
-                )
+                selected = choose([label for label, _ in choices], stdin=sys.stdin, stderr=stderr)
                 if len(selected) != 1:
                     raise KeyboardInterrupt
                 model = next(name for label, name in choices if label == selected[0])
@@ -1078,12 +1106,15 @@ def main(
                 parsed_invocation = None
         command, args, options = parsed_invocation or _parse(argv)
         if command == "skills":
-            raise UsageError(i18n.t(
-                "Skills setup needs an interactive terminal. Use imagen skills list, install, "
-                "update or uninstall with explicit options for scripts.",
-                "技能向导需要交互式终端。脚本请使用 imagen skills list、install、update 或 "
-                "uninstall 并显式指定选项。",
-            ), "imagen help skills")
+            raise UsageError(
+                i18n.t(
+                    "Skills setup needs an interactive terminal. Use imagen skills list, install, "
+                    "update or uninstall with explicit options for scripts.",
+                    "技能向导需要交互式终端。脚本请使用 imagen skills list、install、update 或 "
+                    "uninstall 并显式指定选项。",
+                ),
+                "imagen help skills",
+            )
         if renderer.mode == "jsonl":
             renderer.start(command)
         data: dict[str, Any]
@@ -1092,28 +1123,44 @@ def main(
         else:
             from imagen_cli.cli.progress import TerminalProgress
 
-            with TerminalProgress(renderer) as progress, Container(
-                workspace=options.workspace, options=options, progress=progress,
-            ) as container:
+            with (
+                TerminalProgress(renderer) as progress,
+                Container(
+                    workspace=options.workspace,
+                    options=options,
+                    progress=progress,
+                ) as container,
+            ):
                 status, data = container.execute(command, args)
-                if (command in LOCAL_TIMEOUT_COMMANDS
-                        and status == "approval_required"
-                        and data.get("budget") and isinstance(args, dict)):
+                if (
+                    command in LOCAL_TIMEOUT_COMMANDS
+                    and status == "approval_required"
+                    and data.get("budget")
+                    and isinstance(args, dict)
+                ):
                     digest = data["budget"]["digest"]
                     if _interactive(renderer, stdout, argv):
-                        stderr.write(str(data["error"]["detail"]) + i18n.t(
-                            " Continue? [y/N] ", " 继续？[y/N] ",
-                        ))
+                        stderr.write(
+                            str(data["error"]["detail"])
+                            + i18n.t(
+                                " Continue? [y/N] ",
+                                " 继续？[y/N] ",
+                            )
+                        )
                         stderr.flush()
                         if sys.stdin.readline().strip().lower() == "y":
                             status, data = container.execute(
-                                command, {**args, "budget_approval": digest},
+                                command,
+                                {**args, "budget_approval": digest},
                             )
                     if status == "approval_required":
-                        data["error"]["detail"] += i18n.t(
-                            " To confirm this exact request, rerun with ",
-                            " 确认本次请求后，使用相同参数重跑并加上 ",
-                        ) + f"--budget-approval {digest}"
+                        data["error"]["detail"] += (
+                            i18n.t(
+                                " To confirm this exact request, rerun with ",
+                                " 确认本次请求后，使用相同参数重跑并加上 ",
+                            )
+                            + f"--budget-approval {digest}"
+                        )
         value = result(status, data)
     except UsageError as error:
         error.next_command = error.next_command or _command_hint(argv)

@@ -2,7 +2,8 @@
 
 from typing import Any
 
-from imagen_cli.application.video_export import INTEGER_FIELDS, LIMITS, MUXERS
+from imagen_cli.application.superres import PROVIDERS
+from imagen_cli.application.video_export import INTEGER_FIELDS, LIMITS, MUXERS, SR_MODELS, SR_TILE
 from imagen_cli.i18n import t
 
 
@@ -53,7 +54,10 @@ def input_schema() -> dict[str, Any]:
         "max_edge": t("Limit longest edge (px).", "限制最长边（像素）。"),
         "percent": t("Scale by percentage.", "按百分比缩放。"),
         "crf": t("Lower means higher quality; not for GIF.", "越低画质越高，GIF 不适用。"),
-        "fps": t("Output frames per second.", "输出帧率。"),
+        "fps": t(
+            "Output frames per second. Drops or repeats frames unless --interpolate is set.",
+            "输出帧率。默认丢帧或重复帧，配合 --interpolate 可运动补帧。",
+        ),
         "start": t("Start offset in seconds.", "起始位置（秒）。"),
         "duration": t("Clip length in seconds.", "截取时长（秒）。"),
     }
@@ -71,7 +75,60 @@ def input_schema() -> dict[str, Any]:
             "description": t("Defaults to output extension.", "默认按输出扩展名推断。"),
         },
         "mute": {"type": "boolean", "description": t("Remove audio.", "移除音频。")},
+        "superres": {
+            "type": "string",
+            "enum": list(SR_MODELS),
+            "description": t(
+                "Installed SR model before resize. Constant fps (source average by default).",
+                "缩放前逐帧超分，使用已安装模型，按固定帧率输出（默认源平均帧率）。",
+            ),
+        },
+        "accept": {
+            "type": "boolean",
+            "description": t("Accept the model license for this run.", "本次接受模型许可。"),
+        },
+        "backend": {
+            "type": "string",
+            "enum": list(PROVIDERS),
+            "description": t("SR backend (default: automatic).", "超分后端（默认自动）。"),
+        },
+        "tile": {
+            "type": "integer",
+            "minimum": SR_TILE[0],
+            "maximum": SR_TILE[1],
+            "description": t(
+                "SR tile (default 256; fixed models override).",
+                "超分分块，默认 256，固定尺寸模型优先。",
+            ),
+        },
         "enlarge": {"type": "boolean", "description": t("Allow upscaling.", "允许放大。")},
+        "temporal_sr": {
+            "type": "boolean",
+            "description": t(
+                "Blend stable detail across upscaled frames.", "跨帧融合超分后静止区域的细节。"
+            ),
+        },
+        "temporal_denoise": {
+            "type": "boolean",
+            "description": t(
+                "Reduce noise with adaptive temporal averaging (atadenoise, 9 frames).",
+                "时域降噪，使用 9 帧自适应平均（atadenoise）。",
+            ),
+        },
+        "deflicker": {
+            "type": "boolean",
+            "description": t(
+                "Smooth luminance flicker between adjacent frames (deflicker).",
+                "去闪烁，按相邻两帧平均亮度平滑明暗变化（deflicker）。",
+            ),
+        },
+        "interpolate": {
+            "type": "boolean",
+            "description": t(
+                "Motion interpolation (minterpolate); requires --fps and input of at least 16x16.",
+                "运动补帧（minterpolate），需指定 --fps，输入至少 16×16。",
+            ),
+        },
     }
     for name, (low, high) in LIMITS.items():
         properties[name] = {
@@ -85,6 +142,21 @@ def input_schema() -> dict[str, Any]:
         "properties": properties,
         "oneOf": [{"required": ["file"]}, {"required": ["artifact"]}],
         "anyOf": destinations(),
+        "if": {"required": ["interpolate"], "properties": {"interpolate": {"const": True}}},
+        "then": {"required": ["fps"]},
+        "allOf": [
+            {
+                "if": {"required": ["superres"]},
+                "then": {"required": ["accept"], "properties": {"accept": {"const": True}}},
+                "else": {
+                    "not": {
+                        "anyOf": [
+                            {"required": [k]} for k in ("accept", "backend", "tile", "temporal_sr")
+                        ]
+                    }
+                },
+            }
+        ],
         "additionalProperties": False,
     }
 

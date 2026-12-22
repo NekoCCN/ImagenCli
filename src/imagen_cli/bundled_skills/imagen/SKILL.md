@@ -1,6 +1,6 @@
 ---
 name: imagen
-version: 1.5.4
+version: 1.5.6
 description: Use when configuring image endpoints or models, generating or editing images, managing image tasks, or maintaining the bundled Imagen skills with the Imagen CLI.
 ---
 
@@ -18,6 +18,9 @@ Imagen keeps the workspace locally. Execution sends the prompt and required imag
 | Install, update, or remove agent skills | [Manage installed copies](#manage-installed-copies). No image profile needed. |
 
 ## Check the workspace and profile
+
+For local `image batch`, model pipelines, temporal video filters, manual SynthID reports or `remote inspect`, follow `imagen-assets`. These are separate from generating a new image.
+For diffusion edits of an existing file use `transform` with the `generative` step in `imagen-assets`. Confirm model license and input scope before execution. Do not silently route local edits to an API.
 
 ```bash
 imagen help --agent

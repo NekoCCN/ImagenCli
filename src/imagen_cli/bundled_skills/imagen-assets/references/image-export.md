@@ -45,6 +45,7 @@ Use `video export` for one file or video artifact up to 1 GiB. The same source a
 imagen schema video export --agent
 imagen video export --file clip.mp4 --to preview.gif --start 0.25 --duration 1 --max-edge 480 --fps 10 --agent
 imagen video export --file clip.mp4 --to small.webm --percent 50 --crf 32 --mute --agent
+imagen video export --file clip.mp4 --to smooth.mp4 --temporal-denoise --deflicker --interpolate --fps 30 --agent
 imagen video export --file clip.mp4 --store --session SESSION_ID --format mp4 --agent
 imagen video export --artifact ARTIFACT_ID --to sample.gif --agent
 ```

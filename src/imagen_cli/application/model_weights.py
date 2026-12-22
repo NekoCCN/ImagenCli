@@ -59,8 +59,9 @@ def record_digest(name: str, suffix: str, digest: str) -> None:
     temporary.replace(path)
 
 
-def weight_state(path: Path, expected: str | None, verify: bool,
-                 *, max_bytes: int | None = None) -> str:
+def weight_state(
+    path: Path, expected: str | None, verify: bool, *, max_bytes: int | None = None
+) -> str:
     limit = MAX_WEIGHT_BYTES if max_bytes is None else max_bytes
     if not path.exists():
         return "missing"
@@ -84,9 +85,10 @@ def download(url: str, target: Path) -> None:
         "GET", url, timeout=120.0, follow_redirects=True, trust_env=False
     ) as response:
         response.raise_for_status()
-        if response.headers.get("content-length") and int(
-            response.headers["content-length"]
-        ) > MAX_WEIGHT_BYTES:
+        if (
+            response.headers.get("content-length")
+            and int(response.headers["content-length"]) > MAX_WEIGHT_BYTES
+        ):
             raise ValueError("weights exceed the size limit")
         with temporary.open("wb") as output:
             for chunk in response.iter_bytes():
@@ -126,9 +128,7 @@ def ensure_weight(
             f"(no maintained {label} release is claimed)"
         )
     if not accept:
-        raise ValueError(
-            "weights are missing; rerun with accept=true after reviewing " + str(url)
-        )
+        raise ValueError("weights are missing; rerun with accept=true after reviewing " + str(url))
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".imagen-download-") as scratch:
         staged = Path(scratch) / path.name
@@ -146,11 +146,11 @@ def ensure_weight(
 
 def entry_row(name: str, entry: dict[str, Any], *, verify: bool) -> dict[str, Any]:
     """One catalog row shared by every family's ``models`` listing and TUI panel."""
-    path = weight_path(name)
+    path = weight_path(name, entry.get("suffix", ".onnx"))
     expected = entry.get("sha256") or recorded_digest(name)
     state = weight_state(path, expected, verify)
     if verify and state == "unverified" and path.is_file():
-        record_digest(name, ".onnx", hashlib.sha256(path.read_bytes()).hexdigest())
+        record_digest(name, path.suffix, hashlib.sha256(path.read_bytes()).hexdigest())
     return {
         "model": name,
         "task": entry.get("task"),

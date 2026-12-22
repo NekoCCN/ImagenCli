@@ -78,7 +78,12 @@ def test_model_page_lists_real_models_without_transform_chrome(tmp_path, monkeyp
 
                 assert not screen.query("#transform-categories")
                 assert not screen.query("#transform-presets")
-                assert screen.query_one("#processing-models", DataTable).row_count == 8
+                table = screen.query_one("#processing-models", DataTable)
+                assert table.row_count == len(superres.MANIFEST) == 15
+                assert {"mambair-denoise-25", "mambair-jpeg-30"} <= set(superres.MANIFEST)
+                assert {table.get_row_at(i)[0] for i in range(table.row_count)} == set(
+                    superres.MANIFEST
+                )
                 assert screen.query_one("#model-backend", Select)
                 assert screen.query_one("#model-timeout", Input).value == "900"
                 assert screen.query_one("#model-mode", Select)

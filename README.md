@@ -182,7 +182,7 @@ The workbench has Import and Save as buttons. More (or `F10`) opens the remainin
 | Browse sessions and images | session list, preview, `[` / `]` | `session list`, `session show`, `asset show` |
 | Generate / edit | `g` / `m` | `generate`, `edit` |
 | Approve / execute / retry a plan | plan page: `a`, `enter`, `r` | `plan approve`, `plan execute`, `plan retry` |
-| Ordinary image processing | `t` → choose input (Local / Library) → choose output location → studio; `p` edits parameters | `ops`, `transform`, `compare`, `sheet` |
+| Postprocessing | `t` selects locations, `L` edits the pipeline, `M` adds models, `P` edits parameters | `ops`, `transform`, `image batch`, `compare`, `sheet` |
 | Model restoration / upscaling | `u` → choose input (Local / Library) → choose output location → model studio; `s` manages runtimes and weights | `superres run`, `superres models`, `superres install`, `superres fetch`, `superres benchmark`, `superres doctor` |
 | Local matting / cutouts | transform page preset; `s` lists the model | `matting run`, `matting models`, `matting install`, `matting fetch`, `matting doctor`, `transform --preset '抠图贴纸 (Cutout Sticker)'` |
 | Watermark inspect / remove | command palette; no dedicated page | `watermark identify`, `watermark metadata`, `watermark visible`, `watermark erase`, `watermark invisible`, `watermark all`, `watermark classify`, `watermark resample`, `watermark batch`, `watermark video ...`, `watermark status` |
@@ -568,7 +568,39 @@ For local `transform`, `superres run` and `matting run`, `--to PATH` writes a ne
 
 `Metadata Cleanup` (`--preset 'Metadata Cleanup'` or `--op strip_metadata`) applies EXIF orientation, re-encodes, and drops EXIF, XMP, IPTC, C2PA and PNG text chunks; the ICC color profile is kept. PNG-to-PNG output keeps the exact pixels. It does not remove pixel-level watermarks such as SynthID. The result is a new file or artifact and the source stays untouched.
 
-Press `t` for ordinary processing or `u` for model restoration and upscaling. Choose an input from **Local** (disk) or **Library** (current session only), then choose where to save the result. The studio opens after both choices. **Local** is the default. Saving only to **Library** stores the result in the current session without writing a file beside the source.
+Press `t` to combine filters, upscaling and matting, or `u` for the model shortcut. Choose input and output separately. **Local** is the default; **Library** uses the current session only. `F4` opens path or preset helpers. Compose up to 20 steps with `A`, `Ctrl+↑↓` and `Del`. Model previews are illustrative. Review each model before execution.
+
+```bash
+imagen image batch --directory input --to processed --preset Film --recursive
+imagen transform --file photo.png --op 'rl_deblur:sigma=1.2,iterations=6' --to sharp.png
+imagen video export --file clip.mp4 --to smooth.mp4 --interpolate --fps 30 --temporal-denoise --deflicker
+imagen watermark synthid --file photo.png
+imagen remote inspect worker
+```
+
+Use `derain` for short bright streaks and `desnow` for small flakes. For old photos try `scratch_repair`, `defade`, then `colorize` for split toning. `dereflect` reduces localized white glare. `inpaint` interpolates a rectangle and `portrait_retouch` smooths an ellipse. Their centers `x,y` and dimensions are fractions of the image.
+
+`object_segment` selects connected colors near `seed_x,seed_y`. `stereo_depth` takes rectified side-by-side views and maps distances using `focal_px`, `baseline_mm` and `max_depth_mm`. Black marks unreliable matches.
+
+**InstructIR**: install `ai-torch`. Put `im_instructir-7d.pt` and `lm_instructir-7d.pt` from [InstructIR](https://huggingface.co/marcosv/InstructIR/tree/faa7dcfaa04721d7e0e52d4dbef2abb5f5b5d07a) and `model.safetensors` from [BGE Micro v2](https://huggingface.co/TaylorAI/bge-micro-v2/tree/3edf6d7de0faa426b09780416fe61009f26ae589) in the same folder. After reviewing both MIT licenses, use `imagen transform --file photo.png --op 'instructir:model_dir=/models/ir,task=derain,accept=true' --to clean.png`. Tasks: `denoise`, `derain`, `dehaze`, `deblur`, `lowlight`.
+
+**Generative repair**: open `t`, choose Generative repair with `M`, edit with `P`, and browse paths with `F4`. Install torch, diffusers, transformers and safetensors in the runtime and prepare a trusted [SD 1.5 Inpainting](https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-inpainting) Diffusers directory including its safety checker and configs. After reviewing and accepting the model license, set `accept` to `true`, save this as `repair.json`, then run `imagen transform --file photo.png --to repaired.png --pipeline repair.json`.
+
+```json
+[{"op":"generative","params":{"mode":"inpaint","model_dir":"/models/sd15-inpaint","mask":"mask.png","prompt":"continuous blue sky","strength":0.85,"steps":25,"seed":42,"feather":3,"accept":false}}]
+```
+
+`inpaint` and `remove` need a matching 8-bit grayscale mask. White edits, black protects, feathering stays inside. `restore` accepts an optional face mask. Omit `mask` for `redraw`, `upscale` (2×), and `outpaint` (provide at least one positive margin in pixels: `left`, `right`, `top`, `bottom`). Inference uses at most 768 pixels on the long edge. Generated features may differ from the original. Use PNG and avoid subsequent global filters to preserve protected pixels.
+
+`instance_labels` numbers disconnected regions matching the seed color, up to 255 instances with zero for background. Save as PNG. `hdr_pair` merges aligned short and long exposures side by side, separated by `stops` EV, and tone maps the result to a half-width SDR image.
+
+For frame-by-frame video upscaling before resizing, install the model and review its license, then run `imagen video export --file clip.mp4 --to large.mp4 --superres realesrgan-x4plus-anime --backend cpu --temporal-sr --accept`. `--temporal-sr` blends static detail across frames. Output uses a constant frame rate (source average by default) and keeps the first audio track.
+
+Use separate batch input and output folders. Keep `.imagen-batch` receipts and repeat the same command to reuse verified results by input content and effective parameters. Install model weights separately. Anime upscaling options include `apisr-rrdb-x2` and `apisr-grl-x4`; high-resolution matting uses `birefnet-hr-matting`.
+
+SynthID reports start unchecked and never upload automatically. With permission, check in [Gemini](https://support.google.com/gemini/answer/16722517) and record the result with `--observation detected`, `not_detected` or `inconclusive`. Metadata removal does not establish watermark removal.
+
+Reuse registered endpoints. `remote inspect` lists unresolved jobs in this workspace offline. `remote status` refreshes capabilities. `remote remove` only forgets the registration; it does not stop billing. Stop only authorized resources and confirm shutdown at the provider.
 
 In the ordinary studio, press `p` to edit parameters and `enter` to apply them. In the model studio, filter models by ACG or restoration, preview the original, check output dimensions, and adjust the backend, tile size, overlap and timeout. Stored artifacts support foreground and background runs. External files run synchronously with the same license and budget confirmations. Press `s` to manage local weights and runtimes. Downloading weights and confirming each run are separate steps.
 
@@ -598,6 +630,13 @@ If processing exceeds the default pixel or working-buffer budget, Imagen reports
 
 ## Optional upscaling
 
+For small images, [MambaIR v1](https://huggingface.co/cguoh/MambaIR) runs at the original size on a local or worker CPU. Remote workers must report readiness for the selected model. Install the `ai-torch` extra and review the Apache-2.0 weights before fetching them. Choose `mambair-denoise-25` for Gaussian color noise or `mambair-jpeg-30` for JPEG luminance artifacts. The CPU scan is slow on large images.
+
+```bash
+imagen superres run --model mambair-denoise-25 --backend cpu --file noise.png --to clean.png
+imagen superres run --model mambair-jpeg-30 --backend cpu --file low.jpg --to repaired.png
+```
+
 <details>
 <summary>Separate model-processing and local-model pages</summary>
 
@@ -608,6 +647,8 @@ After pressing `u` and choosing the input and output location, you'll see the mo
 <p align="center"><img src="assets/screenshots-0.1.10/imagen-tui-model-manager.png" alt="Local model manager showing weights not downloaded" width="960"></p>
 
 `s` opens local model management. No weights were downloaded and no model was run for these captures. Some license labels are truncated in the table; use `imagen superres models` and the source license notes for full details.
+
+**Redistributing weights:** Imagen CLI ships without model weights. Before sharing original weights or converted ONNX files, check the terms from both the original author and the converter. Include any required attribution, copyright notices and license text. For example, the [SPANV2 challenge repository](https://github.com/Amazingren/NTIRE2026_ESR) lists MIT but gives no separate redistribution terms for the weights. Confirm permission with the rights holder before sharing them.
 
 </details>
 
@@ -1020,7 +1061,7 @@ imagen tui
 
 ## What's new
 
-The current release is [v0.1.40](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.40).
+The current release is [v0.1.41](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.41).
 
 - **Image export** converts individual images or whole folders. Use `--percent 50` to halve dimensions or `--max-percent 50` to cap the file size at half the original.
 - **Animation and video**: map alpha, extract frames, convert GIF, APNG and animated WebP, or trim video in **More → Export video / GIF**.

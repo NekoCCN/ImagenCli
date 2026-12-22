@@ -45,9 +45,11 @@ from imagen_cli.storage.repositories import Repositories
 from . import preview
 from .forms import ChoiceForm, CreationForm, ModelUseForm, ProviderForm, SheetForm
 from .gpu_form import GPUForm
+from .guidance import browse_generative, guide_label
 from .image_export import ImageExportForm, VideoExportForm, export_lines, export_title
 from .modal import Modal
 from .model_process import ModelProcessScreen
+from .pipeline import EXTENSIONS, MODEL_OPS, check_generative, generative_mode, preview_size
 
 
 @dataclass
@@ -336,7 +338,7 @@ def _label(name: str) -> str:
 _KEYBAR_KEYS: list[tuple[str, tuple[str, str]]] = [
     ("g", ("Generate", "生成")),
     ("m", ("Edit", "编辑")),
-    ("t", ("Transform", "变换")),
+    ("t", ("Process", "后处理")),
     ("o", ("Open", "打开")),
     ("d", ("Delete", "删图")),
     ("x", ("Delete session", "删除会话")),
@@ -411,13 +413,14 @@ class ConfirmScreen(Modal[bool]):
         Binding("escape", "cancel", t("Cancel", "取消")),
     ]
 
-    def __init__(self, prompt: str) -> None:
+    def __init__(self, prompt: str, *, markup: bool = True) -> None:
         super().__init__()
         self.prompt = prompt
+        self.markup = markup
 
     def compose(self) -> ComposeResult:
         yield Vertical(
-            Static(self.prompt, classes="panel-title"),
+            Static(self.prompt, classes="panel-title", markup=self.markup),
             Horizontal(
                 Button(t("No", "否"), id="confirm-no"),
                 Button(t("Yes", "是"), id="confirm-yes", variant="error"),
@@ -685,6 +688,8 @@ class FilePickerScreen(Modal[Path | None]):
             else t("Save image as", "图片另存为")
         )
         self.directory = Path(start).expanduser()
+        self.listing: list[Path] = []
+        self.search = Input(placeholder=t("Filter by name", "按名称筛选"), id="picker-search")
         self.items: list[Path] = []
         self.table: DataTable[Any] = DataTable(id="picker-list")
         self.table.add_column(t("name", "名称"), key="name")
@@ -694,7 +699,7 @@ class FilePickerScreen(Modal[Path | None]):
             if mode == "save"
             else None
         )
-        self.status = Static("", id="picker-status")
+        self.status = Static("", id="picker-status", markup=False)
 
     def compose(self) -> ComposeResult:
         rows = [
@@ -715,6 +720,9 @@ class FilePickerScreen(Modal[Path | None]):
         yield Vertical(
             Static(self.heading, classes="panel-title"),
             *rows,
+            Horizontal(
+                Static(t("filter", "筛选"), classes="field-label"), self.search, classes="field"
+            ),
             self.table,
             self.status,
             Static(
@@ -722,7 +730,7 @@ class FilePickerScreen(Modal[Path | None]):
                     "enter open · backspace up · esc cancel",
                     "enter 打开 · backspace 上一级 · esc 取消",
                 )
-                if self.mode == "open"
+                if self.mode != "save"
                 else t(
                     "enter save · backspace up · esc cancel",
                     "enter 保存 · backspace 上一级 · esc 取消",
@@ -730,9 +738,15 @@ class FilePickerScreen(Modal[Path | None]):
                 classes="panel-hint",
             ),
             Horizontal(
+                Button(t("Home", "主目录"), id="picker-home"),
+                Button(t("Cwd", "工作目录"), id="picker-cwd"),
                 Button(t("Up", "上一级"), id="picker-up"),
                 Button(
-                    t("Open", "打开") if self.mode == "open" else t("Save", "保存"),
+                    {
+                        "open": t("Open", "打开"),
+                        "save": t("Save", "保存"),
+                        "directory": t("Use folder", "选当前目录"),
+                    }[self.mode],
                     id="picker-confirm",
                     variant="primary",
                 ),
@@ -763,23 +777,39 @@ class FilePickerScreen(Modal[Path | None]):
                 (
                     child
                     for child in children
-                    if child.is_file() and child.suffix.casefold() in self.suffixes
+                    if self.mode != "directory"
+                    and child.suffix.casefold() in self.suffixes
+                    and child.is_file()
                 ),
                 key=lambda child: child.name.casefold(),
             )
-        except OSError as error:
+        except (OSError, RuntimeError, ValueError) as error:
             self.status.update(t(f"Cannot open {path}: {error}", f"无法打开 {path}：{error}"))
             return
         self.directory = resolved
         self.path_input.value = str(resolved)
-        self.items = [*folders, *images]
+        self.listing = [*folders, *images]
+        self.search.value = ""
+        self._filter()
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input is self.search:
+            self._filter()
+
+    def _filter(self) -> None:
+        query = self.search.value.casefold()
+        self.items = [p for p in self.listing if query in p.name.casefold()]
         self.table.clear()
+        folders = 0
         for item in self.items:
-            self.table.add_row(item.name + ("/" if item.is_dir() else ""), key=str(item))
+            folder = self._is_dir(item)
+            folders += int(folder)
+            self.table.add_row(Text(item.name + ("/" if folder else "")), key=str(item))
+        files = len(self.items) - folders
         self.status.update(
             t(
-                f"{len(images)} files · {len(folders)} folders",
-                f"{len(images)} 个文件 · {len(folders)} 个目录",
+                f"{files} files · {folders} folders",
+                f"{files} 个文件 · {folders} 个目录",
             )
         )
         if self.table.row_count:
@@ -798,11 +828,14 @@ class FilePickerScreen(Modal[Path | None]):
         return self.items[self.table.cursor_row]
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
-        path = Path(str(event.row_key.value))
+        self._activate(Path(str(event.row_key.value)))
+
+    def _activate(self, path: Path) -> None:
         if self._is_dir(path):
             self._load(path)
         elif self.name_input is not None:
             self.name_input.value = path.name
+            self.name_input.focus()
         else:
             self.dismiss(path)
 
@@ -810,6 +843,10 @@ class FilePickerScreen(Modal[Path | None]):
         event.stop()
         if event.input.id == "picker-path":
             self._load(Path(event.value))
+        elif event.input is self.search:
+            selected = self._selected()
+            if selected is not None:
+                self._activate(selected)
         else:
             self.action_confirm()
 
@@ -817,6 +854,10 @@ class FilePickerScreen(Modal[Path | None]):
         event.stop()
         if event.button.id == "picker-up":
             self.action_parent()
+        elif event.button.id == "picker-home":
+            self._load(Path.home())
+        elif event.button.id == "picker-cwd":
+            self._load(Path.cwd())
         elif event.button.id == "picker-confirm":
             self.action_confirm()
         elif event.button.id == "picker-cancel":
@@ -830,6 +871,12 @@ class FilePickerScreen(Modal[Path | None]):
             self._load(Path(parent))
 
     def action_confirm(self) -> None:
+        if self.path_input.value != str(self.directory):
+            self._load(Path(self.path_input.value))
+            return
+        if self.mode == "directory":
+            self.dismiss(self.directory)
+            return
         if self.name_input is not None:
             name = self.name_input.value.strip()
             if not name:
@@ -840,10 +887,7 @@ class FilePickerScreen(Modal[Path | None]):
         selected = self._selected()
         if selected is None:
             return
-        if self._is_dir(selected):
-            self._load(selected)
-        else:
-            self.dismiss(selected)
+        self._activate(selected)
 
     def action_cancel(self) -> None:
         self.dismiss(None)
@@ -997,6 +1041,7 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
     """Adjust parameters for the current transform pipeline."""
 
     BINDINGS = [
+        Binding("f4", "guide", t("Browse", "浏览")),
         Binding("ctrl+enter", "confirm", t("Confirm", "确认"), priority=True),
         Binding("m", "toggle_mode", t("Switch mode", "切换模式")),
         Binding("escape", "cancel", "取消"),
@@ -1025,12 +1070,20 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
             if catalog_item is not None:
                 catalog_item = localized_operator(catalog_item)
             catalog_params = {p.name: p for p in catalog_item.parameters} if catalog_item else {}
+            if op in {"superres", "matte"}:
+                catalog_params["backend"] = Parameter(
+                    "backend",
+                    t("Backend", "推理后端"),
+                    "choice",
+                    "auto",
+                    choices=["auto", *superres.PROVIDERS],
+                )
 
-            all_param_names = list(params.keys())
-            if catalog_item:
-                for p in catalog_item.parameters:
-                    if p.name not in params:
-                        all_param_names.append(p.name)
+            if op in {"generative", "instructir"}:
+                params.pop("accept", None)
+            all_param_names = list(
+                catalog_params if op == "generative" else params | catalog_params
+            )
 
             for k in all_param_names:
                 p_meta = catalog_params.get(k)
@@ -1043,10 +1096,16 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
                 if p_meta:
                     prefix = t("[advanced] ", "[高级] ") if is_adv else ""
                     label = f"{prefix}{p_meta.label} ({k})"
+                    if op == "generative":
+                        label = p_meta.label
                     placeholder = t(
                         f"default {p_meta.default} · {p_meta.description}",
                         f"默认 {p_meta.default} · {p_meta.description}",
                     )
+                    if op == "generative" and p_meta.default == "":
+                        placeholder = p_meta.description
+                        if k == "model_dir":
+                            placeholder = "SD 1.5 Inpainting · Diffusers safetensors"
                     expected_type = p_meta.param_type
                     if expected_type == "choice" and type(p_meta.default) is int:
                         expected_type = "int"
@@ -1066,13 +1125,15 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
                     # Keep invalid existing values visible so confirmation can report them.
                     if not any(type(v) is type(o) and v == o for o in options):
                         options.append(v)
+                    choices = [(str(option), option) for option in options]
+                    if op == "generative" and k == "mode":
+                        choices = [(generative_mode(option), option) for option in options]
                     widget: Input | Select[Any] = Select(
-                        [(str(option), option) for option in options],
+                        choices,
                         value=v,
                         allow_blank=False,
                         id=field_id,
                     )
-                    widget.value = v
                 else:
                     widget = Input(
                         value=str(v) if v is not None else "",
@@ -1080,7 +1141,8 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
                         id=field_id,
                     )
                 self.inputs.append(widget)
-                self.initial_values.append(widget.value)
+                # Select sets its reactive value on mount, once its label exists.
+                self.initial_values.append(v if options else widget.value)
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="panel", id="param-form"):
@@ -1089,12 +1151,18 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
                 classes="panel-title",
             )
             yield Static("", id="param-mode-indicator")
-            for (field_id, label, _, _, _, _, _), inp in zip(
+            for (field_id, label, _, _, step_idx, key, _), inp in zip(
                 self.fields_info, self.inputs, strict=True
             ):
                 with Horizontal(classes="field", id=f"c_{field_id}"):
                     yield Static(label, classes="field-label")
                     yield inp
+                    if self.pipeline[step_idx]["op"] in {"generative", "instructir"}:
+                        guide = guide_label("generative", key)
+                        if guide:
+                            yield Button(
+                                f"{guide} F4", id=f"guide-{field_id}", name=key, classes="guide"
+                            )
             yield Static("", id="param-error", markup=False)
             yield Horizontal(
                 Button(t("Save", "保存"), id="param-save", variant="primary"),
@@ -1121,8 +1189,25 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
             self.action_toggle_mode()
         elif event.button.id == "param-cancel":
             self.action_cancel()
+        elif event.button.has_class("guide"):
+            self._browse(event.button)
 
-    def _update_mode_view(self) -> None:
+    def action_guide(self) -> None:
+        widget = self.focused
+        if isinstance(widget, Input) and self.query(f"#guide-{widget.id}"):
+            self._browse(self.query_one(f"#guide-{widget.id}", Button))
+        elif isinstance(widget, Button) and widget.has_class("guide"):
+            self._browse(widget)
+
+    def _browse(self, button: Button) -> None:
+        field = self.query_one("#" + str(button.id).removeprefix("guide-"), Input)
+        browse_generative(field, str(button.name))
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        if str(event.select.id).endswith("_mode"):
+            self._update_mode_view(refocus=False)
+
+    def _update_mode_view(self, *, refocus: bool = True) -> None:
         if self.mode == "basic":
             indicator_text = t(
                 "Mode: [bold #e98cab]● Basic parameters[/]   [dim]○ All advanced parameters[/]"
@@ -1138,16 +1223,28 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
         self.query_one("#param-mode-indicator", Static).update(indicator_text)
 
         first_visible: Input | Select[Any] | None = None
-        for (field_id, _, _, _, _, _, is_adv), inp in zip(
+        for (field_id, _, _, _, step_idx, key, is_adv), inp in zip(
             self.fields_info, self.inputs, strict=True
         ):
             container = self.query_one(f"#c_{field_id}", Horizontal)
             is_visible = not is_adv if self.mode == "basic" else True
+            if self.pipeline[step_idx]["op"] == "generative":
+                mode = self.query_one(f"#f_{step_idx}_mode", Select).value
+                if key == "mask":
+                    is_visible = mode in {"inpaint", "remove", "restore"}
+                    if isinstance(inp, Input):
+                        inp.placeholder = (
+                            t("Optional face mask", "可选人脸蒙版")
+                            if mode == "restore"
+                            else t("L mask · white = edit", "灰度蒙版 · 编辑白色区域")
+                        )
+                elif key in EXTENSIONS:
+                    is_visible = mode == "outpaint"
             container.display = is_visible
             if is_visible and first_visible is None:
                 first_visible = inp
 
-        if first_visible:
+        if refocus and first_visible:
             first_visible.focus()
 
     def action_toggle_mode(self) -> None:
@@ -1159,14 +1256,30 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
         for (field_id, label, _, type_str, step_idx, k, _), inp, initial in zip(
             self.fields_info, self.inputs, self.initial_values, strict=True
         ):
+            step = new_pipeline[step_idx]
+            if step["op"] == "generative" and (k == "mask" or k in EXTENSIONS):
+                if not self.query_one(f"#c_{field_id}").display:
+                    step.get("params", {}).pop(k, None)
+                    continue
             try:
                 if isinstance(inp, Select):
                     val: Any = inp.value
+                    if val is Select.NULL and not inp.is_mounted:
+                        continue
                     if type_str in ("bool", "boolean") and type(val) is not bool:
                         raise ValueError(t("choose true or false", "请选择 true 或 false"))
                 else:
                     raw = inp.value
-                    if type_str in ("int", "integer"):
+                    if new_pipeline[step_idx]["op"] == "color_balance":
+                        val = [
+                            float(part)
+                            for part in raw.strip().removeprefix("[").removesuffix("]").split(",")
+                        ]
+                        if len(val) != 3 or not all(-1 <= channel <= 1 for channel in val):
+                            raise ValueError(
+                                t("Enter R,G,B between -1 and 1", "请输入 -1 到 1 的 R,G,B")
+                            )
+                    elif type_str in ("int", "integer"):
                         val = int(raw)
                     elif type_str in ("float", "number"):
                         val = float(raw)
@@ -1195,9 +1308,14 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
                     ):
                         raise ValueError(f"<= {meta.max_value}")
                 if inp.value != initial:
-                    new_pipeline[step_idx].setdefault("params", {})[k] = val
+                    params = new_pipeline[step_idx].setdefault("params", {})
+                    if k == "backend" and val == "auto":
+                        params.pop(k, None)
+                    else:
+                        params[k] = val
             except (ValueError, TypeError) as exc:
                 raise ValueError(f"{label}: {exc}") from exc
+        check_generative(new_pipeline)
         return new_pipeline
 
     def action_confirm(self) -> None:
@@ -1218,12 +1336,15 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
 
 class TransformScreen(Modal[bool]):
     AUTO_FOCUS = ""
+    CUSTOM = "__pipeline__"
     BINDINGS = [
+        Binding("l,L", "pipeline", t("Pipeline", "流水线")),
+        Binding("m,M", "models", t("Models", "模型")),
         Binding("up", "cursor_up", t("Previous", "上一个"), show=False),
         Binding("down", "cursor_down", t("Next", "下一个"), show=False),
         Binding("c", "toggle_category", t("Switch category", "切换分类")),
         Binding("tab", "toggle_category", t("Switch category", "切换分类"), show=False),
-        Binding("p", "edit_params", t("Adjust parameters", "参数调节")),
+        Binding("p,P", "edit_params", t("Adjust parameters", "参数调节")),
         Binding("enter", "apply", t("Apply", "应用")),
         Binding("escape", "cancel", "取消"),
     ]
@@ -1251,6 +1372,7 @@ class TransformScreen(Modal[bool]):
         self.categories = (
             [
                 "All",
+                "Featured",
                 "Combined recipes",
                 "Smoothing and artifacts",
                 "Lines and color areas",
@@ -1262,6 +1384,7 @@ class TransformScreen(Modal[bool]):
             if not is_chinese()
             else [
                 "全部",
+                "精选预设",
                 "综合配方",
                 "平滑与缺陷",
                 "线条与色块",
@@ -1271,9 +1394,6 @@ class TransformScreen(Modal[bool]):
                 "实用工具",
             ]
         )
-        self.all_names = list(self.entries)
-        self.filtered_names = list(self.all_names)
-        self.names = self.filtered_names
         self.current_category_idx = 0
         self.pipelines: dict[str, list[dict[str, Any]]] = {
             k: [dict(step, params=dict(step.get("params", {}))) for step in v]
@@ -1283,7 +1403,7 @@ class TransformScreen(Modal[bool]):
             key: entry
             for key, entry in self.entries.items()
             if key in self.pipelines
-            and not any(step["op"] == "superres" for step in self.pipelines[key])
+            and not any(step["op"] in {"superres", "generative"} for step in self.pipelines[key])
         }
         self.all_names = list(self.entries)
         self.filtered_names = list(self.all_names)
@@ -1293,7 +1413,7 @@ class TransformScreen(Modal[bool]):
         self.status = Static("")
         self.view = Static("")
         self.intro_view = Static("", id="transform-intro-view")
-        self.params_view = Static("", id="transform-params-view")
+        self.params_view = Static("", id="transform-params-view", markup=False)
         self.header_title = Static(
             t(
                 "Transform presets and postprocessing studio (experimental)",
@@ -1317,6 +1437,8 @@ class TransformScreen(Modal[bool]):
                     yield self.status
                     yield ProgressBar(total=None, show_eta=False, id="processing-progress")
             yield Horizontal(
+                Button(t("Pipeline L", "流水线 L"), id="transform-pipeline"),
+                Button(t("Models M", "模型 M"), id="transform-models"),
                 Button(t("Parameters", "参数"), id="transform-params"),
                 Button(t("Apply", "应用"), id="transform-apply", variant="primary"),
                 Button(t("Cancel", "取消"), id="transform-cancel"),
@@ -1324,8 +1446,8 @@ class TransformScreen(Modal[bool]):
             )
             yield Static(
                 t(
-                    "↑↓ presets · c/Tab category · p parameters · enter apply · esc cancel",
-                    "↑↓ 预设 · c/Tab 分类 · p 调参 · enter 应用 · esc 取消",
+                    "↑↓ presets · c category · L pipeline · p edit · Enter apply · Esc cancel",
+                    "↑↓ 预设 · c 分类 · L 流水线 · p 调参 · Enter 应用 · Esc 取消",
                 ),
                 classes="panel-hint",
             )
@@ -1359,7 +1481,11 @@ class TransformScreen(Modal[bool]):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        if event.button.id == "transform-params":
+        if event.button.id == "transform-pipeline":
+            self.action_pipeline()
+        elif event.button.id == "transform-models":
+            self.action_models()
+        elif event.button.id == "transform-params":
             self.action_edit_params()
         elif event.button.id == "transform-apply":
             self.action_apply()
@@ -1404,8 +1530,12 @@ class TransformScreen(Modal[bool]):
                 )
             )
         else:
+            from imagen_cli.application.operator_catalog import featured
+
             self.filtered_names = [
-                n for n in self.all_names if self.entries[n]["group"] == cat_filter
+                n
+                for n in self.all_names
+                if (featured(n) if index == 1 else self.entries[n]["group"] == cat_filter)
             ]
             self.header_title.update(
                 t(
@@ -1465,10 +1595,13 @@ class TransformScreen(Modal[bool]):
         pipeline = self._pipeline(name)
         from imagen_cli.application import operator_catalog
 
-        intro_text = operator_catalog.get_intro_text(name)
-        self.intro_view.update(Text.from_markup(intro_text))
+        if name == self.CUSTOM:
+            self.intro_view.update(Text(" → ".join(step["op"] for step in pipeline)))
+        else:
+            self.intro_view.update(Text.from_markup(operator_catalog.get_intro_text(name)))
         try:
             with Image.open(self.path) as opened:
+                source_size = opened.size
                 opened.load()
                 thumbnail = opened.convert("RGBA" if "A" in opened.getbands() else "RGB")
                 thumbnail.thumbnail((48, 24))
@@ -1489,6 +1622,11 @@ class TransformScreen(Modal[bool]):
                     thumbnail.putalpha(mask)
                 for step in pipeline:
                     op_name = step.get("op", "")
+                    if op_name == "hdr_pair" and thumbnail.width % 2:
+                        thumbnail = thumbnail.resize((thumbnail.width + 1, thumbnail.height))
+                    if op_name in {"generative", "instructir", "stereo_depth"}:
+                        # Thumbnail resampling changes the disparity and calibrated focal length.
+                        continue
                     if op_name == "matte":
                         # A real matte needs the model and a runtime; the preview keeps the
                         # resolved alpha shape instead of failing the whole panel.
@@ -1507,10 +1645,13 @@ class TransformScreen(Modal[bool]):
                         continue
                     if op_name == "superres":
                         model_name = str(step.get("params", {}).get("model", ""))
-                        scale = 4 if "x4" in model_name else 2
+                        scale = int(superres.MANIFEST[model_name]["scale"])
                         target_w = min(48, max(thumbnail.width, thumbnail.width * scale))
                         target_h = min(24, max(thumbnail.height, thumbnail.height * scale))
                         thumbnail = thumbnail.resize((target_w, target_h), Image.Resampling.LANCZOS)
+                        continue
+                    if op_name == "linear_resize" and step.get("params", {}).get("scale", 1) > 1:
+                        # A thumbnail must not grow exponentially across resize steps.
                         continue
                     if op_name in media_ops.OPS:
                         thumbnail = media_ops.OPS[op_name](thumbnail, **step.get("params", {}))
@@ -1520,13 +1661,62 @@ class TransformScreen(Modal[bool]):
                 Text.from_ansi(preview.ansi_image(thumbnail, cols=preview_cols, rows=preview_rows))
             )
             self.params_view.update(self._describe_pipeline(pipeline))
+            if any(step["op"] == "stereo_depth" for step in pipeline):
+                self.status.update(
+                    t(
+                        "Source preview · rectified stereo pair required · enter to process",
+                        "原图预览 · 需校正的左右并排图 · enter 计算深度",
+                    )
+                )
+                return
+            if any(step["op"] in {"generative", "instructir"} for step in pipeline):
+                width, height = preview_size(source_size, pipeline)
+                self.status.update(
+                    t(
+                        f"Output {width}×{height} · No inference · Enter: review",
+                        f"预计输出 {width}×{height} · 未推理 · Enter 确认许可",
+                    )
+                )
+                return
             self.status.update(
-                t(f"{display} · p parameters · enter apply", f"{display} · p 调参 · enter 应用")
+                t("Filter preview only · enter reviews models", "仅示意预览 · enter 逐步确认模型")
+                if _pipeline_model_family(pipeline)
+                else t(
+                    f"{display} · p parameters · enter apply", f"{display} · p 调参 · enter 应用"
+                )
             )
-        except (ValueError, KeyError, OSError, RuntimeError) as error:
+        except (ValueError, KeyError, OSError, RuntimeError, ArithmeticError, TypeError) as error:
             self.view.update(t("Preview unavailable", "预览不可用"))
             self.params_view.update(self._describe_pipeline(pipeline))
             self.status.update(_sanitize(error))
+
+    def action_models(self) -> None:
+        self.action_pipeline(models=True)
+
+    def action_pipeline(self, *, models: bool = False) -> None:
+        if self.running:
+            return
+        from .pipeline import PipelineScreen
+
+        def preview_draft(steps: list[dict[str, Any]] | None) -> None:
+            if not self.is_mounted or self.running:
+                return
+            # Restore the studio's Enter binding rather than reactivating the launcher.
+            self.set_focus(None)
+            if not steps:
+                return
+            self.pipelines[self.CUSTOM] = steps
+            self.entries[self.CUSTOM] = {
+                "name": t(f"My pipeline · {len(steps)}", f"我的流水线 · {len(steps)} 步"),
+                "group": self.categories[2],
+            }
+            if self.CUSTOM not in self.all_names:
+                self.all_names.insert(0, self.CUSTOM)
+            self._select_category(0)
+
+        self.app.push_screen(
+            PipelineScreen(self.pipelines.get(self.CUSTOM, []), models=models), preview_draft
+        )
 
     def action_edit_params(self) -> None:
         if self.running:
@@ -1535,6 +1725,9 @@ class TransformScreen(Modal[bool]):
         if not 0 <= row < len(self.names):
             return
         name = self.names[row]
+        if name == self.CUSTOM:
+            self.action_pipeline()
+            return
         display = self.entries[name]["name"]
         pipeline = self._pipeline(name)
         from imagen_cli.application.operator_catalog import get_operator_item
@@ -1551,6 +1744,7 @@ class TransformScreen(Modal[bool]):
             return
 
         def on_saved(updated_pipeline: list[dict[str, Any]] | None) -> None:
+            self.set_focus(None)
             if updated_pipeline is not None:
                 self.pipelines[name] = updated_pipeline
                 self.render_preview()
@@ -1568,32 +1762,53 @@ class TransformScreen(Modal[bool]):
             return
         name = self.names[row]
         pipeline = self._pipeline(name)
-        family = _pipeline_model_family(pipeline)
-        if family is not None:
-            self._ask_local_model(pipeline, family)
+        try:
+            check_generative(pipeline)
+        except ValueError as error:
+            self.status.update(Text(str(error)))
             return
-        self._run_pipeline(pipeline)
+        self._review_steps(copy.deepcopy(pipeline), 0)
 
-    def _ask_local_model(self, pipeline: list[dict[str, Any]], family: str) -> None:
-        """A licence is answered per run: a stored acceptance would be consent by default."""
-        current = str(pipeline[0].get("params", {}).get("model") or "")
+    def _review_steps(self, pipeline: list[dict[str, Any]], start: int) -> None:
+        """Confirm each occurrence on a private run copy before starting any processing."""
+        for index in range(start, len(pipeline)):
+            step = pipeline[index]
+            if step["op"] in MODEL_OPS:
+                break
+        else:
+            self._run_pipeline(pipeline)
+            return
+        if step["op"] in {"generative", "instructir"}:
+            params = step["params"]
+            mode = params.get("task") or generative_mode(params.get("mode", "redraw"))
+            model = "InstructIR · MIT" if step["op"] == "instructir" else "SD 1.5 Inpainting"
+            folder = _sanitize(params["model_dir"])
+            prompt = f"{index + 1}/{len(pipeline)} · {mode} · {model}\n{folder}\n\n" + t(
+                "Accept this local model’s license for this run only?",
+                "是否接受此本机模型的许可，仅用于本次运行？",
+            )
 
-        op = "superres" if family == "superres" else "matte"
+            def confirmed(answer: bool | None) -> None:
+                if answer and self.is_mounted and not self.running:
+                    step["params"] = {**params, "accept": True}
+                    self._review_steps(pipeline, index + 1)
+
+            self.app.push_screen(ConfirmScreen(prompt, markup=False), confirmed)
+            return
+        family = "superres" if step["op"] == "superres" else "matting"
+        current = str(step.get("params", {}).get("model") or "")
 
         def chosen(model: str | None) -> None:
-            if model is None or self.running:
+            if model is None or self.running or not self.is_mounted:
                 return
             if model.startswith("api:"):
-                self._run_api_matting(model.removeprefix("api:"))
+                if len(pipeline) == 1 and family == "matting":
+                    self._run_api_matting(model.removeprefix("api:"))
                 return
-            self._run_pipeline(
-                [
-                    {**step, "params": {**step.get("params", {}), "model": model, "accept": True}}
-                    if step.get("op") == op
-                    else step
-                    for step in pipeline
-                ]
-            )
+            # Downloads are separately confirmed in the picker. Never authorize a
+            # second download if a file disappears before the worker starts.
+            step["params"] = {**step.get("params", {}), "model": model, "accept": False}
+            self._review_steps(pipeline, index + 1)
 
         fetch = (
             (
@@ -1604,7 +1819,12 @@ class TransformScreen(Modal[bool]):
             if self.deps.execute is not None
             else None
         )
-        self.app.push_screen(LocalModelScreen(current, family=family, fetch=fetch), chosen)
+        self.app.push_screen(
+            LocalModelScreen(
+                current, family=family, fetch=fetch, position=(index + 1, len(pipeline))
+            ),
+            chosen,
+        )
 
     def _run_api_matting(self, model: str, approval: str | None = None) -> None:
 
@@ -1903,6 +2123,8 @@ def _pipeline_model_family(pipeline: list[dict[str, Any]]) -> str | None:
     matte has to ask for matting weights, not for the upscaling catalog.
     """
     for step in pipeline:
+        if step.get("op") == "generative":
+            return "generative"
         if step.get("op") == "superres":
             return "superres"
         if step.get("op") == "matte":
@@ -2080,21 +2302,31 @@ class LocalModelScreen(Modal[str | None]):
         *,
         family: str = "superres",
         fetch: Callable[[str], tuple[str, dict[str, Any]]] | None = None,
+        position: tuple[int, int] | None = None,
     ) -> None:
         super().__init__()
         self.current = current
         self.family = family
         self.fetch = fetch
+        self.position = position
         self.downloading = False
         self.rows: list[dict[str, Any]] = []
         self.table: DataTable[Any] = DataTable(id="local-model-table")
         self.status = Static("", id="local-model-status")
 
     def compose(self) -> ComposeResult:
+        title = t("Choose a model", "选择模型")
+        if self.position:
+            title = f"{self.position[0]}/{self.position[1]} · {_family_cell(self.family)} · {title}"
         yield Vertical(
-            Static(t("Choose a model", "选择模型"), classes="panel-title"),
+            Static(title, classes="panel-title"),
             Static(
                 t(
+                    "Review the license for this step. Runs on this device.",
+                    "请核对本步模型和许可。流水线在本机运行。",
+                )
+                if self.position and self.position[1] > 1
+                else t(
                     "Local weights run here. Hosted API models upload only after you review "
                     "the destination and confirm the request.",
                     "本地权重在此设备推理。托管 API 模型会先显示上传目标，确认请求后才上传。",
@@ -2123,7 +2355,10 @@ class LocalModelScreen(Modal[str | None]):
 
     def _family_catalog(self) -> list[dict[str, Any]]:
         module = matting if self.family == "matting" else superres
-        return list(module.catalog()["models"])
+        rows = list(module.catalog()["models"])
+        if self.position and self.position[1] > 1:
+            return [row for row in rows if not str(row.get("backend", "")).startswith("api:")]
+        return rows
 
     @property
     def _keeps_scale(self) -> bool:
@@ -2184,7 +2419,7 @@ class LocalModelScreen(Modal[str | None]):
             )
             return
         tail = (
-            t("enter runs it", "enter 应用")
+            t("Enter confirms this step", "Enter 确认本步")
             if row["downloaded"]
             else t("enter asks to download it first", "enter 会先问是否下载")
         )
@@ -3337,7 +3572,7 @@ class ResultScreen(Modal[None]):
             "data": self.data,
             "error": None if ok else {"message": message},
         }
-        self.body.update(human_render(value, color=False))
+        self.body.update(Text(human_render(value, color=False)))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         event.stop()
@@ -3586,7 +3821,7 @@ _BINDING_TEXT = {
     "delete_artifact": ("Delete image", "删除图片"),
     "fork": ("Fork session", "分支会话"),
     "export": ("Export session", "导出会话"),
-    "transform": ("Transform", "变换"),
+    "transform": ("Process", "后处理"),
     "open_image": ("Open image", "打开图片"),
     "open_folder": ("Open folder", "打开目录"),
     "previous_artifact": ("Previous artifact", "上一张产物"),
@@ -3792,6 +4027,11 @@ class WorkbenchApp(App[None]):
     #skills-status { height: auto; max-height: 2; overflow-y: auto; }
     #picker { height: 78%; }
     #picker #picker-list { height: 1fr; }
+    #suggestions { width: 42; height: auto; }
+    #suggestions Button { width: 1fr; margin: 0; }
+    #suggestions #preset-cancel { margin-top: 1; }
+    .field .guide { width: auto; margin: 0 0 0 1; color: $accent; }
+    .field .guide:focus { color: $accent-ink; }
     .compact #picker { height: 88%; }
     .panel-hint { color: $ink-muted; }
     .field { height: auto; }
@@ -3808,6 +4048,12 @@ class WorkbenchApp(App[None]):
     #model-process #model-list { min-width: 44; }
     .compact #model-process #model-list { min-width: 0; }
     #transform { width: 92%; max-width: 200; height: 90%; overflow: hidden; }
+    #pipe-panel { width: 96%; max-width: 120; height: 90%; padding: 1; }
+    #pipe-panel #pipe-kind { width: 16; }
+    #pipe-panel #pipe-source { width: 1fr; margin: 0 1; }
+    #pipe-panel #pipe-steps { height: 1fr; margin: 1 0; }
+    #pipe-panel #pipe-status { height: 1; color: $ink-soft; }
+    #pipe-panel Button { min-width: 6; width: auto; }
     #transform-cat-col { width: 18%; min-width: 16; height: 1fr; border-right: solid $line; }
     #transform-preset-col { width: 33%; min-width: 26; height: 1fr; margin-left: 1; }
     #transform-categories, #transform-presets { height: 1fr; width: 1fr; }
@@ -3904,7 +4150,7 @@ class WorkbenchApp(App[None]):
         Binding("u", "model_process", t("Model processing", "模型处理")),
         Binding("i", "import_image", t("Import media", "导入媒体")),
         Binding("S", "save_artifact", t("Save image as", "图片另存为")),
-        Binding("t", "transform", t("Transform", "变换")),
+        Binding("t", "transform", t("Process", "后处理")),
         Binding("o", "open_image", t("Open image", "打开图片")),
         Binding("O", "open_folder", t("Open folder", "打开目录")),
         Binding("[", "previous_artifact", t("Previous artifact", "上一张产物")),
@@ -3982,7 +4228,7 @@ class WorkbenchApp(App[None]):
                     Button(t("Generate", "生成"), id="action-generate", classes="-primary"),
                     Button(t("Edit", "编辑"), id="action-edit"),
                     Button(t("Models", "模型"), id="action-model-process"),
-                    Button(t("Transform", "变换"), id="action-transform"),
+                    Button(t("Process", "后处理"), id="action-transform"),
                     Button(t("Open", "打开"), id="action-open"),
                     Button(t("Import", "导入"), id="action-import"),
                     Button(t("Save as", "另存"), id="action-save"),
@@ -4048,7 +4294,7 @@ class WorkbenchApp(App[None]):
             "generate": t("Generate", "生成"),
             "edit": t("Edit", "编辑"),
             "model-process": t("Models", "模型"),
-            "transform": t("Transform", "变换"),
+            "transform": t("Process", "后处理"),
             "open": t("Open", "打开"),
             "import": t("Import", "导入"),
             "save": t("Save as", "另存"),
@@ -4481,7 +4727,7 @@ class WorkbenchApp(App[None]):
                 "",
                 self.deps.execute is None,
             ),
-            ("transform", t("Transform", "变换"), "t", False),
+            ("transform", t("Process", "后处理"), "t", False),
             (
                 "image_export",
                 t("Export image / batch", "导出图片 / 批量"),
@@ -4495,6 +4741,8 @@ class WorkbenchApp(App[None]):
                 self.deps.execute is None,
             ),
             ("open_image", t("Open image", "打开图片"), "o", no_image),
+            ("image_batch", t("Batch processing", "批量后处理"), "", self.deps.execute is None),
+            ("synthid", t("SynthID report", "SynthID 核验报告"), "", self.deps.execute is None),
             ("open_folder", t("Open folder", "打开目录"), "O", no_image),
             ("delete_artifact", t("Delete image", "删除图片"), "d", no_image),
             ("fork", t("Fork session", "分支会话"), "f", no_image),
@@ -4523,6 +4771,12 @@ class WorkbenchApp(App[None]):
     def action_skills(self) -> None:
         self.push_screen(SkillsScreen(self.deps), lambda _done: None)
 
+    def action_image_batch(self) -> None:
+        self._open_command_form("image batch")
+
+    def action_synthid(self) -> None:
+        self._choose_input("watermark synthid")
+
     def action_image_export(self) -> None:
         self._choose_input("image export")
 
@@ -4535,7 +4789,8 @@ class WorkbenchApp(App[None]):
         items = [
             item
             for item in self._load_artifacts(session)
-            if str(item.get("media_type", "")).startswith("video/") == video
+            if command == "watermark synthid"
+            or str(item.get("media_type", "")).startswith("video/") == video
         ]
         current = self._current_artifact()
         selected = next((item for item in items if current and item["id"] == current[0]), None)
@@ -4566,7 +4821,12 @@ class WorkbenchApp(App[None]):
                     metadata,
                 )
                 return
-            if command in {"watermark identify", "watermark classify", "watermark video identify"}:
+            if command in {
+                "watermark identify",
+                "watermark classify",
+                "watermark video identify",
+                "watermark synthid",
+            }:
                 self._open_command_form(command, source, routed=True)
                 return
             self._choose_output(command, source, session)
@@ -4764,18 +5024,36 @@ class WorkbenchApp(App[None]):
             choices[name] = [("true", "true"), ("false", "false")]
         names = {name for name, _, _ in fields}
         choices, multiple, custom = self._command_choices(command, choices, names)
+        if command == "watermark synthid":
+            title_hint = t("Manual observation", "人工记录")
+            choices["observation"] = [
+                (t("Not checked", "未核验"), "unchecked"),
+                (t("Detected", "检出"), "detected"),
+                (t("Not detected", "未检出"), "not_detected"),
+                (t("Inconclusive", "不确定"), "inconclusive"),
+            ]
         if routed and "artifact" in names:
             video = command == "video export" or command.startswith("watermark video ")
             allowed = {
                 item["id"]
                 for item in self._load_artifacts()
-                if str(item.get("media_type", "")).startswith("video/") == video
+                if command == "watermark synthid"
+                or str(item.get("media_type", "")).startswith("video/") == video
             }
             choices["artifact"] = [
                 pair for pair in choices.get("artifact", []) if pair[1] in allowed
             ]
             custom.discard("artifact")
         title = t(f"Command {command}", f"命令 {command}")
+        if command == "image batch":
+            title = t(
+                "Batch · choose one operation, preset or JSON file",
+                "批量后处理 · 操作、预设、流水线三选一",
+            )
+            order = ["directory", "to", "recursive", "preset", "op", "pipeline"]
+            fields.sort(key=lambda f: order.index(f[0]))
+        if command == "watermark synthid":
+            title = f"SynthID · {title_hint} · " + t("No upload", "不上传")
         if routed and ("store" in fixed or "to" in names):
             title += "  →  " + (t("Library", "库") if "store" in fixed else t("Local", "本机"))
         if routed and ("artifacts" in names or command == "compare" and "first" in names):
@@ -4856,6 +5134,9 @@ class WorkbenchApp(App[None]):
 
         if command in _MEDIA_EXPORTS:
             video = command == "video export"
+            if video and not routed:
+                custom.discard("artifact")
+                choices.pop("artifact", None)
             current = None if video or routed else self._current_artifact()
             if current and current[0] in {key for _, key in choices.get("artifact", [])}:
                 fields = [
@@ -4884,6 +5165,7 @@ class WorkbenchApp(App[None]):
                 GPUForm(
                     title,
                     fields,
+                    command=command,
                     choices=choices,
                     custom=custom,
                     optional=optional,
@@ -4896,6 +5178,7 @@ class WorkbenchApp(App[None]):
             ChoiceForm(
                 title,
                 fields,
+                command=command,
                 choices=choices,
                 multiple=multiple,
                 custom=custom,
@@ -4977,16 +5260,24 @@ class WorkbenchApp(App[None]):
                     custom.add(name)
         if command in {"superres fetch", "superres benchmark", "superres run"}:
             choices["model"] = superres.fetch_choices()
-        if command == "transform":
+        if command in {"matting fetch", "matting run"}:
+            choices["model"] = matting.fetch_choices()
+            if command == "matting run":
+                custom.add("model")
+        if command in {"remote status", "remote inspect", "remote remove"}:
+            from imagen_cli.application import remote_service
+
+            endpoints = remote_service.remotes()
+            if endpoints:
+                choices["name"] = [(name, name) for name in sorted(endpoints)]
+                custom.add("name")
+        if command in {"transform", "image batch"}:
             # Same two lists `imagen ops` prints; parameters are appended by hand.
             from imagen_cli.application.operator_catalog import browse_entries
 
             choices["op"] = [(name, name) for name in sorted(media_ops.OPS)]
             choices["preset"] = [
-                (key, key)
-                for key in dict.fromkeys(
-                    entry["key"].split(" (", 1)[0] for entry in browse_entries()
-                )
+                (entry["name"], entry["key"].split(" (", 1)[0]) for entry in browse_entries()
             ]
             custom |= {"op", "preset"}
         if command == "sheet":
@@ -5689,7 +5980,7 @@ class WorkbenchApp(App[None]):
             return
         choices = [
             ("convert", t("Convert / compress / resize", "转换格式 · 压缩 · 缩放"), False),
-            ("transform", t("Transform / filters", "变换 · 滤镜"), False),
+            ("transform", t("Process / filters / models", "后处理 · 滤镜与模型"), False),
             ("model", t("Upscale with a model", "模型超分"), False),
             ("matte", t("Remove background", "智能抠图"), False),
         ]

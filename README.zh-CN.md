@@ -182,7 +182,7 @@ request ──► plan (review) ──► approve ──► execute ──► jo
 | 浏览会话与图片 | 会话列表、预览、`[` / `]` | `session list`、`session show`、`asset show` |
 | 生成／编辑 | `g` / `m` | `generate`、`edit` |
 | 批准／执行／重试计划 | 计划页：`a`、`enter`、`r` | `plan approve`、`plan execute`、`plan retry` |
-| 普通图像处理 | `t` → 选输入（本机 / 库）→ 选输出位置 → 进入工作台；`p` 调参 | `ops`、`transform`、`compare`、`sheet` |
+| 后处理 | `t` 选输入与输出，`L` 编排，`M` 添加模型，`P` 调参 | `ops`、`transform`、`image batch`、`compare`、`sheet` |
 | 模型恢复／超分 | `u` → 选输入（本机 / 库）→ 选输出位置 → 进入模型工作台；`s` 管理运行时与权重 | `superres run`、`superres models`、`superres install`、`superres fetch`、`superres benchmark`、`superres doctor` |
 | 本地抠图／透明底 | 变换页预设；`s` 列出对应模型 | `matting run`、`matting models`、`matting install`、`matting fetch`、`matting doctor`、`transform --preset '抠图贴纸 (Cutout Sticker)'` |
 | 水印检查／移除 | 命令面板；无独立页面 | `watermark identify`、`watermark metadata`、`watermark visible`、`watermark erase`、`watermark invisible`、`watermark all`、`watermark classify`、`watermark resample`、`watermark batch`、`watermark video ...`、`watermark status` |
@@ -561,7 +561,39 @@ imagen sheet --files a.png --files b.png --to sheet.png
 
 `元数据提纯`（`--preset '元数据提纯'` 或 `--op strip_metadata`）先应用 EXIF 方向，再重新编码，丢弃 EXIF、XMP、IPTC、C2PA 与 PNG 文本块；ICC 色彩配置保留。PNG 到 PNG 像素不变。它不处理 SynthID 这类像素级不可见水印。结果为新文件或新产物，源文件不变。
 
-按 `t` 做普通图像处理，按 `u` 做模型修复或超分。两者都先从**本机**（磁盘文件）或**库**（仅当前会话）选择输入，再选输出位置，最后进入工作台。默认选项是**本机**。输出只选**库**时，结果存入当前会话，源文件旁不会另写一份。
+按 `t` 混排滤镜、超分与抠图，`u` 直达模型工作台。先选输入，再选输出。默认使用**本机**文件，**库**只指当前会话。`F4` 可浏览路径或选择常用值。流水线最多 20 步，`A` 添加，`Ctrl+↑↓` 排序，`Del` 移除。模型只作示意预览，执行前逐步确认。
+
+```bash
+imagen image batch --directory input --to processed --preset 胶片 --recursive
+imagen transform --file photo.png --op 'rl_deblur:sigma=1.2,iterations=6' --to sharp.png
+imagen video export --file clip.mp4 --to smooth.mp4 --interpolate --fps 30 --temporal-denoise --deflicker
+imagen watermark synthid --file photo.png
+imagen remote inspect worker
+```
+
+`derain` 和 `desnow` 分别减淡短雨丝和小雪点。旧照可按顺序用 `scratch_repair` 去划痕、`defade` 恢复反差、`colorize` 做冷暖双色上色。`dereflect` 减轻局部白色反光。`inpaint` 在矩形内插值，`portrait_retouch` 在椭圆内柔肤，中心 `x,y` 和宽高都是相对整张图的比例。
+
+`object_segment` 从 `seed_x,seed_y` 选中连通的相似色区。`stereo_depth` 要求校正后的左右双目并排图，按 `focal_px`、`baseline_mm` 和 `max_depth_mm` 映射深度，黑色表示无可靠匹配。
+
+**综合修复**：安装 `ai-torch`，把 [InstructIR](https://huggingface.co/marcosv/InstructIR/tree/faa7dcfaa04721d7e0e52d4dbef2abb5f5b5d07a) 的 `im_instructir-7d.pt`、`lm_instructir-7d.pt` 和 [BGE Micro v2](https://huggingface.co/TaylorAI/bge-micro-v2/tree/3edf6d7de0faa426b09780416fe61009f26ae589) 的 `model.safetensors` 放在同一目录。确认两者的 MIT 许可后运行 `imagen transform --file photo.png --op 'instructir:model_dir=/models/ir,task=derain,accept=true' --to clean.png`。任务可选 `denoise` 降噪、`derain` 去雨、`dehaze` 去雾、`deblur` 去模糊、`lowlight` 暗光增强。
+
+**生成修复**：按 `t` 进入后处理，`M` 选生成修复，`P` 调参，`F4` 选择模型目录和蒙版。运行环境需安装 torch、diffusers、transformers 和 safetensors，提前准备可信的 [SD 1.5 Inpainting](https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-inpainting) Diffusers 目录，包含安全检查器及配套配置。审阅并接受模型许可后，将下例的 `accept` 改为 `true`，保存为 `repair.json`，执行 `imagen transform --file photo.png --to repaired.png --pipeline repair.json`。
+
+```json
+[{"op":"generative","params":{"mode":"inpaint","model_dir":"/models/sd15-inpaint","mask":"mask.png","prompt":"continuous blue sky","strength":0.85,"steps":25,"seed":42,"feather":3,"accept":false}}]
+```
+
+`inpaint` 局部重绘、`remove` 消除杂物都需要同尺寸 8 位灰度蒙版，白色重绘，黑色保护，羽化只向内生效。`restore` 修复旧照，可用蒙版限定面部。`redraw` 整图重绘、`upscale` 放大两倍、`outpaint` 扩图时去掉 `mask`，扩图另指定 `left`、`right`、`top`、`bottom` 中至少一项正像素值。推理长边最多 768 像素，生成细节可能偏离原貌。要保留选区外像素，请输出 PNG 并避免后续全图滤镜。
+
+`instance_labels` 按种子颜色给分离的连通区域编号，背景为 0，最多 255 个实例，推荐保存为 PNG。`hdr_pair` 输入左右并排、对齐的短曝和长曝图，`stops` 指曝光相差的档数，合成后色调映射为半宽 SDR 图。
+
+视频可先逐帧超分再缩放。使用已安装的模型，确认许可后运行 `imagen video export --file clip.mp4 --to large.mp4 --superres realesrgan-x4plus-anime --backend cpu --temporal-sr --accept`。`--temporal-sr` 跨帧融合静止区域细节。默认按源平均帧率输出恒定帧率，保留第一条音轨。
+
+批量后处理使用独立的输入和输出目录。用同一命令续跑，按文件内容与处理参数复用已校验的结果。保留输出目录中的 `.imagen-batch` 回执。模型权重需提前安装。动漫超分可选 `apisr-rrdb-x2` 和 `apisr-grl-x4`；高分辨率抠图可选 `birefnet-hr-matting`。
+
+SynthID 报告默认标为未核验，不自动上传。获得授权后可在 [Gemini](https://support.google.com/gemini/answer/16722517) 核验，按实际结果加 `--observation detected`、`not_detected` 或 `inconclusive`。移除元数据不代表已抹除像素标记。
+
+优先复用已登记端点，`remote inspect` 离线查看当前工作区未结束的任务，`remote status` 刷新能力。`remote remove` 只注销登记，不能停止计费。只关闭自己获授权管理的云端资源，并到平台确认。
 
 普通图像处理工作台中，按 `p` 调参，按 `enter` 应用。模型工作台可按 ACG／修复筛选模型，查看原图和预计输出尺寸，调节后端、分块、重叠与超时。库内产物支持前台或后台执行；外部文件同步执行，同样需要确认许可和预算。按 `s` 管理本机权重与运行时。下载权重和每次运行分别确认。
 
@@ -591,6 +623,13 @@ CLI 在交互终端的 stderr 显示进度条。JSON 只返回最终结果，JSO
 
 ## 可选超分
 
+[MambaIR v1](https://huggingface.co/cguoh/MambaIR) 在本机或远端 CPU 上按原尺寸修复小图，远端需明确报告所选模型已就绪。先安装 `ai-torch` 扩展，核对 Apache-2.0 许可后再获取权重。彩色高斯降噪选 `mambair-denoise-25`，JPEG 亮度通道去伪影选 `mambair-jpeg-30`。大图逐像素扫描较慢。
+
+```bash
+imagen superres run --model mambair-denoise-25 --backend cpu --file noise.png --to clean.png
+imagen superres run --model mambair-jpeg-30 --backend cpu --file low.jpg --to repaired.png
+```
+
 <details>
 <summary>独立模型处理页与本地模型管理页</summary>
 
@@ -601,6 +640,8 @@ CLI 在交互终端的 stderr 显示进度条。JSON 只返回最终结果，JSO
 <p align="center"><img src="assets/screenshots-0.1.10/imagen-tui-model-manager-zh-CN.png" alt="本地模型管理：权重尚未下载" width="960"></p>
 
 `s` 打开本地模型管理。截图过程中没有下载权重或运行模型。表内部分许可说明被截断，完整信息以 `imagen superres models` 和来源许可说明为准。
+
+**权重分发注意事项：** Imagen CLI 安装包不含模型权重。分发原始权重或转换后的 ONNX 文件前，请核对原作者和转换者的许可，按要求保留署名、版权声明和许可文本。例如，[SPANV2 赛事仓库](https://github.com/Amazingren/NTIRE2026_ESR)标注了 MIT，但未单列权重分发条款。请先向权利人确认，再分发该权重。
 
 </details>
 
@@ -991,7 +1032,7 @@ imagen tui
 
 ## 新更新
 
-当前版本为 [v0.1.40](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.40)。
+当前版本为 [v0.1.41](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.41)。
 
 - **图片导出**支持单图和整个目录。`--percent 50` 将宽高各缩小一半，`--max-percent 50` 将文件体积限制在原来的一半以内。
 - **动图与视频**支持透明通道映射、抽帧、GIF／APNG／动态 WebP 互转。进入**更多 → 导出视频 / GIF** 可截取视频片段。
