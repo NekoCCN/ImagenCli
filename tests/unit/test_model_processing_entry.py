@@ -12,15 +12,27 @@ def test_superres_run_is_a_separate_discoverable_entry(tmp_path):
     assert {"artifact", "model", "budget_approval"} <= schema["properties"].keys()
     assert "model" in schema["required"]
     output = io.StringIO()
-    code = main(["--workspace", str(tmp_path), "superres", "run",
-                 "art_" + "a" * 32, "--model", "film-degrainer",
-                 "--agent", "--no-interactive"], stdout=output, stderr=io.StringIO())
+    code = main(
+        [
+            "--workspace",
+            str(tmp_path),
+            "superres",
+            "run",
+            "art_" + "a" * 32,
+            "--model",
+            "film-degrainer",
+            "--agent",
+            "--no-interactive",
+        ],
+        stdout=output,
+        stderr=io.StringIO(),
+    )
     assert code == 2 or code == 4
     value = json.loads(output.getvalue())
     assert "Unknown command" not in value["error"]["message"]
 
 
-def test_transform_page_does_not_offer_model_inference(tmp_path):
+def test_transform_page_offers_models_without_inference_on_preview(tmp_path):
     import asyncio
 
     from PIL import Image
@@ -39,7 +51,14 @@ def test_transform_page_does_not_offer_model_inference(tmp_path):
         async with app.run_test(size=(80, 24)):
             screen = TransformScreen(Deps(None, None), "art", "ses", path)
             await app.push_screen(screen)
-            assert all(not any(s["op"] == "superres" for s in screen._pipeline(name))
-                       for name in screen.names)
+            screen._select_category(1)
+            assert set(screen.names) == {"superres", "matte", "generative", "instructir"}
+            screen.table.move_cursor(row=screen.names.index("superres"))
+            screen.render_preview()
+            assert not screen.running
+            assert not screen._pipeline("superres")[0]["params"].get("accept")
+            assert "仅示意" in str(screen.status.render()) or "Preview only" in str(
+                screen.status.render()
+            )
 
     asyncio.run(exercise())

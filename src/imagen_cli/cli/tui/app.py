@@ -49,7 +49,14 @@ from .guidance import browse_generative, guide_label
 from .image_export import ImageExportForm, VideoExportForm, export_lines, export_title
 from .modal import Modal
 from .model_process import ModelProcessScreen
-from .pipeline import EXTENSIONS, MODEL_OPS, check_generative, generative_mode, preview_size
+from .pipeline import (
+    EXTENSIONS,
+    MODEL_OPS,
+    check_generative,
+    components,
+    generative_mode,
+    preview_size,
+)
 
 
 @dataclass
@@ -1042,6 +1049,8 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
 
     BINDINGS = [
         Binding("f4", "guide", t("Browse", "浏览")),
+        Binding("ctrl+up", "adjust(1)", "+", priority=True),
+        Binding("ctrl+down", "adjust(-1)", "-", priority=True),
         Binding("ctrl+enter", "confirm", t("Confirm", "确认"), priority=True),
         Binding("m", "toggle_mode", t("Switch mode", "切换模式")),
         Binding("escape", "cancel", "取消"),
@@ -1094,10 +1103,7 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
                 is_adv = p_meta.is_advanced if p_meta else False
 
                 if p_meta:
-                    prefix = t("[advanced] ", "[高级] ") if is_adv else ""
-                    label = f"{prefix}{p_meta.label} ({k})"
-                    if op == "generative":
-                        label = p_meta.label
+                    label = p_meta.label
                     placeholder = t(
                         f"default {p_meta.default} · {p_meta.description}",
                         f"默认 {p_meta.default} · {p_meta.description}",
@@ -1110,7 +1116,16 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
                     if expected_type == "choice" and type(p_meta.default) is int:
                         expected_type = "int"
                 else:
-                    label = f"{op}.{k}"
+                    label = {
+                        "factor": t("Factor", "倍率"),
+                        "strength": t("Strength", "强度"),
+                        "degrees": t("Degrees", "角度"),
+                        "radius": t("Radius", "半径"),
+                        "axis": t("Axis", "方向"),
+                        "levels": t("Levels", "色阶"),
+                        "boost": t("Boost", "增益"),
+                        "cutoff": t("Cutoff", "阈值"),
+                    }.get(k, k)
                     placeholder = t(f"current value: {v}", f"当前值: {v}")
                     expected_type = type(v).__name__
 
@@ -1147,16 +1162,19 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="panel", id="param-form"):
             yield Static(
-                t(f"Parameters · {self.preset_name}", f"参数调节 · {self.preset_name}"),
+                t(f"Edit · {self.preset_name}", f"调参 · {self.preset_name}"),
                 classes="panel-title",
             )
             yield Static("", id="param-mode-indicator")
-            for (field_id, label, _, _, step_idx, key, _), inp in zip(
+            for (field_id, label, _, kind, step_idx, key, _), inp in zip(
                 self.fields_info, self.inputs, strict=True
             ):
                 with Horizontal(classes="field", id=f"c_{field_id}"):
                     yield Static(label, classes="field-label")
                     yield inp
+                    if isinstance(inp, Input) and kind in {"int", "integer", "float", "number"}:
+                        yield Button("−", id=f"minus-{field_id}", name=field_id, classes="nudge")
+                        yield Button("+", id=f"plus-{field_id}", name=field_id, classes="nudge")
                     if self.pipeline[step_idx]["op"] in {"generative", "instructir"}:
                         guide = guide_label("generative", key)
                         if guide:
@@ -1172,13 +1190,18 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
             )
             yield Static(
                 t(
-                    "ctrl+enter confirm · Tab next field · m basic/advanced · esc cancel",
-                    "ctrl+enter 确认 · Tab 下一项 · m 基础/高级 · esc 取消",
+                    "Ctrl+↑↓ adjust · Tab next · Ctrl+Enter save · Esc cancel",
+                    "Ctrl+↑↓ 微调 · Tab 下一项 · Ctrl+Enter 保存 · Esc 取消",
                 ),
                 classes="panel-hint",
             )
 
     def on_mount(self) -> None:
+        for button in self.query(".nudge"):
+            button.can_focus = False
+        advanced = any(field[-1] for field in self.fields_info)
+        self.query_one("#param-mode").display = advanced
+        self.query_one("#param-mode-indicator").display = advanced
         self._update_mode_view()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
@@ -1191,6 +1214,38 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
             self.action_cancel()
         elif event.button.has_class("guide"):
             self._browse(event.button)
+        elif event.button.has_class("nudge"):
+            field = self.query_one(f"#{event.button.name}", Input)
+            self._adjust(field, 1 if str(event.button.id).startswith("plus-") else -1)
+
+    def action_adjust(self, delta: int) -> None:
+        if isinstance(self.focused, Input):
+            self._adjust(self.focused, delta)
+
+    def _adjust(self, field: Input, delta: int) -> None:
+        kind = self.fields_info[self.inputs.index(field)][3]
+        if kind not in {"int", "integer", "float", "number"}:
+            return
+        from decimal import Decimal, InvalidOperation
+
+        integer = kind in {"int", "integer"}
+        meta = self.parameters.get(str(field.id))
+        try:
+            value = Decimal(field.value)
+            if not value.is_finite() or (integer and value != value.to_integral_value()):
+                return
+            step = Decimal(1) if integer else Decimal("0.1")
+            if meta and meta.min_value is not None and meta.max_value is not None and not integer:
+                step = min(step, Decimal(str(meta.max_value - meta.min_value)) / 20)
+            value += delta * step
+            if meta and meta.min_value is not None:
+                value = max(value, Decimal(str(meta.min_value)))
+            if meta and meta.max_value is not None:
+                value = min(value, Decimal(str(meta.max_value)))
+            field.value = str(int(value)) if integer else str(value.normalize())
+        except (InvalidOperation, ValueError):
+            return
+        field.focus()
 
     def action_guide(self) -> None:
         widget = self.focused
@@ -1208,18 +1263,7 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
             self._update_mode_view(refocus=False)
 
     def _update_mode_view(self, *, refocus: bool = True) -> None:
-        if self.mode == "basic":
-            indicator_text = t(
-                "Mode: [bold #e98cab]● Basic parameters[/]   [dim]○ All advanced parameters[/]"
-                "  (m)",
-                "模式: [bold #e98cab]● 基础浓缩参数[/]   [dim]○ 全部高级参数[/]  (m 切换)",
-            )
-        else:
-            indicator_text = t(
-                "Mode: [dim]○ Basic parameters[/]   [bold #e98cab]● All advanced parameters[/]"
-                "  (m)",
-                "模式: [dim]○ 基础浓缩参数[/]   [bold #e98cab]● 全部高级参数[/]  (m 切换)",
-            )
+        indicator_text = t("Basic", "基础") if self.mode == "basic" else t("Advanced", "高级")
         self.query_one("#param-mode-indicator", Static).update(indicator_text)
 
         first_visible: Input | Select[Any] | None = None
@@ -1314,7 +1358,7 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
                     else:
                         params[k] = val
             except (ValueError, TypeError) as exc:
-                raise ValueError(f"{label}: {exc}") from exc
+                raise ValueError(f"{label} ({k}): {exc}") from exc
         check_generative(new_pipeline)
         return new_pipeline
 
@@ -1328,7 +1372,12 @@ class ParamEditScreen(Modal[list[dict[str, Any]] | None]):
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         event.stop()
-        self.focus_next()
+        following = self.inputs[self.inputs.index(event.input) + 1 :]
+        for field in following:
+            if self.query_one(f"#c_{field.id}").display:
+                field.focus()
+                return
+        self.query_one("#param-save", Button).focus()
 
     def action_cancel(self) -> None:
         self.dismiss(None)
@@ -1339,6 +1388,7 @@ class TransformScreen(Modal[bool]):
     CUSTOM = "__pipeline__"
     BINDINGS = [
         Binding("l,L", "pipeline", t("Pipeline", "流水线")),
+        Binding("a,A", "append_step", t("Append", "加入")),
         Binding("m,M", "models", t("Models", "模型")),
         Binding("up", "cursor_up", t("Previous", "上一个"), show=False),
         Binding("down", "cursor_down", t("Next", "下一个"), show=False),
@@ -1368,63 +1418,68 @@ class TransformScreen(Modal[bool]):
         self.cancelled = Event()
         from imagen_cli.application.operator_catalog import browse_entries
 
-        self.entries = {entry["key"]: entry for entry in browse_entries(include_aliases=True)}
-        self.categories = (
-            [
-                "All",
-                "Featured",
-                "Combined recipes",
-                "Smoothing and artifacts",
-                "Lines and color areas",
-                "Color and tone",
-                "Style and optics",
-                "Size and geometry",
-                "Utility",
-            ]
-            if not is_chinese()
-            else [
-                "全部",
-                "精选预设",
-                "综合配方",
-                "平滑与缺陷",
-                "线条与色块",
-                "颜色明暗",
-                "风格光学",
-                "尺寸几何",
-                "实用工具",
-            ]
-        )
+        self.tools = components()
+        self.categories = [t("All", "全部"), t("Models", "模型"), t("Basic", "基础")]
         self.current_category_idx = 0
-        self.pipelines: dict[str, list[dict[str, Any]]] = {
-            k: [dict(step, params=dict(step.get("params", {}))) for step in v]
-            for k, v in PRESETS.items()
-        }
-        self.entries = {
-            key: entry
-            for key, entry in self.entries.items()
-            if key in self.pipelines
-            and not any(step["op"] in {"superres", "generative"} for step in self.pipelines[key])
-        }
+        self.pipelines: dict[str, list[dict[str, Any]]] = {}
+        self.entries: dict[str, dict[str, str]] = {}
+        self.intros: dict[str, str] = {}
+        for entry in browse_entries(include_aliases=True):
+            steps = PRESETS[entry["key"]]
+            if len(steps) != 1:
+                continue
+            op = steps[0]["op"]
+            if op in MODEL_OPS or op not in self.tools or op in self.entries:
+                continue
+            group = {
+                "风格光学": "风格",
+                "线条与色块": "线稿",
+                "实用工具": "工具",
+                "抠图与透明": "透明",
+                "颜色明暗": "调色",
+                "平滑与缺陷": "修复",
+                "尺寸几何": "尺寸",
+                "Smoothing and artifacts": "Repair",
+                "Lines and color areas": "Lines",
+                "Style and optics": "Style",
+                "Size and geometry": "Geometry",
+                "Color and tone": "Color",
+            }.get(entry["group"], entry["group"])
+            if group not in self.categories:
+                self.categories.append(group)
+            self.entries[op] = {"name": entry["name"], "group": group}
+            self.pipelines[op] = copy.deepcopy(steps)
+            self.intros[op] = entry["key"]
+        for key, (label, steps) in self.tools.items():
+            if len(steps) != 1 or key in self.entries:
+                continue
+            group = self.categories[1 if key in MODEL_OPS else 2]
+            if key == "aces_tonemap" and is_chinese():
+                label = "色调映射"
+            self.entries[key] = {"name": label, "group": group}
+            self.pipelines[key] = copy.deepcopy(steps)
         self.all_names = list(self.entries)
         self.filtered_names = list(self.all_names)
         self.names = self.filtered_names
         self.category_table: DataTable[Any] = DataTable(id="transform-categories")
         self.table: DataTable[Any] = DataTable(id="transform-presets")
-        self.status = Static("")
+        self.status = Static("", id="transform-status", markup=False)
         self.view = Static("")
         self.intro_view = Static("", id="transform-intro-view")
         self.params_view = Static("", id="transform-params-view", markup=False)
         self.header_title = Static(
-            t(
-                "Transform presets and postprocessing studio (experimental)",
-                "变换预设与后处理工作室（实验性 experimental）",
-            ),
+            t("Postprocess  [dim]experimental[/]", "后处理  [dim]experimental[/]"),
             classes="panel-title",
         )
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="panel", id="transform"):
             yield self.header_title
+            with Horizontal(id="transform-modes"):
+                yield Button(t("Single", "单步"), id="transform-single", variant="primary")
+                yield Button(t("Pipeline L", "流水线 L"), id="transform-pipeline")
+                yield Button(t("Models", "模型"), id="transform-models")
+                yield Button(t("Append A", "加入流水线 A"), id="transform-add")
             with Horizontal(id="transform-content"):
                 with Vertical(id="transform-cat-col"):
                     yield self.category_table
@@ -1437,17 +1492,15 @@ class TransformScreen(Modal[bool]):
                     yield self.status
                     yield ProgressBar(total=None, show_eta=False, id="processing-progress")
             yield Horizontal(
-                Button(t("Pipeline L", "流水线 L"), id="transform-pipeline"),
-                Button(t("Models M", "模型 M"), id="transform-models"),
-                Button(t("Parameters", "参数"), id="transform-params"),
+                Button(t("Edit P", "调参 P"), id="transform-params"),
                 Button(t("Apply", "应用"), id="transform-apply", variant="primary"),
                 Button(t("Cancel", "取消"), id="transform-cancel"),
                 classes="dialog-actions",
             )
             yield Static(
                 t(
-                    "↑↓ presets · c category · L pipeline · p edit · Enter apply · Esc cancel",
-                    "↑↓ 预设 · c 分类 · L 流水线 · p 调参 · Enter 应用 · Esc 取消",
+                    "↑↓ select · Tab category · M add model · Enter apply · Esc close",
+                    "↑↓ 选择 · Tab 分类 · M 添加模型 · Enter 应用 · Esc 返回",
                 ),
                 classes="panel-hint",
             )
@@ -1462,7 +1515,7 @@ class TransformScreen(Modal[bool]):
         self.category_table.move_cursor(row=0)
 
         self.table.cursor_type = "row"
-        self.table.add_columns(t("Preset", "预设"))
+        self.table.add_columns(t("Tool", "处理"))
         self._populate_table()
         self.table.can_focus = False
         self.table.move_cursor(row=0)
@@ -1483,8 +1536,16 @@ class TransformScreen(Modal[bool]):
         event.stop()
         if event.button.id == "transform-pipeline":
             self.action_pipeline()
+        elif event.button.id == "transform-single":
+            self.set_focus(None)
+            self._select_category(0)
+            if self.names and self.names[0] == self.CUSTOM:
+                self._move(1)
+        elif event.button.id == "transform-add":
+            self.action_append_step()
         elif event.button.id == "transform-models":
-            self.action_models()
+            self.set_focus(None)
+            self._select_category(1)
         elif event.button.id == "transform-params":
             self.action_edit_params()
         elif event.button.id == "transform-apply":
@@ -1521,30 +1582,9 @@ class TransformScreen(Modal[bool]):
         self.current_category_idx = index
         self.category_table.move_cursor(row=self.current_category_idx)
         cat_filter = self.categories[self.current_category_idx]
-        if cat_filter in {"全部", "All"}:
-            self.filtered_names = list(self.all_names)
-            self.header_title.update(
-                t(
-                    "Transform presets and postprocessing studio (experimental)",
-                    "变换预设与后处理工作室（实验性 experimental）",
-                )
-            )
-        else:
-            from imagen_cli.application.operator_catalog import featured
-
-            self.filtered_names = [
-                n
-                for n in self.all_names
-                if (featured(n) if index == 1 else self.entries[n]["group"] == cat_filter)
-            ]
-            self.header_title.update(
-                t(
-                    f"Transform presets and postprocessing studio (experimental)"
-                    f"  [dim #b0b7c2]({cat_filter})[/]",
-                    f"变换预设与后处理工作室（实验性 experimental）"
-                    f"  [dim #b0b7c2]({cat_filter})[/]",
-                )
-            )
+        self.filtered_names = [
+            n for n in self.all_names if index == 0 or self.entries[n]["group"] == cat_filter
+        ]
         self.names = self.filtered_names
         self._populate_table()
         if self.names:
@@ -1572,19 +1612,17 @@ class TransformScreen(Modal[bool]):
 
     def _pipeline(self, name: str) -> list[dict[str, Any]]:
         """Edited parameters win; PRESETS is the catalogue default. Never index it eagerly."""
-        return self.pipelines.get(name) or PRESETS[name]
+        return self.pipelines[name] if name in self.pipelines else PRESETS[name]
 
     def _describe_pipeline(self, pipeline: list[dict[str, Any]]) -> str:
-        parts = []
-        for step in pipeline:
-            op = step.get("op", "")
-            params = step.get("params", {})
-            if params:
-                param_str = ", ".join(f"{k}={v}" for k, v in params.items())
-                parts.append(f"• {op}: {param_str}")
-            else:
-                parts.append(f"• {op}")
-        return "\n".join(parts)
+        from .pipeline import step_summary
+
+        if len(pipeline) == 1:
+            return step_summary(pipeline[0])
+        return "\n".join(
+            f"{i:02}  {self.tools[step['op']][0]}  {step_summary(step)}"
+            for i, step in enumerate(pipeline, 1)
+        )
 
     def render_preview(self) -> None:
         row = self.table.cursor_row
@@ -1595,10 +1633,31 @@ class TransformScreen(Modal[bool]):
         pipeline = self._pipeline(name)
         from imagen_cli.application import operator_catalog
 
-        if name == self.CUSTOM:
-            self.intro_view.update(Text(" → ".join(step["op"] for step in pipeline)))
+        custom = name == self.CUSTOM
+        self.query_one("#transform-add", Button).disabled = custom
+        for key, selected in (("single", not custom), ("pipeline", custom)):
+            self.query_one("#transform-" + key, Button).variant = (
+                "primary" if selected else "default"
+            )
+        if custom:
+            self.intro_view.update(Text(" → ".join(self.tools[s["op"]][0] for s in pipeline)))
+        elif name in self.intros:
+            self.intro_view.update(
+                Text.from_markup(operator_catalog.get_intro_text(self.intros[name]))
+            )
         else:
-            self.intro_view.update(Text.from_markup(operator_catalog.get_intro_text(name)))
+            self.intro_view.update(
+                Text(
+                    {
+                        "superres": t(
+                            "Upscale or restore · P choose model", "超分与修复 · P 选模型"
+                        ),
+                        "matte": t("Cutout · P choose model", "抠图 · P 选模型"),
+                        "generative": "SD 1.5 Inpainting · " + t("P configure", "P 设置"),
+                        "instructir": "InstructIR · " + t("P configure", "P 设置"),
+                    }.get(name, display)
+                )
+            )
         try:
             with Image.open(self.path) as opened:
                 source_size = opened.size
@@ -1670,19 +1729,26 @@ class TransformScreen(Modal[bool]):
                 )
                 return
             if any(step["op"] in {"generative", "instructir"} for step in pipeline):
+                if any(
+                    s["op"] in {"generative", "instructir"} and not s["params"].get("model_dir")
+                    for s in pipeline
+                ):
+                    self.status.update(t("enter: choose folder", "enter 选择模型目录"))
+                    return
                 width, height = preview_size(source_size, pipeline)
                 self.status.update(
                     t(
-                        f"Output {width}×{height} · No inference · Enter: review",
-                        f"预计输出 {width}×{height} · 未推理 · Enter 确认许可",
+                        f"{width}×{height} · enter review",
+                        f"预计 {width}×{height} · enter 确认",
                     )
                 )
                 return
             self.status.update(
-                t("Filter preview only · enter reviews models", "仅示意预览 · enter 逐步确认模型")
+                t("Preview only · enter review", "仅示意 · enter 确认模型")
                 if _pipeline_model_family(pipeline)
                 else t(
-                    f"{display} · p parameters · enter apply", f"{display} · p 调参 · enter 应用"
+                    f"{source_size[0]}×{source_size[1]} · enter apply",
+                    f"原图 {source_size[0]}×{source_size[1]} · enter 应用",
                 )
             )
         except (ValueError, KeyError, OSError, RuntimeError, ArithmeticError, TypeError) as error:
@@ -1693,10 +1759,24 @@ class TransformScreen(Modal[bool]):
     def action_models(self) -> None:
         self.action_pipeline(models=True)
 
-    def action_pipeline(self, *, models: bool = False) -> None:
+    def action_append_step(self) -> None:
+        row = self.table.cursor_row
+        if 0 <= row < len(self.names) and self.names[row] != self.CUSTOM:
+            self.action_pipeline(append=self._pipeline(self.names[row]))
+
+    def action_pipeline(
+        self, *, models: bool = False, append: list[dict[str, Any]] | None = None
+    ) -> None:
         if self.running:
             return
+        from imagen_cli.application.postprocess_service import MAX_STEPS
+
         from .pipeline import PipelineScreen
+
+        draft = self.pipelines.get(self.CUSTOM, []) + (append or [])
+        if len(draft) > MAX_STEPS:
+            self.status.update(t(f"Limit: {MAX_STEPS}", f"最多 {MAX_STEPS} 步"))
+            return
 
         def preview_draft(steps: list[dict[str, Any]] | None) -> None:
             if not self.is_mounted or self.running:
@@ -1707,16 +1787,14 @@ class TransformScreen(Modal[bool]):
                 return
             self.pipelines[self.CUSTOM] = steps
             self.entries[self.CUSTOM] = {
-                "name": t(f"My pipeline · {len(steps)}", f"我的流水线 · {len(steps)} 步"),
-                "group": self.categories[2],
+                "name": t(f"Pipeline · {len(steps)}", f"流水线 · {len(steps)} 步"),
+                "group": "",
             }
             if self.CUSTOM not in self.all_names:
                 self.all_names.insert(0, self.CUSTOM)
             self._select_category(0)
 
-        self.app.push_screen(
-            PipelineScreen(self.pipelines.get(self.CUSTOM, []), models=models), preview_draft
-        )
+        self.app.push_screen(PipelineScreen(draft, models=models), preview_draft)
 
     def action_edit_params(self) -> None:
         if self.running:
@@ -1748,9 +1826,7 @@ class TransformScreen(Modal[bool]):
             if updated_pipeline is not None:
                 self.pipelines[name] = updated_pipeline
                 self.render_preview()
-                self.status.update(
-                    t(f"{name} parameters updated · enter apply", f"{name} 参数已更新 · enter 应用")
-                )
+                self.status.update(t("Updated · enter apply", "已更新 · enter 应用"))
 
         self.app.push_screen(ParamEditScreen(display, pipeline), on_saved)
 
@@ -1766,6 +1842,7 @@ class TransformScreen(Modal[bool]):
             check_generative(pipeline)
         except ValueError as error:
             self.status.update(Text(str(error)))
+            self.action_edit_params()
             return
         self._review_steps(copy.deepcopy(pipeline), 0)
 
@@ -4047,15 +4124,19 @@ class WorkbenchApp(App[None]):
     #model-process > .panel-title { height: 1; padding: 0; }
     #model-process #model-list { min-width: 44; }
     .compact #model-process #model-list { min-width: 0; }
-    #transform { width: 92%; max-width: 200; height: 90%; overflow: hidden; }
+    #transform { width: 96%; max-width: 152; height: 94%; padding: 0 1; overflow: hidden; }
+    #transform-modes { height: 1; margin-bottom: 1; }
+    #transform-modes Button { width: auto; min-width: 9; margin-right: 1; }
+    #transform-modes #transform-add { dock: right; margin: 0; }
+    #transform-status { height: 1; color: $ink-soft; overflow: hidden; }
     #pipe-panel { width: 96%; max-width: 120; height: 90%; padding: 1; }
     #pipe-panel #pipe-kind { width: 16; }
     #pipe-panel #pipe-source { width: 1fr; margin: 0 1; }
     #pipe-panel #pipe-steps { height: 1fr; margin: 1 0; }
     #pipe-panel #pipe-status { height: 1; color: $ink-soft; }
     #pipe-panel Button { min-width: 6; width: auto; }
-    #transform-cat-col { width: 18%; min-width: 16; height: 1fr; border-right: solid $line; }
-    #transform-preset-col { width: 33%; min-width: 26; height: 1fr; margin-left: 1; }
+    #transform-cat-col { width: 20; height: 1fr; border-right: solid $line; }
+    #transform-preset-col { width: 30; height: 1fr; margin-left: 1; }
     #transform-categories, #transform-presets { height: 1fr; width: 1fr; }
     #transform-preview-col { width: 1fr; margin-left: 2; height: 1fr; }
     #transform-intro-view {
@@ -4065,6 +4146,7 @@ class WorkbenchApp(App[None]):
     #transform-params-view { height: 4; overflow-y: auto; color: $ink-muted; margin-top: 1; }
     #param-form { max-width: 82; max-height: 88%; overflow-y: auto; }
     #param-form .field-label { width: 24; }
+    #param-form .nudge { width: 4; min-width: 4; margin-left: 1; padding: 0; }
     #param-form .panel-hint { margin-top: 1; }
     #palette-filter { margin-bottom: 1; width: 1fr; }
     ChoiceForm #choice-form { background: $surface; border: solid $line; }
@@ -4123,13 +4205,12 @@ class WorkbenchApp(App[None]):
     .compact .panel { width: 96%; padding: 1; }
     #transform-content { height: 1fr; }
     #transform-preview-col > Static:first-child { height: 1fr; }
-    .compact #transform-content { layout: grid; grid-size: 2; grid-rows: 1fr 2fr; }
-    .compact #transform-preview-col { column-span: 2; width: 1fr; margin-left: 0; }
+    .compact #transform-preview-col { width: 1fr; margin-left: 1; }
     .compact #transform-intro-view { height: 2; max-height: 2; margin: 0; }
     .compact #transform-params-view { height: 1; margin: 0; }
     .compact #transform-preview-col > Static:last-child { height: 1; overflow: hidden; }
-    .compact #transform-cat-col { width: 1fr; min-width: 12; }
-    .compact #transform-preset-col { width: 1fr; min-width: 18; }
+    .compact #transform-cat-col { width: 14; }
+    .compact #transform-preset-col { width: 21; }
     .compact .sidebar-actions Button { padding: 0; }
     .compact .sidebar-actions #action-providers { width: 13; }
     """

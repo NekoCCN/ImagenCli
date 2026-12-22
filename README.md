@@ -1061,7 +1061,7 @@ imagen tui
 
 ## What's new
 
-The current release is [v0.1.41](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.41).
+The current release is [v0.1.42](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.42).
 
 - **Image export** converts individual images or whole folders. Use `--percent 50` to halve dimensions or `--max-percent 50` to cap the file size at half the original.
 - **Animation and video**: map alpha, extract frames, convert GIF, APNG and animated WebP, or trim video in **More → Export video / GIF**.

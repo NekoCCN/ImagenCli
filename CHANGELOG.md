@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.42
+
+### 中文
+
+- 按 `t` 打开后处理。「单步」集中展示基础处理和模型，按 `A` 将当前设置加入流水线。
+- 按 `L` 编排流水线。`A` 追加，`I` 在选中步骤后插入，`D` 复制，`Enter` 调参。
+- 调参时点击 `−` / `+` 或按 `Ctrl+↑↓` 微调数值，`Ctrl+Enter` 保存。
+
+### English
+
+- Press `t` to browse tools and models together in Single mode. Press `A` to add the current settings to a pipeline.
+- Press `L` to edit the pipeline. Use `A` to append, `I` to insert after the selected step, `D` to duplicate and `Enter` to edit.
+- Adjust numbers with `−` / `+` or `Ctrl+↑↓`. Save with `Ctrl+Enter`.
+
 ## 0.1.41
 
 ### 中文

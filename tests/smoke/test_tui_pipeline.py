@@ -14,6 +14,47 @@ from imagen_cli.cli.tui.app import Deps, ResultScreen, TransformScreen, Workbenc
 from tests.smoke.test_tui import until  # noqa: E402
 
 
+def test_single_tools_feed_editable_pipeline(tmp_path):
+    from imagen_cli.cli.tui.pipeline import MODEL_OPS
+
+    source = tmp_path / "photo.png"
+    Image.new("RGB", (32, 24)).save(source)
+
+    async def run():
+        with Container(workspace=str(tmp_path / "ws")) as container:
+            deps = Deps(container.repositories, container.artifact_store)
+            app = WorkbenchApp(deps)
+            async with app.run_test(size=(80, 24)) as pilot:
+                studio = TransformScreen(deps, None, None, source)
+                await app.push_screen(studio)
+                await pilot.pause()
+                assert not any("配方" in group for group in studio.categories)
+                assert set(MODEL_OPS) <= {studio._pipeline(n)[0]["op"] for n in studio.names}
+                assert all(len(studio._pipeline(n)) == 1 for n in studio.names)
+                assert await pilot.click("#transform-models")
+                await until(pilot, lambda: studio.current_category_idx == 1)
+                assert all(studio._pipeline(n)[0]["op"] in MODEL_OPS for n in studio.names)
+                assert await pilot.click("#transform-add")
+                await until(pilot, lambda: bool(app.screen.query("#pipe-steps")))
+                editor = app.screen
+                assert len(editor.steps) == 1 and editor.steps[0]["op"] in MODEL_OPS
+                editor.source.value = "invert"
+                await pilot.press("a", "up")
+                editor.source.value = "brightness"
+                await pilot.press("i", "enter")
+                await until(pilot, lambda: bool(app.screen.query("#f_0_factor")))
+                await pilot.press("ctrl+up", "enter")
+                assert app.screen.query("#f_0_factor")
+                await pilot.press("ctrl+enter")
+                await until(pilot, lambda: app.screen is editor)
+                assert editor.steps[1] == {"op": "brightness", "params": {"factor": 1.2}}
+                assert editor.steps[2]["op"] == "invert"
+                await pilot.press("d", "delete", "escape")
+                assert app.screen is studio and studio.CUSTOM not in studio.pipelines
+
+    asyncio.run(run())
+
+
 def test_mixed_pipeline_confirms_each_model_without_changing_draft(tmp_path):
     from imagen_cli.cli.tui.app import LocalModelScreen
 

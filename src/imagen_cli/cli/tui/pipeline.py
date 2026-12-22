@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
+from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
@@ -55,6 +56,26 @@ def check_generative(steps: Steps) -> None:
 def preview_size(size: tuple[int, int], steps: Steps) -> tuple[int, int]:
     """Predict the composer's geometry without allocating output pixels or running models."""
     return postprocess_service.check_budget(size, steps, allow_large=True)
+
+
+def step_summary(step: dict[str, Any]) -> str:
+    op, params = step["op"], step.get("params", {})
+    if op in {"generative", "instructir"}:
+        mode = params.get("task") or generative_mode(params.get("mode", "redraw"))
+        model = "InstructIR" if op == "instructir" else "SD 1.5"
+        return f"{model} · {mode}" + (
+            "" if params.get("model_dir") else t(" · P folder", " · P 选目录")
+        )
+    if op in MODEL_OPS:
+        return f"{params.get('model', '')} · {params.get('backend', 'auto')}"
+    item = operator_catalog.get_operator_item(op)
+    labels = (
+        {p.name: p.label for p in operator_catalog.localized_operator(item).parameters}
+        if item
+        else {}
+    )
+    values = [f"{labels[k]} {v}" if k in labels else str(v) for k, v in params.items()]
+    return " · ".join(values[:3]) + (" …" if len(values) > 3 else "")
 
 
 def components() -> dict[str, tuple[str, Steps]]:
@@ -108,6 +129,8 @@ def components() -> dict[str, tuple[str, Steps]]:
 class PipelineScreen(Modal[Steps | None]):
     BINDINGS = [
         Binding("a,A", "add", "Add"),
+        Binding("i,I", "insert", "Insert"),
+        Binding("d,D", "duplicate", "Duplicate"),
         Binding("p,P", "edit", "Parameters"),
         Binding("ctrl+up", "move(-1)", "Up"),
         Binding("ctrl+down", "move(1)", "Down"),
@@ -142,41 +165,43 @@ class PipelineScreen(Modal[Steps | None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="panel", id="pipe-panel"):
-            yield Static(t("Processing pipeline", "后处理流水线"), classes="panel-title")
+            yield Static(t("Pipeline", "流水线"), classes="panel-title")
             with Horizontal(classes="field"):
                 yield Select[str](
                     [
-                        (t("Operations", "基础操作"), "ops"),
-                        (t("Models", "本机模型"), "models"),
-                        (t("Favorites", "精选预设"), "featured"),
-                        (t("All recipes", "全部预设"), "recipes"),
+                        (t("Tools", "基础"), "ops"),
+                        (t("Models", "模型"), "models"),
+                        (t("Featured", "精选"), "featured"),
+                        (t("Presets", "预设"), "recipes"),
                     ],
                     value=self.initial_group,
                     allow_blank=False,
                     id="pipe-kind",
                 )
                 yield self.source
-                yield Button(t("Add A", "添加 A"), id="pipe-add")
+                yield Button(t("Append A", "追加 A"), id="pipe-add")
+                yield Button(t("Insert I", "插入 I"), id="pipe-insert")
             yield self.table
             yield self.status
             with Horizontal(classes="dialog-actions"):
                 yield Button(t("Edit P", "调参 P"), id="pipe-edit")
-                yield Button(t("Move up", "上移"), id="pipe-up")
-                yield Button(t("Move down", "下移"), id="pipe-down")
+                yield Button(t("Copy D", "复制 D"), id="pipe-copy")
+                yield Button("↑", id="pipe-up")
+                yield Button("↓", id="pipe-down")
                 yield Button(t("Remove", "移除"), id="pipe-remove")
                 yield Button(t("Preview", "预览"), id="pipe-use", variant="primary")
                 yield Button(t("Cancel", "取消"), id="pipe-cancel")
             yield Static(
                 t(
-                    "Ctrl+↑↓ reorder · Del remove · Esc discard",
-                    "Ctrl+↑↓ 排序 · Del 移除 · Esc 放弃修改",
+                    "Enter edit · Ctrl+↑↓ move · Del remove · Ctrl+Enter preview",
+                    "Enter 调参 · Ctrl+↑↓ 排序 · Del 移除 · Ctrl+Enter 预览",
                 ),
                 classes="panel-hint",
             )
 
     def on_mount(self) -> None:
         self.table.add_columns("#", t("Operation", "操作"), t("Parameters", "参数"))
-        self.refresh_steps(0)
+        self.refresh_steps(max(0, len(self.steps) - 1))
         if not self.steps:
             self.source.focus()
 
@@ -188,24 +213,19 @@ class PipelineScreen(Modal[Steps | None]):
         self.table.clear()
         for index, step in enumerate(self.steps, 1):
             label = self.items[step["op"]][0].split(" (", 1)[0]
-            values = ", ".join(f"{k}={v}" for k, v in step.get("params", {}).items())
-            if step["op"] in {"generative", "instructir"}:
-                params = step.get("params", {})
-                mode = params.get("task") or generative_mode(params.get("mode", "redraw"))
-                folder = params.get("model_dir") or t("P: choose folder", "P 选择目录")
-                values = f"{mode} · {folder}"
-            self.table.add_row(str(index), label, values or t("Default", "默认"))
+            values = step_summary(step)
+            self.table.add_row(f"{index:02}", label, Text(values or t("Default", "默认")))
         count = len(self.steps)
         models = sum(step["op"] in MODEL_OPS for step in self.steps)
         self.status.update(
             t(
-                f"{count}/{MAX_STEPS} steps · {models} models · top to bottom",
-                f"{count}/{MAX_STEPS} 步 · {models} 个模型 · 从上到下依次执行",
+                f"{count}/{MAX_STEPS} steps · {models} models",
+                f"{count}/{MAX_STEPS} 步 · {models} 个模型",
             )
             if count
-            else t("Add an operation or a recipe to begin.", "添加基础操作或组合预设开始编排。")
+            else t("Choose a tool, model or preset above", "从上方添加处理、模型或预设")
         )
-        for key in ("edit", "up", "down", "remove", "use"):
+        for key in ("edit", "copy", "up", "down", "remove", "use"):
             self.query_one("#pipe-" + key, Button).disabled = not count
         if count:
             self.table.move_cursor(row=min(row, count - 1))
@@ -214,14 +234,30 @@ class PipelineScreen(Modal[Steps | None]):
             self.source.focus()
 
     def action_add(self) -> None:
-        if not isinstance(self.source.value, str):
-            return
-        steps = self.items[self.source.value][1]
+        if isinstance(self.source.value, str):
+            self._insert(len(self.steps), self.items[self.source.value][1])
+
+    def action_insert(self) -> None:
+        if isinstance(self.source.value, str):
+            self._insert(
+                self.table.cursor_row + 1 if self.steps else 0, self.items[self.source.value][1]
+            )
+
+    def action_duplicate(self) -> None:
+        if self.steps:
+            row = self.table.cursor_row
+            self._insert(row + 1, [self.steps[row]])
+
+    def _insert(self, row: int, steps: Steps) -> None:
         if len(self.steps) + len(steps) > MAX_STEPS:
             self.status.update(t(f"At most {MAX_STEPS} steps", f"最多添加 {MAX_STEPS} 步"))
             return
-        self.steps.extend(deepcopy(steps))
-        self.refresh_steps(len(self.steps) - 1)
+        self.steps[row:row] = deepcopy(steps)
+        self.refresh_steps(row + len(steps) - 1)
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        event.stop()
+        self.action_edit()
 
     def action_move(self, delta: int) -> None:
         row = self.table.cursor_row
@@ -275,6 +311,8 @@ class PipelineScreen(Modal[Steps | None]):
         event.stop()
         actions = {
             "pipe-add": self.action_add,
+            "pipe-insert": self.action_insert,
+            "pipe-copy": self.action_duplicate,
             "pipe-edit": self.action_edit,
             "pipe-up": lambda: self.action_move(-1),
             "pipe-down": lambda: self.action_move(1),
