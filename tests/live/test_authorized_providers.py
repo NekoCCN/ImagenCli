@@ -92,7 +92,7 @@ def test_local_gateway_generate_resume_edit(tmp_path):
         if evidence:
             cli("session", "resume", "live-demo")
             args += ["--input", "artifact:" + evidence[0]["id"]]
-        plan = cli(*args, expected=6)["plan"]
+        plan = cli(*args, "--plan-only", expected=6)["plan"]
         cli("plan", "approve", plan["id"], "--digest", plan["plan_digest"])
         result = cli("plan", "execute", plan["id"])
         assert result["job"]["state"] == "succeeded"

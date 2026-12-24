@@ -18,6 +18,7 @@ from imagen_cli.providers.base import (
     ProviderFailure,
     ValidatedRequest,
 )
+from imagen_cli.providers.routes import edit_input_limit
 from imagen_cli.providers.vocabulary import check, serves
 from imagen_cli.storage.private_state import PrivateStateStore
 
@@ -108,6 +109,8 @@ class GeminiAdapter:
         if request.operation == "generate" and (request.inputs or request.native_context):
             raise ProviderFailure("validation_error")
         if request.operation == "edit" and not (request.inputs or request.native_context):
+            raise ProviderFailure("validation_error")
+        if len(request.inputs) > edit_input_limit("gemini", "generate_content", request.model):
             raise ProviderFailure("validation_error")
         if sum(len(image) for image in request.inputs) > 256 * 1024 * 1024:
             raise ProviderFailure("validation_error")

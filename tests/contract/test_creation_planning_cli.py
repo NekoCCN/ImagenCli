@@ -63,7 +63,7 @@ def test_unapproved_creation_returns_reviewable_plan_without_dispatch(tmp_path):
     workspace = tmp_path / "work"
     prompt = seed(workspace, tmp_path)
     code, result = invoke(workspace, "generate", "--session", "poster", "--prompt-file",
-                          str(prompt))
+                          str(prompt), "--plan-only")
     assert code == 6
     assert result["status"] == "approval_required"
     validate(result, discover("generate")["output_schema"])
@@ -162,3 +162,64 @@ def test_invalid_later_input_does_not_publish_earlier_input(tmp_path, png_bytes)
         assert container.repositories.list("artifacts") == []
         assert container.repositories.list("plans") == []
 
+
+@pytest.mark.parametrize(
+    ("command", "amount", "hint"),
+    [
+        ("generate", 2, "edit"),
+        ("edit", 17, "16"),
+    ],
+)
+def test_refuse_unsendable_inputs_before_staging(tmp_path, png_bytes, command, amount, hint):
+    workspace = tmp_path / "work"
+    import json
+
+    seed(workspace, tmp_path)
+    source = tmp_path / "input.png"
+    source.write_bytes(png_bytes)
+    request = tmp_path / "request.json"
+    request.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "operation": command,
+                "session": "poster",
+                "prompt": "test",
+                "inputs": [f"file:{source}"] * amount,
+            }
+        ),
+        encoding="utf-8",
+    )
+    code, result = invoke(workspace, command, "--input-json", str(request), "--dry-run")
+    assert code == 2 and result["status"] == "validation_error"
+    assert hint in result["error"]["message"]
+    with Container(workspace=str(workspace)) as container:
+        assert not container.repositories.list("artifacts")
+        assert not container.repositories.list("plans")
+        assert not container.repositories.list("jobs")
+
+
+def test_edit_rejects_unsupported_second_format_before_staging(tmp_path, png_bytes):
+    from PIL import Image
+
+    workspace = tmp_path / "work"
+    prompt = seed(workspace, tmp_path)
+    first, second = tmp_path / "1.png", tmp_path / "2.png"
+    first.write_bytes(png_bytes)
+    Image.new("RGB", (2, 2)).save(second, "BMP")
+    code, result = invoke(
+        workspace,
+        "edit",
+        "--session",
+        "poster",
+        "--prompt-file",
+        str(prompt),
+        "--input",
+        f"file:{first}",
+        "--input",
+        f"file:{second}",
+        "--dry-run",
+    )
+    assert code == 2 and "2" in result["error"]["message"]
+    with Container(workspace=str(workspace)) as container:
+        assert not container.repositories.list("artifacts")

@@ -39,8 +39,11 @@ COMMANDS = {
         *(
             Command(name, summary, available=True)
             for name, summary in (
-                ("generate", "生成执行计划并要求批准；--async 入队由本地 worker 执行"),
-                ("edit", "冻结输入并生成编辑计划；--async 入队由本地 worker 执行"),
+                (
+                    "generate",
+                    "直接生成，带图则编辑；--dry-run 预览，--plan-only 待批准，--async 入队",
+                ),
+                ("edit", "按输入顺序直接编辑；--dry-run 预览，--plan-only 待批准，--async 入队"),
                 ("vibe plan", "离线准备 Vibe 编码计划；可能单独收费，金额未知"),
                 ("vibe execute", "凭精确摘要执行一次 Vibe 编码；不自动重试"),
                 ("vibe status", "查看 Vibe 准备状态；不发送请求"),
@@ -75,7 +78,7 @@ COMMANDS = {
                 ("worker status", "查看持久 worker 与启动身份；不派发创建"),
                 ("worker start", "在支持的平台启动隔离 worker，执行 async 队列并维持心跳"),
                 ("worker recover", "仅接管过期租约做观察/恢复；不重发创建"),
-                ("batch submit", "先离线校验子请求且要求会话各不相同，再按并发上限执行"),
+                ("batch submit", "用 --yes 确认批量执行；先离线校验，子请求会话必须各不相同"),
                 ("batch get", "查看批次汇总与全部子任务事实；不改变子任务"),
                 ("batch wait", "有界等待批次汇总；不重试子任务"),
                 ("asset gc", "dry-run 列出未被引用的受管产物；--plan --yes 仅确认该清单"),
@@ -163,9 +166,9 @@ _SUMMARY_EN = {
     "vibe status": "Observe persisted Vibe preparation; sends no request",
     "help": "Show command help; --agent returns the safe-call manual",
     "schema": "Inspect input, output, defaults and delivery status offline",
-    "generate": "Create an execution plan requiring approval; --async queues it for the "
-    "local worker",
-    "edit": "Freeze inputs and create an edit plan; --async queues it for the local worker",
+    "generate": "Generate now or edit attached images; --dry-run previews, --plan-only requests "
+    "approval, --async queues",
+    "edit": "Edit images now; --dry-run previews, --plan-only requests approval, --async queues",
     "plan show": "Show a persisted execution plan; sends no request",
     "plan approve": "Approve a plan digest explicitly; sends no request",
     "plan execute": "Execute an approved plan; sends at most one provider creation request",
@@ -205,8 +208,7 @@ _SUMMARY_EN = {
     "and keep a heartbeat",
     "worker recover": "Take over expired leases for observation/recovery only; "
     "never resends creation",
-    "batch submit": "Require distinct sessions and validate every child offline before executing "
-    "up to the concurrency limit",
+    "batch submit": "Confirm with --yes; validate all children in distinct sessions before sending",
     "batch get": "Show the batch summary and every child job's facts; does not change children",
     "batch wait": "Wait for the batch summary with a bound; does not retry children",
     "asset gc": "Dry-run lists unreferenced managed artifacts; --plan --yes confirms only "
@@ -396,10 +398,24 @@ def _creation_schema(operation: str | None = None) -> dict[str, Any]:
         properties[field] = properties[field]["anyOf"][0]
     for field, description in _geometry_descriptions().items():
         properties[field]["description"] = description
+    properties["prompt"]["description"] = i18n.t(
+        "Use --prompt TEXT, --prompt-file PATH or --prompt-stdin, never together.",
+        "提示词三选一：--prompt 文本、--prompt-file 路径、--prompt-stdin。",
+    )
+    properties["inputs"]["description"] = i18n.t(
+        "Attach in order: --input a.png --input b.jpg. With flags, generate plus inputs "
+        "runs an edit; queue explicitly with edit --async. JSON: use edit and file:PATH "
+        "or artifact:ID. OpenAI: 16 max; Gemini 3 / Nano Banana 2.1: 14 max; Gemini 2.5 "
+        "Flash Image: 3 recommended; NovelAI: one primary. count sets outputs.",
+        "按顺序附图：--input a.png --input b.jpg。generate 带图执行 edit，入队请用 edit --async。"
+        "JSON 用 edit 和 file:路径 或 artifact:ID。OpenAI 最多 16 张，Gemini 3 和 Nano Banana 2.1 "
+        "最多 14 张，Gemini 2.5 Flash Image 建议 3 张以内，NovelAI 限 1 张主图。count 是输出数。",
+    )
     schema["allOf"] = [
         {
             "if": {"properties": {"operation": {"const": "edit"}}},
             "then": {"required": ["inputs"], "properties": {"inputs": {"minItems": 1}}},
+            "else": {"properties": {"inputs": {"maxItems": 0}}},
         },
         {
             "if": {"required": ["retry_of_job_id"]},
@@ -412,6 +428,11 @@ def _creation_schema(operation: str | None = None) -> dict[str, Any]:
     ]
     if operation is not None:
         properties["operation"] = {"const": operation}
+    if operation == "edit":
+        schema["required"].append("inputs")
+        properties["inputs"]["minItems"] = 1
+    elif operation == "generate":
+        properties["inputs"]["maxItems"] = 0
     return schema
 
 
@@ -1789,6 +1810,7 @@ def _data_schema(command: Command) -> dict[str, Any]:
                 "plan": {"type": "object"},
                 "job": {"type": "object"},
                 "turn": {"type": "object"},
+                "artifacts": {"type": "array", "items": {"type": "object"}},
             }
         )
     if command.name == "worker status":

@@ -405,8 +405,11 @@ def _import_line(data: dict[str, Any]) -> str | None:
 
 
 def _reference_lines(plan: dict[str, Any]) -> list[str]:
-    references = (plan.get("portable_context") or {}).get("references", [])
+    context = plan.get("portable_context") or {}
+    references = context.get("references", [])
     lines = []
+    for index, identity in enumerate(context.get("input_artifact_ids", []), 1):
+        lines.append(t(f"Input {index}: {identity}", f"输入图 {index}：{identity}"))
     target = plan.get("target_snapshot") or {}
     options = target.get("novelai_options")
     if isinstance(options, dict):
@@ -650,8 +653,18 @@ def _error_lines(value: dict[str, Any]) -> list[str]:
     return lines + [t(f"status: {status}", f"状态：{status}")]
 
 
+def _pending_creation(value: dict[str, Any]) -> bool:
+    plan = (value.get("data") or {}).get("plan")
+    return (
+        value.get("status") == "approval_required"
+        and isinstance(plan, dict)
+        and plan.get("operation") in ("generate", "edit")
+        and bool(plan.get("plan_digest"))
+    )
+
+
 def _plain(value: dict[str, Any], width: int) -> list[str]:
-    if not value.get("ok"):
+    if not value.get("ok") and not _pending_creation(value):
         wrapped: list[str] = []
         for line in _error_lines(value):
             wrapped.extend(
@@ -660,6 +673,8 @@ def _plain(value: dict[str, Any], width: int) -> list[str]:
             )
         return wrapped
     lines = _plain_lines(value)
+    if _pending_creation(value):
+        lines.insert(0, t("Pending approval", "待批准"))
     file_prefix = t("File: ", "文件：")
     wrapped = []
     for line in lines:
@@ -678,7 +693,7 @@ def _rich(value: dict[str, Any], console: Any) -> None:
     from rich.panel import Panel
     from rich.table import Table
 
-    if not value.get("ok"):
+    if not value.get("ok") and not _pending_creation(value):
         body = "\n".join(
             [
                 f"[bold]{line}[/bold]" if index == 0 else f"[cyan]{line}[/cyan]"
@@ -712,7 +727,8 @@ def _rich(value: dict[str, Any], console: Any) -> None:
                 f"[cyan]imagen plan approve {plan['id']} --digest {plan['plan_digest']}[/cyan]"
             )
         lines.extend(_reference_lines(plan))
-        console.print(Panel("\n".join(lines), title=t("Plan", "计划"), border_style="blue"))
+        title = t("Pending approval", "待批准") if _pending_creation(value) else t("Plan", "计划")
+        console.print(Panel("\n".join(lines), title=title, border_style="blue"))
     job = data.get("job") or {}
     if job:
         style = _STATE_STYLE.get(str(job.get("state")), "white")

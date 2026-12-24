@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
 import math
 import mimetypes
 import sqlite3
@@ -11,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Event
 from typing import Any, cast
 
@@ -43,6 +45,7 @@ from imagen_cli.storage.private_state import PrivateStateStore
 from imagen_cli.storage.repositories import Repositories
 
 from . import preview
+from .edit_inputs import creation_operation
 from .forms import ChoiceForm, CreationForm, ModelUseForm, ProviderForm, SheetForm
 from .gpu_form import GPUForm
 from .guidance import browse_generative, guide_label
@@ -2915,7 +2918,25 @@ class PlanScreen(Modal[str]):
         self.running = False
         self.status = Static("")
 
+    def _images(self) -> str:
+        context = self.plan.get("portable_context") or {}
+        inputs = context.get("input_artifact_ids") or []
+        references = context.get("references") or []
+        count = (self.plan.get("normalized_parameters") or {}).get("count", 1)
+        lines = [
+            t(
+                f"Inputs {len(inputs)} · References {len(references)} · Outputs {count}",
+                f"输入 {len(inputs)} · 参考 {len(references)} · 输出 {count}",
+            )
+        ]
+        for index, identity in enumerate(inputs, 1):
+            lines.append(f"{index:02}  {identity}")
+        for index, ref in enumerate(references, 1):
+            lines.append(f"{ref['kind']} {index:02}  {ref['artifact_id']}")
+        return "\n".join(lines)
+
     def compose(self) -> ComposeResult:
+        target = self.plan.get("target_snapshot") or {}
         yield Vertical(
             Static(t("Execution plan", "执行计划"), classes="panel-title"),
             Static(
@@ -2924,7 +2945,12 @@ class PlanScreen(Modal[str]):
                     f"Operation {self.plan.get('operation')} · Model {self.plan.get('model')}",
                     f"计划 {self.plan.get('id')}\n"
                     f"操作 {self.plan.get('operation')} · 模型 {self.plan.get('model')}",
-                )
+                ),
+                markup=False,
+            ),
+            Static(str(target.get("endpoint_origin", "")), markup=False),
+            VerticalScroll(
+                Static(self._images(), id="plan-images", markup=False), id="plan-review"
             ),
             Static(
                 t(f"Digest {self.plan.get('plan_digest')}", f"摘要 {self.plan.get('plan_digest')}"),
@@ -3843,6 +3869,9 @@ def _control_options(base: SharedOptions | None, overrides: dict[str, Any]) -> S
 
 def _creation_arguments(values: dict[str, str], operation: str, session: str) -> dict[str, Any]:
     """Creation arguments from a form; empty geometry fields stay unsent."""
+    operation = creation_operation(
+        operation, bool(values.get("inputs") or values.get("nai_primary"))
+    )
     arguments: dict[str, Any] = {
         "schema_version": 1,
         "operation": operation,
@@ -3850,12 +3879,14 @@ def _creation_arguments(values: dict[str, str], operation: str, session: str) ->
         "prompt": values["prompt"],
         "count": int(values.get("count", "1")),
     }
+    if "inputs" in values:
+        if values.get("nai_primary"):
+            raise ValueError(t("Conflicting edit inputs", "编辑输入图冲突"))
+        arguments["inputs"] = json.loads(values["inputs"])
     if any(key.startswith("nai_") for key in values):
         from .novelai_forms import parameters, reference
 
         if values.get("nai_primary"):
-            operation = "edit"
-            arguments["operation"] = operation
             arguments["inputs"] = ["artifact:" + values["nai_primary"]]
         arguments["provider_params"] = parameters(
             values, operation=operation, model=values.get("model", "")
@@ -4150,6 +4181,14 @@ class WorkbenchApp(App[None]):
     #param-form .panel-hint { margin-top: 1; }
     #palette-filter { margin-bottom: 1; width: 1fr; }
     ChoiceForm #choice-form { background: $surface; border: solid $line; }
+    EditInputs { height: auto; margin-bottom: 1; }
+    EditInputs Button { width: auto; min-width: 6; margin-right: 1; }
+    .compact EditInputs Button { padding: 0; }
+    #edit-limit { color: $ink-soft; }
+    #edit-limit.over-limit { color: $warning; }
+    #edit-inputs { height: 5; }
+    #edit-artifacts { height: 1fr; }
+    #plan-review { height: auto; max-height: 5; color: $ink-soft; }
     #form-status { color: $ink; text-style: bold; }
     SelectCurrent, Select > SelectCurrent {
         background: transparent; color: $ink; border: none; height: 1; padding: 0 1;
@@ -4280,10 +4319,25 @@ class WorkbenchApp(App[None]):
         self.film_items: list[dict[str, Any]] = []
         self.film_index = -1
         self.planning = False
+        self._clipboard_images: TemporaryDirectory[str] | None = None
         self._name_width = 12
         self.meta_base = ""
         self._preview_cache: dict[tuple[str, int, int, float], str] = {}
         self._preview_request_id: int = 0
+
+    def save_clipboard_image(self, png: bytes) -> Path:
+        if self._clipboard_images is None:
+            self._clipboard_images = TemporaryDirectory(prefix="imagen-paste-")
+        with NamedTemporaryFile(
+            dir=self._clipboard_images.name, prefix="paste-", suffix=".png", delete=False
+        ) as image:
+            image.write(png)
+            return Path(image.name)
+
+    def on_unmount(self) -> None:
+        if self._clipboard_images is not None:
+            self._clipboard_images.cleanup()
+            self._clipboard_images = None
 
     def compose(self) -> ComposeResult:
         yield Horizontal(
@@ -4525,7 +4579,10 @@ class WorkbenchApp(App[None]):
         self.show_detail()
 
     def _sync_actions(self) -> None:
-        for identity in ("edit", "open", "save"):
+        self.query_one("#action-edit", Button).disabled = (
+            self.current is None or self.deps.execute is None
+        )
+        for identity in ("open", "save"):
             self.query_one(f"#action-{identity}", Button).disabled = not self.film_items
         self.query_one("#action-model-process", Button).disabled = (
             not self.film_items and self.deps.execute is None
@@ -4634,8 +4691,8 @@ class WorkbenchApp(App[None]):
             self.preview.update(
                 Text(
                     t(
-                        "No artifacts yet\n\nPress g to generate the first image",
-                        "尚无产物\n\n按 g 生成第一张图",
+                        "No artifacts yet\n\ng  Generate  ·  m  Edit a file",
+                        "尚无产物\n\ng  生成  ·  m  编辑本机图片",
                     ),
                     justify="center",
                 )
@@ -4789,13 +4846,19 @@ class WorkbenchApp(App[None]):
                     "ok",
                 )
 
+        self._say(
+            t("Preview ready", "预览完成")
+            if status == "planned"
+            else t("Plan ready", "计划已生成"),
+            "info",
+        )
         self.push_screen(PlanScreen(self.deps, plan, timeout), finished)
 
     def action_more(self) -> None:
         no_image = self._current_artifact() is None
         no_session = self.current is None
         rows = [
-            ("edit", t("Edit image", "编辑图片"), "m", no_image),
+            ("edit", t("Edit image", "编辑图片"), "m", no_session or self.deps.execute is None),
             (
                 "model_process",
                 t("Model processing", "模型处理"),
@@ -4963,6 +5026,9 @@ class WorkbenchApp(App[None]):
         self.push_screen(CommandPaletteScreen(), chosen)
 
     def _open_command(self, command: str) -> None:
+        if command in {"generate", "edit"}:
+            self._compose_image(command)
+            return
         if command == "skills" or command.startswith("skills "):
             self.action_skills()
             return
@@ -5063,7 +5129,9 @@ class WorkbenchApp(App[None]):
 
                 def confirmed(answer: bool | None) -> None:
                     if answer is True:
-                        self._run_command(command, arguments, options)
+                        self._run_command(
+                            command, arguments, _control_options(options, {"yes": True})
+                        )
 
                 self.push_screen(
                     ConfirmScreen(
@@ -5300,10 +5368,14 @@ class WorkbenchApp(App[None]):
             for row in self._session_rows()
         ]
 
-    def _artifact_choices(self, session: str | None = None) -> list[tuple[str, str]]:
+    def _artifact_choices(
+        self, session: str | None = None, *, images_only: bool = False
+    ) -> list[tuple[str, str]]:
         """One session's outputs, numbered the way the film strip numbers them."""
         choices = []
         for index, item in enumerate(self._load_artifacts(session)):
+            if images_only and str(item.get("media_type", "")).startswith("video/"):
+                continue
             width, height = item["width"], item["height"]
             label = " ".join(
                 part
@@ -5475,6 +5547,15 @@ class WorkbenchApp(App[None]):
     ) -> CreationForm:
         profiles = queries.iter_all(self.deps.repositories, "profiles")
         models = self._declared_models()
+        artifacts = self._artifact_choices(images_only=True)
+        inputs: list[str] | None = [] if any(name == "prompt" for name, _, _ in fields) else None
+        if operation == "edit":
+            selected = self._current_artifact()
+            inputs = (
+                ["artifact:" + selected[0]]
+                if selected and any(value == selected[0] for _, value in artifacts)
+                else []
+            )
 
         def fetch_models(identity: str) -> list[str]:
             from functools import partial
@@ -5507,7 +5588,8 @@ class WorkbenchApp(App[None]):
             optional=optional,
             fetch_models=fetch_models,
             add_profile=self.action_providers,
-            artifacts=self._artifact_choices(),
+            artifacts=artifacts,
+            edit_inputs=inputs,
             vibe_action=lambda action: self._open_command("vibe " + action),
         )
 
@@ -5598,8 +5680,8 @@ class WorkbenchApp(App[None]):
             )
             return
         self.planning = True
-        self._say(t("Planning…", "规划中…"), "info")
-        self._plan_creation(operation, arguments, label, options)
+        self._say(t(f"Running {operation}…", f"正在{label}…"), "info")
+        self._plan_creation(operation, arguments, label, options, language())
 
     @work(thread=True, group="creation", exclusive=True)
     def _plan_creation(
@@ -5607,16 +5689,21 @@ class WorkbenchApp(App[None]):
         operation: str,
         arguments: dict[str, Any],
         label: str,
-        options: SharedOptions | None = None,
+        options: SharedOptions | None,
+        locale: str,
     ) -> None:
+        token = set_language(locale)
         try:
-            status, data = _executor(self.deps, options)(operation, arguments)
-        except Exception as error:  # noqa: BLE001 - surfaced in the panel
-            self.call_from_thread(self._plan_failed, label, _sanitize(error))
-            return
-        self.call_from_thread(
-            self._plan_ready, status, data, label, options.timeout if options else None
-        )
+            try:
+                status, data = _executor(self.deps, options)(operation, arguments)
+            except Exception as error:  # noqa: BLE001 - surfaced in the panel
+                self.call_from_thread(self._plan_failed, label, _sanitize(error))
+                return
+            self.call_from_thread(
+                self._plan_ready, status, data, label, options.timeout if options else None
+            )
+        finally:
+            reset_language(token)
 
     def _plan_failed(self, label: str, message: str) -> None:
         self.planning = False
@@ -5626,13 +5713,29 @@ class WorkbenchApp(App[None]):
         self, status: str, data: dict[str, Any], label: str, timeout: int | None = None
     ) -> None:
         self.planning = False
+        if data.get("job"):
+            active = self.current
+            self.refresh_rows()
+            self.show_detail()
+            if data.get("artifacts") and self.current == active:
+                target = data["artifacts"][-1]["id"]
+                for index, item in enumerate(self.film_items):
+                    if item["id"] == target:
+                        self._select_artifact(index)
+                        break
+            if status != "succeeded":
+                self.push_screen(ResultScreen(label, status, data))
         self._push_plan(status, data, label, timeout)
 
     def action_generate(self) -> None:
+        self._compose_image("generate")
+
+    def action_edit(self) -> None:
+        self._compose_image("edit")
+
+    def _compose_image(self, operation: str) -> None:
         if self.current is None:
-            self._say(
-                t("No sessions yet; press n to create one", "尚无会话；按 n 新建后再生成"), "info"
-            )
+            self._say(t("Open a session first", "请先打开会话"), "info")
             return
         session = self.deps.repositories.get("sessions", self.current)
         if session is None:
@@ -5644,17 +5747,32 @@ class WorkbenchApp(App[None]):
         def done(values: dict[str, str] | None) -> None:
             if not values or self.deps.execute is None:
                 return
-            arguments = _creation_arguments(values, "generate", session["name"])
-            options = _control_options(self.deps.options, _convert_controls(values))
-            self._run_creation(arguments["operation"], arguments, t("Generate", "生成"), options)
+            arguments = _creation_arguments(values, operation, session["id"])
+            delivery = values.get("delivery", "run")
+            controls = _convert_controls(values)
+            if delivery != "run":
+                controls["async_" if delivery == "async" else delivery] = True
+            options = _control_options(self.deps.options, controls)
+            label = t("Edit", "编辑") if arguments["operation"] == "edit" else t("Generate", "生成")
+            self._run_creation(arguments["operation"], arguments, label, options)
 
         profile_default, model_default = self._creation_defaults(session)
         self.push_screen(
             self._creation_form(
-                t("Generate image", "生成图片"),
+                t("Edit images", "编辑图片")
+                if operation == "edit"
+                else t("Generate image", "生成图片"),
                 [
-                    ("prompt", t("prompt", "提示词"), ""),
-                    ("profile", t("profile (optional)", "配置（可留空）"), profile_default),
+                    (
+                        "prompt",
+                        t(
+                            "Describe the image or paste an image path",
+                            "输入提示词，或粘贴图片路径",
+                        ),
+                        "",
+                    ),
+                    ("profile", t("Profile", "端点"), profile_default),
+                    ("delivery", "", "run"),
                     ("model", t("model (optional)", "模型（可留空）"), model_default),
                     ("count", t("count", "数量"), "1"),
                     (
@@ -5664,51 +5782,9 @@ class WorkbenchApp(App[None]):
                     ),
                     ("aspect_ratio", t("ratio, e.g. 16:9", "宽高比，如 16:9"), ""),
                     ("image_size", t("tier, e.g. 2K", "档位，如 2K"), ""),
-                    ("async", "true | false", ""),
                 ],
-                optional={"profile", "model", "async", "size", "aspect_ratio", "image_size"},
-            ),
-            done,
-        )
-
-    def action_edit(self) -> None:
-        found = self._current_artifact()
-        if found is None or self.current is None:
-            self._say(t("No artifact to edit", "没有可编辑的产物"), "info")
-            return
-        identity, _ = found
-        session = self.deps.repositories.get("sessions", self.current)
-        if session is None or self.deps.execute is None:
-            return
-
-        def done(values: dict[str, str] | None) -> None:
-            if not values or self.deps.execute is None:
-                return
-            arguments = _creation_arguments(values, "edit", session["name"])
-            arguments.setdefault("inputs", ["artifact:" + identity])
-            options = _control_options(self.deps.options, _convert_controls(values))
-            self._run_creation("edit", arguments, t("Edit", "编辑"), options)
-
-        profile_default, model_default = self._creation_defaults(session)
-        self.push_screen(
-            self._creation_form(
-                t(f"Edit {identity}", f"编辑 {identity}"),
-                [
-                    ("prompt", t("prompt", "提示词"), ""),
-                    ("profile", t("profile (optional)", "配置（可留空）"), profile_default),
-                    ("model", t("model (optional)", "模型（可留空）"), model_default),
-                    ("count", t("count", "数量"), "1"),
-                    (
-                        "size",
-                        t("pixels, e.g. 1536x864 or auto", "像素，如 1536x864 或 auto"),
-                        self._pixel_default(profile_default, model_default),
-                    ),
-                    ("aspect_ratio", t("ratio, e.g. 16:9", "宽高比，如 16:9"), ""),
-                    ("image_size", t("tier, e.g. 2K", "档位，如 2K"), ""),
-                    ("async", "true | false", ""),
-                ],
-                optional={"profile", "model", "async", "size", "aspect_ratio", "image_size"},
-                operation="edit",
+                optional={"profile", "model", "size", "aspect_ratio", "image_size"},
+                operation=operation,
             ),
             done,
         )

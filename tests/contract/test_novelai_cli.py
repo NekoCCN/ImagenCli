@@ -127,6 +127,8 @@ def test_cli_profile_creation_and_preview_are_offline(tmp_path, monkeypatch, cap
     cli("session", "create", "offline", "--profile", "nai", "--model", "manual-unverified")
     prompt = tmp_path / "prompt.txt"
     prompt.write_text("original prompt")
-    code, result = cli("generate", "--session", "offline", "--prompt-file", str(prompt))
+    code, result = cli(
+        "generate", "--session", "offline", "--prompt-file", str(prompt), "--plan-only"
+    )
     assert code == 6, result
     assert result["data"]["plan"]["model"] == "manual-unverified"

@@ -16,17 +16,33 @@ def parse_creation(operation: str, parameters: dict[str, Any]) -> CreationInput:
     else:
         data = dict(parameters)
         allowed = {
-            "session", "profile", "model", "inputs", "mask", "references", "count", "size",
-            "aspect_ratio", "image_size",
-            "prompt_file", "prompt_stdin", "provider_params_file",
+            "session",
+            "profile",
+            "model",
+            "inputs",
+            "mask",
+            "references",
+            "count",
+            "size",
+            "aspect_ratio",
+            "image_size",
+            "inline_prompt",
+            "prompt_file",
+            "prompt_stdin",
+            "provider_params_file",
         }
         if set(data) - allowed:
             raise ValueError("unknown creation option")
-        prompt_file = data.pop("prompt_file", None)
-        prompt_stdin = data.pop("prompt_stdin", False)
-        if (prompt_file is not None) + bool(prompt_stdin) != 1:
-            raise ValueError("exactly one prompt source is required")
-        data["prompt"] = read_prompt(prompt_file=prompt_file, prompt_stdin=prompt_stdin)
+        data["prompt"] = read_prompt(
+            prompt=data.pop("inline_prompt", None),
+            prompt_file=data.pop("prompt_file", None),
+            prompt_stdin=data.pop("prompt_stdin", False),
+        )
+        if "inputs" in data:
+            data["inputs"] = [
+                value if value.startswith(("file:", "artifact:")) else f"file:{value}"
+                for value in data["inputs"]
+            ]
         if "provider_params_file" in data:
             data["provider_params"] = read_json(data.pop("provider_params_file"))
         data.update(schema_version=1, operation=operation)

@@ -13,6 +13,7 @@ from imagen_cli.cli.input_readers import read_prompt
 from imagen_cli.domain.contracts import CreationInput
 from imagen_cli.domain.models import ProviderProfile
 from imagen_cli.providers.base import ReferenceInput, ValidatedRequest
+from imagen_cli.providers.routes import validate_primary_inputs
 from imagen_cli.providers.vocabulary import check
 
 
@@ -78,16 +79,19 @@ class CreateHandler:
                 value = getattr(creation, name)
                 if value is not None:
                     parameters[name] = value
-            if profile.provider == "novelai":
-                from imagen_cli.providers.novelai_parameters import validate_request_shape
-
-                try:
-                    validate_request_shape(operation=creation.operation,
-                                           primary_count=len(creation.inputs), mask=creation.mask)
-                except ValueError as error:
-                    return "validation_error", {
-                        "error": {"type": "validation_error", "detail": str(error)}
-                    }
+            try:
+                validate_primary_inputs(
+                    profile.provider,
+                    profile.family,
+                    model,
+                    operation=creation.operation,
+                    primary_count=len(creation.inputs),
+                    mask=creation.mask,
+                )
+            except ValueError as error:
+                return "validation_error", {
+                    "error": {"type": "validation_error", "detail": str(error)}
+                }
             if check(profile.provider, profile.family, model, creation.operation, parameters):
                 return "validation_error", {}
             digest = hashlib.sha256(json.dumps({

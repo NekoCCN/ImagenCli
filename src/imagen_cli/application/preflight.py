@@ -12,7 +12,7 @@ from imagen_cli.domain.contracts import CreationInput
 from imagen_cli.domain.primitive import new_id, sha256_bytes
 from imagen_cli.i18n import t
 from imagen_cli.providers.base import ReferenceInput
-from imagen_cli.providers.routes import SUPPORTED_ROUTES
+from imagen_cli.providers.routes import SUPPORTED_ROUTES, validate_primary_inputs
 from imagen_cli.providers.vocabulary import check
 from imagen_cli.storage.artifacts import MAX_BYTES, ArtifactStore, inspect_media
 from imagen_cli.storage.private_state import PrivateStateStore
@@ -44,9 +44,18 @@ def plan_creation(
     identity = creation.profile or session.default_profile_id
     row = repositories.get("profiles", identity) if identity else None
     if row is None:
-        return "not_found", {}
+        return "not_found", {
+            "error": {
+                "type": "not_found",
+                "detail": t(
+                    "Choose a provider with --profile ID. See imagen profile list.",
+                    "请用 --profile ID 指定提供方配置，可运行 imagen profile list 查看。",
+                ),
+            }
+        }
     profile = ProfileService().load(row)
-    model = creation.model or session.default_model or profile.model_default
+    session_model = session.default_model if identity == session.default_profile_id else None
+    model = creation.model or session_model or profile.model_default
     model_revision = "local"
     if (profile.provider, profile.family) not in SUPPORTED_ROUTES:
         return "unsupported_capability", {
@@ -70,14 +79,17 @@ def plan_creation(
         value = getattr(creation, name)
         if value is not None:
             parameters[name] = value
-    if profile.provider == "novelai":
-        from imagen_cli.providers.novelai_parameters import validate_request_shape
-
-        try:
-            validate_request_shape(operation=creation.operation,
-                                   primary_count=len(creation.inputs), mask=creation.mask)
-        except ValueError as error:
-            return "validation_error", {"error": {"type": "validation_error", "detail": str(error)}}
+    try:
+        validate_primary_inputs(
+            profile.provider,
+            profile.family,
+            model,
+            operation=creation.operation,
+            primary_count=len(creation.inputs),
+            mask=creation.mask,
+        )
+    except ValueError as error:
+        return "validation_error", {"error": {"type": "validation_error", "detail": str(error)}}
     reason = check(profile.provider, profile.family, model, creation.operation, parameters)
     if reason is not None:
         # Refuse here, not at dispatch: an approved plan must be sendable as approved.
@@ -107,7 +119,16 @@ def plan_creation(
             total_bytes += len(content)
             if not content or len(content) > MAX_BYTES or total_bytes > 256 * 1024 * 1024:
                 return "validation_error", {}
-            inspect_media(content)
+            media = inspect_media(content)
+            if index < len(creation.inputs) and profile.provider in {"openai", "gemini"}:
+                if media["media_type"] not in {"image/png", "image/jpeg", "image/webp"}:
+                    detail = t(
+                        f"Input {index + 1}: use PNG, JPEG or WebP for {profile.provider}.",
+                        f"输入图 {index + 1}：{profile.provider} 请使用 PNG、JPEG 或 WebP。",
+                    )
+                    return "validation_error", {
+                        "error": {"type": "validation_error", "detail": detail}
+                    }
             if source.startswith("file:"):
                 pending_inputs.append((identity, content))
             input_hashes.append(sha256_bytes(content))

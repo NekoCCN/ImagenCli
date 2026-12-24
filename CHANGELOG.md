@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.43
+
+### 中文
+
+- **执行方式变更：`generate` 和 `edit` 默认直接发送请求，可能产生费用。** 脚本只想预览时加 `--dry-run`，需要分步批准时加 `--plan-only`。批量生成用 `batch submit --yes` 确认。
+- 一条提示词可搭配多张图：`imagen edit --session poster --prompt '把图一的主体放到图二的背景上' --input a.png --input b.jpg`。按所选提供方和模型校验输入数量。
+- TUI 按 `g` 输入提示词并粘贴图片路径，`F6` 粘贴剪贴板图片。可混选本机和库中的图，用 `Ctrl+↑↓` 调整顺序、`Del` 移除。
+- 三份 Skills 同步了附图、提供方选择和批量确认规则。
+
+### English
+
+- **Behavior change: `generate` and `edit` now send requests immediately and may incur charges.** Use `--dry-run` for offline previews or `--plan-only` for separate approval. Confirm provider batches with `batch submit --yes`.
+- Attach images in order: `imagen edit --session poster --prompt 'Place the subject from image 1 on the background from image 2' --input a.png --input b.jpg`. Input limits follow the selected provider and model.
+- In the TUI, press `g` and paste image paths into the prompt or press `F6` to paste a clipboard image. Mix files and library images, reorder with `Ctrl+↑↓` and remove with `Del`.
+- All three Skills now cover attachments, provider selection and batch confirmation.
+
 ## 0.1.42
 
 ### 中文

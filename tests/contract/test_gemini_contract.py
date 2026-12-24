@@ -63,6 +63,15 @@ def response(png: bytes, count: int = 1) -> dict[str, Any]:
     }
 
 
+def test_edit_input_limit_depends_on_model(setup, png_bytes):
+    module, _, request, _, build = setup
+    adapter = build(lambda _: pytest.fail("unexpected dispatch"))
+    edit = replace(request, operation="edit", inputs=(png_bytes,) * 15)
+    adapter.validate(edit)
+    with pytest.raises(module.ProviderFailure, match="validation_error"):
+        adapter.validate(replace(edit, model="gemini-3-pro-image"))
+
+
 def test_generate_extracts_parts_and_persists_private_context(setup: Any, png_bytes: bytes) -> None:
     _, _, request, store, build = setup
     calls = []

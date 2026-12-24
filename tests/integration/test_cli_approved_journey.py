@@ -74,7 +74,7 @@ sys.exit(main())
             restored = cli("session", "resume", "journey")
             assert len(restored["turns"]) == 1
             args += ["--input", "artifact:" + outputs[0]["id"]]
-        plan = cli(*args, expected=6)["plan"]
+        plan = cli(*args, "--plan-only", expected=6)["plan"]
         assert len(dispatches.read_text().splitlines()) == len(outputs) if outputs else (
             not dispatches.exists()
         )

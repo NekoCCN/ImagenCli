@@ -241,7 +241,7 @@ def test_generate_plans_without_a_capability_record(tmp_path: Path):
     )[0] == 0
     code, value = invoke(
         workspace, "generate", "--session", "s", "--prompt-file", str(prompt),
-        "--size", "1024x1024",
+        "--size", "1024x1024", "--plan-only",
     )
     assert code == 6, value
     assert value["status"] == "approval_required"

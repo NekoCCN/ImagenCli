@@ -2,7 +2,7 @@
 
 <p align="center"><img src="assets/imagen-title-catgirl.png" alt="Imagen 项目插画" width="240"></p>
 
-**在终端离线处理图片，或审阅生图计划。你和编程助手可以通过 CLI 和 TUI 接续同一个会话。**
+**在终端生成、编辑或离线处理图片。你和编程助手可以通过 CLI 和 TUI 接续同一个会话。**
 
 <!-- README-I18N:START -->
 [English](README.md) · **中文**
@@ -124,32 +124,24 @@ imagen session create sketchbook --agent
 }
 ```
 
-创建并查看计划，此时尚未发送创建请求：
+`generate` 和 `edit` 默认立即执行，可能产生费用。下面的示例只做离线预览：
 
 ```bash
-imagen generate --input-json request.json --agent
-imagen plan show PLAN_ID
+imagen generate --input-json request.json --dry-run --agent
 ```
 
-把 `PLAN_ID` 与 `PLAN_DIGEST` 替换为返回值。**审阅请求并接受可能的供应商费用后**，再批准和执行：
-
-```bash
-imagen plan approve PLAN_ID --digest PLAN_DIGEST
-imagen plan execute PLAN_ID
-```
-
-TUI 使用相同流程：`g` 打开生成，`m` 打开编辑，`a` 批准计划，`enter` 执行。`--async` 与 `batch submit` 可以直接排队或发送请求，必须先获得对该请求或整批的明确授权。
+要生成图片，去掉 `--dry-run` 执行一次。如果希望单独批准，请改用[仅规划模式](#核对计划)。`--async` 表示明确入队。`batch submit` 需要先获整批授权，再加 `--yes`。
 
 ## 可以做什么
 
 在终端中浏览和处理图片，也可以让 coding agent 通过结构化 JSON 命令操作同一工作区。两种界面使用相同的会话、计划、任务和已保存产物，你和 agent 可以查看并接续彼此的工作。
 
-连接 OpenAI-compatible Images、Gemini 原生 `generateContent` 或 NovelAI 兼容 `generate_image` 端点，完成生成与编辑。请求先在本地形成计划，再由你批准并执行。
+连接 OpenAI-compatible Images、Gemini 原生 `generateContent` 或 NovelAI 兼容 `generate_image` 端点，完成生成与编辑。
 
 本地变换、修复、超分和抠图可用 `--file` 读取图片，结果另存为新文件，原图不变。加 `--store` 才会把结果存入工作区。`compare --file a.png --second-file b.png` 只返回比较指标。制作联系表时，每张输入图都要单独指定 `--files`，例如 `sheet --files a.png --files b.png --to sheet.png`。
 
 - **人和 agent 接续工作**：在 TUI 中审阅，通过 CLI/JSON 自动化，从任一界面恢复同一会话。
-- **生成前先审阅**：检查冻结请求与摘要，再分别批准和执行。结果未知时不会自动重试。
+- **选择执行时机**：默认直接执行，`--dry-run` 离线预览，`--plan-only` 留待单独批准。结果未知时不会自动重试。
 - **集中管理图像工作**：浏览、分支、导出、比较已保存产物，生成联系表，并保留来源信息。
 - **本地处理图片**：普通变换与模型处理使用独立页面；模型页用于恢复和超分，大图超预算先询问。这些操作使用 `--file` 时，只有加 `--store` 才会把结果存入工作区数据库。
 - **按明确边界移除水印**：先检查，保留原图，并在运行前确认管线许可与任何图片上传。
@@ -164,9 +156,10 @@ TUI 使用相同流程：`g` 打开生成，`m` 打开编辑，`a` 批准计划�
 ## 工作方式
 
 ```text
-request ──► plan (review) ──► approve ──► execute ──► job + artifact
-                                                        │
-                                          postprocess ◄─┴─► compare / sheet
+generate / edit   → 执行 → 任务与产物 → 后处理、比较或拼图
+  --dry-run       → 离线预览
+  --plan-only     → 审阅 → 批准 → 执行
+  --async         → 入队 → worker
 ```
 
 **会话**（session）组织创建尝试（**turn**）与已保存图片（**artifact**）。**计划**（plan）冻结请求及摘要供审阅，**任务**（job）记录执行。这些记录保存在本地工作区，TUI 和 CLI 读取同一份记录。
@@ -288,7 +281,7 @@ Gemini 目录优先解析 `models[].name`，只有不存在 `models` 字段时�
 
 ### NovelAI 兼容接口（已测试）
 
-离线测试覆盖 CLI、TUI、请求格式和参考图流程。批准付费请求前，请确认所选端点支持目标模型。
+离线测试覆盖 CLI、TUI、请求格式和参考图流程。执行前请核对所选端点是否支持目标模型。
 
 `novelai / generate_image` 支持文生图、单图 img2img、Vibe 灵感参考和精确角色／角色与风格参考。
 模型能力需明确声明，不能根据模型名推断；不会自动添加标签或负面提示词、替换模型／采样器，或静默修正无效参数。
@@ -313,7 +306,7 @@ img2img 的主输入 `inputs` 必须恰好一张、无蒙版，并显式设置 s
 编码 Vibe 需单独批准：先 `vibe plan`，审阅后再 `vibe execute --digest`。
 编码可能单独收费，价格未知；status 仅查看状态。缓存仅在端点／配置身份、源图哈希、
 模型与提取设置完全匹配时复用。编码字节保留在本地私有缓存，不作为可移植资源导出。
-raw 模式仅用于明确说明支持原始参考图的服务。生成仍需单独规划、批准和执行。
+raw 模式仅用于明确说明支持原始参考图的服务。编码授权仅用于准备参考图。普通生成请求默认立即执行。
 
 Vibe 编码默认使用官方 JSON 契约：base64 `image`、`model`、`information_extracted`，
 接收包括 HTTP 201 在内的二进制响应。若网关文档要求 multipart，可在 profile set JSON、
@@ -332,14 +325,47 @@ TUI 使用相同的类型校验，并单独提供准备计划、执行与状态�
 
 ## 生成与编辑
 
-两种操作走同一套流程。`generate` 创建图片；`edit` 读取已有产物或文件作为输入（规划阶段不支持带 mask 的局部编辑）。
+多张图配一条提示词，只需一次请求。TUI 按 `g` 写提示词，直接粘贴图片路径，或按 `F6` 粘贴剪贴板里的图片。也可以从「本机」和「库」添加，用 `Ctrl+↑↓` 调整顺序，`Del` 移除。带图时自动转为编辑。`m` 可从当前选中的图开始。`count` 是输出张数。
+
+多个独立的供应商请求用[批量请求](#批量请求)，每个子项用不同会话，逐项预览再授权。要在本机逐张处理，用 `image batch` 跑流水线，或用 `image export --directory` 转格式。只想拼成一张预览图，用 `sheet`。
+
+### 两张图，一次编辑
+
+假设已有 `poster` 会话和 `studio` OpenAI 配置。直接写提示词，按顺序附上图片，路径有空格时加引号。示例只做预览，实际编辑时去掉 `--dry-run` 执行一次：
 
 ```bash
-imagen generate --input-json request.json --output json
-imagen edit --input-json edit-request.json --output json
+imagen edit --session poster --profile studio --model gpt-image-2 \
+  --prompt '把图 1 的主体放到图 2 的背景上。' \
+  --input 'first image.png' --input background.png \
+  --count 1 --dry-run --agent
 ```
 
-结果是带 ID 和摘要的计划。计划不会联系供应商。
+`--input` 也接受 `file:` 和 `artifact:` 前缀。OpenAI 和 Gemini 支持 PNG、JPEG、WebP 输入。`--prompt` 的内容可能出现在命令历史和进程列表里。敏感提示词请保存在限制访问的文件中，改用 `--prompt-file prompt.txt`，也可用 `--prompt-stdin` 从标准输入读取。
+
+给 `generate` 加上 `--input` 后，和 `edit` 一样，默认在原路由立即执行编辑。只想预览就加 `--dry-run`，可核对 `data.plan.operation`。编辑入队必须明确使用 `edit --async`。
+
+JSON 必须写明前缀，`generate` 带主图会被拒绝。要用 JSON 预览同一请求，把下面的内容保存为 `edit.json`，运行 `imagen edit --input-json edit.json --dry-run --agent`。两种方式任选一种。
+
+```json
+{
+  "schema_version": 1, "operation": "edit", "session": "poster",
+  "profile": "studio", "model": "gpt-image-2",
+  "prompt": "把图 1 的主体放到图 2 的背景上。",
+  "inputs": ["file:first image.png", "file:background.png"], "count": 1
+}
+```
+
+每项可用 `file:<路径>` 或 `artifact:art_<32 位十六进制>`。`openai/images` 最多 16 张主图。`gemini/generate_content` 的 Gemini 3 系列和 `gemini-nano-banana-2.1` 最多 14 张。`gemini-2.5-flash-image` 建议 3 张以内，非硬限制；schema 上限为 100，实际支持量以端点为准。`novelai/generate_image` 编辑只接受一张主图，参考图单独放入 `references`。超限时先确认，别擅自删图或切换路由。
+
+### 核对计划
+
+`--dry-run` 会离线保存计划并暂存文件。只需预览就停在这里。如果希望先审阅、再单独批准，改用 `--plan-only`：
+
+```bash
+imagen edit --input-json edit.json --plan-only --agent
+```
+
+依次核对会话、提示词、输入顺序（`data.plan.input_hashes`）、端点、模型、输出张数和费用。用返回的 ID 和摘要批准该计划，再执行一次：
 
 ```bash
 imagen plan show PLAN_ID
@@ -360,7 +386,7 @@ imagen plan execute PLAN_ID
 - `plan execute` 可能产生供应商费用。
 - 失败的请求可以用 `plan retry` 重建；它生成新计划，不会复用旧批准。
 
-异步执行使用本地 worker：
+`--async` 会将真实任务入队。启动 worker 前，先检查整个队列并取得授权：
 
 ```bash
 imagen generate --input-json request.json --async
@@ -371,7 +397,7 @@ imagen worker recover
 
 `--wait` 会等待完成，而不是入队后立即返回。
 
-TUI 中 `g` 生成、`m` 编辑。计划页支持批准（`a`）、执行（`enter`）和重试（`r`），批准与执行始终是两个按键。
+TUI 单次提交直接执行。可选的计划页支持批准（`a`）、执行（`enter`）和重试（`r`）。
 
 ## 会话、轮次与产物
 
@@ -441,10 +467,10 @@ imagen job cancel job_...
 
 ## 批量请求
 
-`batch submit` 先离线校验全部子请求，然后批准并执行整批，每个子项创建独立任务。
+先逐项预览，核对整批的上传范围和可能产生的费用。取得整批授权后，提交时必须加 `--yes`：
 
 ```bash
-imagen batch submit --input-json requests.json
+imagen batch submit --input-json requests.json --yes
 imagen batch get bat_...
 imagen batch wait bat_... --timeout 600
 ```
@@ -479,7 +505,7 @@ imagen batch wait bat_... --timeout 600
 
 `batch submit` 本身不接受 `--dry-run`；提交前如需预览各子项，请按子项分别运行 `imagen generate --input-json child.json --dry-run`（编辑子项用 `edit`）。`--dry-run` 不会向供应商派发请求，但并非只读：它仍会把冻结计划写入工作区并暂存 `file:` 输入，不想写入当前工作区时请指定隔离的 `--workspace`。
 
-批量提交会发送真实请求。CLI 中 `batch submit` 会直接批准并执行，不再二次询问；TUI 命令面板（`:` → `batch submit`）提交表单后会弹出确认框（默认选“否”），显示请求数量与费用提示，确认后才派发。提交前应取得对整批请求的明确授权。
+`batch submit --yes` 会发送真实请求，不再二次询问。TUI 派发前会要求确认。
 
 ## 图片转格式、压缩与缩放
 
@@ -911,7 +937,7 @@ imagen deploy remove --vendor modal --modal-token-id-ref env:MODAL_TOKEN_ID --mo
 
 ## Agent skills
 
-随包 skills 教 agent 何时使用 Imagen、如何发现命令与 schema、如何遵守计划与批准流程、如何处理 unknown outcome，以及如何守住费用、凭据和权重下载边界。
+把图片发给助手，说明想要的效果即可。助手直接使用附图，不要求你输入路径或转换成产物 ID。明确要求生成或编辑一张图就会执行，即使输入多张图或费用未知，也不再二次确认。助手优先使用你指定的供应商，其次沿用会话配置，只有无法确定时才询问，不擅自切换。整批提交和 Vibe 编码仍需单独授权。
 
 ```bash
 imagen                                   # 终端入口：工作台、技能管理或帮助
@@ -1010,7 +1036,7 @@ imagen tui
 
 ## 常见问题
 
-**`approval_required`。** 生成请求先审阅计划，再带摘要执行 `plan approve` 与 `plan execute`。本地大图处理则先审阅预算报告，再加 `--budget-approval DIGEST` 重跑同一请求；预算摘要对应一次独立的确认，与生成计划批准分开。
+**`approval_required`。** 使用 `--plan-only` 时先审阅计划，再带摘要执行 `plan approve` 与 `plan execute`。本地大图处理则先审阅预算报告，再加 `--budget-approval DIGEST` 重跑同一请求；预算摘要对应一次独立的确认，与生成计划批准分开。
 
 **结果为 `unknown`。** 不要重跑请求。先用 `job get` 核对；如果已有持久响应，使用 `job fetch` 或 `job reconcile`。
 
@@ -1032,7 +1058,7 @@ imagen tui
 
 ## 新更新
 
-当前版本为 [v0.1.42](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.42)。
+当前版本为 [v0.1.43](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.43)。
 
 - **图片导出**支持单图和整个目录。`--percent 50` 将宽高各缩小一半，`--max-percent 50` 将文件体积限制在原来的一半以内。
 - **动图与视频**支持透明通道映射、抽帧、GIF／APNG／动态 WebP 互转。进入**更多 → 导出视频 / GIF** 可截取视频片段。
@@ -1091,7 +1117,7 @@ uv run mypy src
 
 使用问题或可复现的错误请[提交 issue](https://github.com/NekoCCN/ImagenCli/issues)，附上 Imagen 版本、操作系统、命令和脱敏后的错误。不要附带 API key、供应商原始响应或私有工作区导出。已发布的变更见 [Releases](https://github.com/NekoCCN/ImagenCli/releases)。
 
-欢迎范围明确的修改。行为变化请补充测试，保留端点请求的计划与批准边界；未经明确授权，不新增 live 或付费端点测试。
+欢迎范围明确的修改。行为变化请补充测试，确保预览离线完成；未经明确授权，不新增 live 或付费端点测试。
 
 ## 致谢
 

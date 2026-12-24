@@ -259,6 +259,17 @@ class Container:
 
             if self.options.async_:
                 raise ValueError("batch submit does not support async execution")
+            if not self.options.yes:
+                count = len(args["requests"])
+                return "approval_required", {
+                    "error": {
+                        "type": "approval_required",
+                        "detail": i18n.t(
+                            f"Confirm {count} requests with --yes. Provider charges may apply.",
+                            f"批次包含 {count} 个请求，供应商可能收费。确认后加 --yes 提交。",
+                        ),
+                    }
+                }
 
             def prepare(creation: CreationInput) -> dict[str, Any]:
                 status, data = plan_creation(
@@ -427,13 +438,14 @@ class Container:
 
             return plan.execute(self.repositories, command, args["plan_id"], args.get("digest"))
         if command in {"generate", "edit"}:
+            from imagen_cli.application.planning_service import PlanningService
             from imagen_cli.application.preflight import plan_creation
             from imagen_cli.domain.contracts import CreationInput
 
             creation = CreationInput.model_validate(args)
             if creation.operation != command:
                 raise ValueError("operation does not match command")
-            return plan_creation(
+            status, prepared = plan_creation(
                 self.repositories,
                 self.artifact_store,
                 creation,
@@ -441,6 +453,11 @@ class Container:
                 asynchronous=self.options.async_,
                 private_store=self.private_state_store,
             )
+            if status != "approval_required" or self.options.plan_only:
+                return status, prepared
+            frozen = prepared["plan"]
+            PlanningService(self.repositories).approve(frozen["id"], frozen["plan_digest"])
+            return self.execute("plan execute", {"plan_id": frozen["id"]})
         if command == "tui":
             try:
                 from imagen_cli.cli.tui.app import Deps, WorkbenchApp

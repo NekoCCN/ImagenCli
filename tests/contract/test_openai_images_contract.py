@@ -158,6 +158,28 @@ def test_edit_uses_frozen_ordered_images_and_mask(
     assert result.actual_count == 1
 
 
+def test_edit_mixed_images_keep_order_and_content_types(profile, creation, png_bytes):
+    import io
+
+    from PIL import Image
+
+    def encode(fmt):
+        stream = io.BytesIO()
+        Image.new("RGB", (2, 2), "green").save(stream, fmt)
+        return stream.getvalue()
+
+    inputs = (encode("JPEG"), png_bytes, encode("WEBP"))
+
+    def respond(sent):
+        parts = sent.content.split(b'name="image[]"')[1:]
+        for part, data, mime in zip(parts, inputs, (b"jpeg", b"png", b"webp"), strict=True):
+            assert b"Content-Type: image/" + mime in part
+            assert data in part
+        return httpx.Response(200, json=payload(png_bytes))
+
+    adapter(profile, respond).create(replace(creation, operation="edit", inputs=inputs))
+
+
 def test_edit_accepts_default_fidelity_and_preserves_explicit_images(
     profile: ProviderProfile,
     creation: ValidatedRequest,

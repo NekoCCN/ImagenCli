@@ -1051,6 +1051,9 @@ def test_new_session_cancel_survives_a_second_activation(deps):
 
 def test_generate_plan_requires_approval_before_execution(deps):
     deps_value, _ = deps
+    session = _route_session(
+        deps_value, "openai", "images", "gpt-image-2", "https://offline.invalid/v1", "review"
+    )
     calls = []
 
     def execute(command, arguments):
@@ -1072,10 +1075,11 @@ def test_generate_plan_requires_approval_before_execution(deps):
 
     async def run():
         app = WorkbenchApp(deps_value)
-        app.current = "ses_" + "0" * 32
+        app.current = session
         async with app.run_test(size=(100, 30)) as pilot:
             await pilot.press("g")
             await pilot.pause()
+            app.screen.query_one("#delivery", Select).value = "plan_only"
             await pilot.press(*"a cat")
             await pilot.press("ctrl+enter")
             await pilot.pause()

@@ -15,6 +15,7 @@ from imagen_cli.storage.download import fetch as fetch_url
 
 from .base import ArtifactDescriptor, ImmediateResult, ProviderFailure, ValidatedRequest
 from .common import validate_image_bytes
+from .routes import edit_input_limit
 from .vocabulary import check, retired, serves
 
 
@@ -77,7 +78,7 @@ class OpenAIImagesAdapter:
             if request.inputs or request.mask or "input_fidelity" in params:
                 raise ProviderFailure("validation_error")
         elif request.operation == "edit":
-            if not request.inputs:
+            if not 1 <= len(request.inputs) <= edit_input_limit("openai", "images", request.model):
                 raise ProviderFailure("validation_error")
         else:
             raise ProviderFailure("validation_error")
@@ -100,10 +101,14 @@ class OpenAIImagesAdapter:
             if request.operation == "generate":
                 outgoing = client.build_request("POST", url, headers=headers, json=params)
             else:
-                files = [
-                    ("image[]", (f"input-{i}.png", content, "image/png"))
-                    for i, content in enumerate(request.inputs)
-                ]
+                files = []
+                for i, image in enumerate(request.inputs):
+                    suffix = "png"
+                    if image.startswith(b"\xff\xd8\xff"):
+                        suffix = "jpeg"
+                    elif image.startswith(b"RIFF") and image[8:12] == b"WEBP":
+                        suffix = "webp"
+                    files.append(("image[]", (f"input-{i}.{suffix}", image, f"image/{suffix}")))
                 if request.mask is not None:
                     files.append(("mask", ("mask.png", request.mask, "image/png")))
                 data = {

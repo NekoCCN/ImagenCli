@@ -160,7 +160,8 @@ def test_cli_generate_resume_and_edit_preserves_history(tmp_path, png_bytes, mon
 
     def create(operation, *inputs):
         code, planned = invoke(workspace, operation, "--session", "poster", "--model",
-                               "gpt-image-2.5-sunburst", "--prompt-file", str(prompt), *inputs)
+                               "gpt-image-2.5-sunburst", "--prompt-file", str(prompt),
+                               "--plan-only", *inputs)
         assert code == 6, planned
         plan = planned["data"]["plan"]
         # Pending approval must not create a job or send anything.

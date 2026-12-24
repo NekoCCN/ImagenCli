@@ -1,6 +1,6 @@
 ---
 name: imagen-assets
-version: 1.19.0
+version: 1.20.0
 description: Use for Imagen sessions, artifact import or export, image conversion, compression, resizing, alpha mapping, animation, video transcoding and trimming, transforms, comparisons, contact sheets, upscaling, matting, image or video watermark work including directory batches, remote GPU workers, or workspace cleanup.
 ---
 
@@ -23,13 +23,19 @@ For small files, `mambair-denoise-25` (color Gaussian noise) and `mambair-jpeg-3
 | Continue an existing job | [Local job](#local-jobs) or [remote GPU job](#remote-gpu-endpoints) | Inspect the recorded ID before starting anything new. |
 | Free storage | [Reclaim disk space](#reclaim-disk-space) | Preview candidates and confirm the exact list. |
 
-For a prompt-based edit, generation, or provider job recovery, use `imagen`. For independent provider requests or a partial generation batch, use `imagen-batch`. Watermark directory batches stay here.
+### Several images
+
+- **Show together:** use `sheet` with repeated `--files` for a contact sheet, or `compare` for metrics. Neither needs a provider.
+- **Process separately:** use `image batch` for one local pipeline per file or `image export --directory` for conversion and resizing. Keep inputs and outputs in separate directories.
+- **Combine by prompt:** use [one ordered edit](../imagen/SKILL.md#one-ordered-edit). Resolve supplied images yourself. Don't ask users to type paths or convert files to IDs. Attach each with `--input` in prompt order. OpenAI and Gemini accept PNG, JPEG and WebP. `count` selects outputs. Use the chosen provider or session default. Ask which provider only if unresolved. Never switch providers.
+- **One requested image:** `generate` and `edit` execute immediately without another approval or cost question, even with multiple inputs or unknown cost. Use `--dry-run` for previews, `--plan-only` for separate approval, `edit --async` for an explicit edit queue request.
+- **Independent provider requests:** use `imagen-batch` with a distinct session per child. Only use `batch submit --yes` after authorization for the whole batch. For an existing provider job, return to `imagen` for recovery.
 
 ### Before running
 
 - Prefer plain files for one-off work. `transform`, `superres run`, and `matting run` take `--file`; `sheet` takes repeated `--files`. Choose an unused `--to PATH` or expect a sibling `<stem>.imagen<ext>`. If it already exists, choose another name. Never overwrite the source.
 - The CLI won't prompt for a destination. Prefer `--file` and `--to`. Only store a result when requested, using `--store --session SESSION_ID` with the current session's exact ID. Never create a session implicitly. Use `session import-image` only to import the original. `compare` only returns metrics.
-- Before any paid dispatch, download, dependency install, deletion, or forced overwrite: get explicit authorization for that specific action, show the destination and cost facts available, and treat `null` cost as unknown, not free. Never print credentials or read secret files to find a key.
+- Before paid asset processing, downloads, dependency installs, deletion or forced overwrites: get authorization for that specific action, show the destination and cost facts available, and treat `null` cost as unknown, not free. Never print credentials or read secret files to find a key.
 - For image outputs, open the actual file or artifact and report its real path. Command success alone doesn't verify appearance.
 - `unknown`, `outcome_unknown`, or `accepted_maybe=true` means stop creating and inspect the recorded job (`job get`, `job reconcile`, `batch get`, `remote job get`). Never resubmit, regenerate, or open a new session to bypass uncertainty.
 

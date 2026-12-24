@@ -242,6 +242,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
                 "operation",
                 "config-file",
                 "session",
+                "prompt",
                 "prompt-file",
                 "prompt-stdin",
                 "input-json",
@@ -372,6 +373,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             if name not in OPTION_METADATA and not local_option:
                 raise UsageError(i18n.t(f"Unknown option --{name}.", f"未知选项 --{name}。"))
             field = {
+                "prompt": "inline_prompt",
                 "input": "inputs",
                 "reference": "references",
                 "region": "regions",
@@ -420,7 +422,7 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             }
             if export_type == "boolean" or (name == "tile" and tile_is_boolean):
                 boolean = True
-            if name == "prompt-stdin" or boolean:
+            if boolean:
                 if separator:
                     raise UsageError(
                         i18n.t(
@@ -709,6 +711,15 @@ def _parse(argv: list[str]) -> tuple[str, list[str] | dict[str, Any], SharedOpti
             return command, [], options
         from imagen_cli.cli.creation_input import parse_creation
 
+        if command == "generate" and parameters.get("inputs"):
+            if options.async_ and not options.dry_run:
+                raise UsageError(
+                    i18n.t(
+                        "Use edit --async to queue an image edit explicitly.",
+                        "带图入队请明确使用 edit --async。",
+                    )
+                )
+            command = "edit"
         creation = parse_creation(command, parameters)
         return command, creation.model_dump(mode="json", exclude_none=True), options
     if command == "batch submit":

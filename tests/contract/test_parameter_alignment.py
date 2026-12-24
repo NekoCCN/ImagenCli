@@ -33,7 +33,8 @@ def seed(tmp_path, route):
 def plan(tmp_path, route, *flags):
     workspace, prompt = seed(tmp_path, route)
     code, result = invoke(
-        workspace, "generate", "--session", "poster", "--prompt-file", str(prompt), *flags
+        workspace, "generate", "--session", "poster", "--prompt-file", str(prompt),
+        "--plan-only", *flags
     )
     return workspace, code, result
 

@@ -84,7 +84,7 @@ inspect the recorded transformation. Baseline precise and Vibe cannot be mixed. 
 model/reference combinations fail before dispatch, not silently downgrade. Structured prompts,
 booleans and numbers use the same validated provider parameters as CLI/TUI; inspect the schema.
 
-## Explicit Vibe encoding approval, then generation approval
+## Separate Vibe encoding approval
 
 Encoded mode requires a separate preparation, potentially charged separately. Planning is offline:
 
@@ -107,13 +107,10 @@ Only explicitly documented raw-reference servers may use `novelai_options.refere
 raw support by hostname or model. Raw mode has no hidden encoding request.
 
 ```bash
-imagen generate --input-json request.json --agent
-imagen plan show PLAN_ID --agent
-imagen plan approve PLAN_ID --digest PLAN_DIGEST --agent
-imagen plan execute PLAN_ID --agent
+imagen generate --input-json request.json --dry-run --agent
 ```
 
-Review all uploads and the frozen request before approval. Check actual returned count and seed
+This example previews only. A direct generation request runs once without `--dry-run` and needs no second cost confirmation. Encoding still needs its own consent. Use `--plan-only` only for [separate plan review](../SKILL.md#execute-preview-or-hold-for-review). Check actual returned count and seed
 metadata, not just requested values. Queue recovery retains the same roles, ordering, hashes,
 transformation and private encoding provenance; it must not prepare or resend automatically.
 Unknown completion can already have incurred a charge. Observe status first; any explicit new

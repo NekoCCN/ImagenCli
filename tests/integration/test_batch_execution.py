@@ -231,7 +231,7 @@ def test_cli_batch_submit_rejects_before_any_child_and_get_is_read_only(tmp_path
     out, err = io.StringIO(), io.StringIO()
     code = main([
         "--workspace", str(workspace), "--output", "json", "batch", "submit",
-        "--input-json", str(source),
+        "--input-json", str(source), "--yes",
     ], stdout=out, stderr=err)
     assert code == 2
     assert json.loads(out.getvalue())["status"] == "validation_error"
@@ -255,8 +255,9 @@ def test_cli_batch_submit_rejects_before_any_child_and_get_is_read_only(tmp_path
 def test_batch_invalid_second_child_never_authorizes_first(tmp_path, changes, expected, reason):
     from imagen_cli.application.container import Container
     from imagen_cli.application.session_service import SessionService
+    from imagen_cli.cli.options import SharedOptions
 
-    with Container(workspace=str(tmp_path)) as container:
+    with Container(workspace=str(tmp_path), options=SharedOptions(yes=True)) as container:
         repo = container.repositories
         sessions = SessionService(repo, container.artifact_store)
         for name in ("first", "second"):
@@ -310,7 +311,7 @@ def test_cli_batch_submit_rejects_session_id_and_name_before_planning(tmp_path, 
     out = io.StringIO()
     code = main([
         "--workspace", str(workspace), "--output", "json", "--no-interactive",
-        "batch", "submit", "--input-json", str(source),
+        "batch", "submit", "--input-json", str(source), "--yes",
     ], stdout=out, stderr=io.StringIO())
     plan.assert_not_called()
     assert code == 2

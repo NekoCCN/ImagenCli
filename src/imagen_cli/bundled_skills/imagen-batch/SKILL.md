@@ -1,7 +1,7 @@
 ---
 name: imagen-batch
-version: 1.4.5
-description: Use when submitting multiple Imagen image requests, choosing provider concurrency, inspecting batch child jobs, or handling partial batch failures.
+version: 1.5.0
+description: Use for independent Imagen generation or edit requests, provider concurrency, batch child jobs, and partial batch failures.
 ---
 
 # Imagen batch requests
@@ -16,20 +16,21 @@ For `generative` steps confirm license consent for the whole batch. One mask app
 | Situation | Next step |
 |---|---|
 | Already submitted, even if no batch ID came back | [Inspect and recover](#inspect-and-recover). Never resubmit the whole batch. |
+| One prompt combines several images, or requests several variations | Use one [ordered edit](../imagen/SKILL.md#one-ordered-edit) for shared inputs. `count` selects outputs per request. Don't split by file. |
 | Independent provider requests | Prepare one session per child below. Each gets its own turn and job. |
-| One conversation or edits that depend on earlier results | Use `imagen` to plan, approve, execute, and verify each turn before the next. |
+| One conversation or edits that depend on earlier results | Use `imagen` to run and verify each requested turn before the next. |
 | Cost estimate or input check only | [Preview each child](#preview-each-child) and stop. |
 | Local files, contact sheets, or watermark directory batches | Use `imagen-assets`. For bulk conversion, compression or resizing, choose `image export --directory`, never `batch submit`. |
 
 ## Prepare independent requests
 
-**CLI `batch submit` sends real requests.** It prepares and approves children offline before dispatch and doesn't pause for review. The TUI command palette (`:` → `batch submit`) shows a confirmation with request count and charges, defaulting to No. Don't rely on that prompt in scripts.
+**CLI `batch submit` requires `--yes` after authorization for the entire batch.** It sends real requests. A direct request for a single image already authorizes that one generation or edit, even with many inputs or an unknown price. Use `imagen` for it, not a batch.
 
 1. Pin `--workspace DIR` and check each session with `session show`. Use a **distinct resolved session** for every child. Lookup checks ID before name. Two aliases for the same ID cause `validation_error` (exit 2) before planning or dispatch. Lowering concurrency won't help because the CLI freezes all session versions up front.
-2. Verify each profile and model with `imagen`. Never switch providers to make a batch work. For NovelAI, read [../imagen/references/novelai.md](../imagen/references/novelai.md) first. Preserve image roles and private-cache provenance. Approve Vibe encoding separately from generation. No hidden preparation or retries. Offline tests don't establish live compatibility.
+2. Use each explicit provider choice or its session default. Ask which provider only if unresolved. Never switch providers to make a batch work. Resolve supplied attachments yourself without asking users for paths or IDs. For NovelAI, read [../imagen/references/novelai.md](../imagen/references/novelai.md) first. Preserve image roles and private-cache provenance. Approve Vibe encoding separately. No hidden preparation or retries.
 3. Put 1 to 100 child objects in `requests.json`. Set concurrency once, either `concurrency` in JSON or `--concurrency` on the command line. Providing both fails validation. The range is 1 to 8, default 2. Choose conservatively because the CLI can't infer unknown endpoint limits.
 
-Replace the placeholders with real session IDs, selected profiles, and approved prompts:
+Example: one composite and one independent generation. Replace the session IDs, profiles, models, sources and prompts with the user's choices. Use PNG, JPEG or WebP for OpenAI and Gemini inputs. Batch JSON never infers `edit`. Specify `operation` and prefix every primary source with `file:` or `artifact:`.
 
 ```json
 {
@@ -37,18 +38,21 @@ Replace the placeholders with real session IDs, selected profiles, and approved 
   "requests": [
     {
       "schema_version": 1,
-      "operation": "generate",
+      "operation": "edit",
       "session": "ses_FIRST",
-      "profile": "USER_SELECTED_PROFILE",
-      "prompt": "USER_APPROVED_PROMPT_1",
+      "profile": "studio",
+      "model": "gpt-image-2",
+      "inputs": ["file:subject.png", "file:background.png"],
+      "prompt": "Place the subject from image 1 on the background from image 2.",
       "count": 1
     },
     {
       "schema_version": 1,
       "operation": "generate",
       "session": "ses_SECOND",
-      "profile": "USER_SELECTED_PROFILE",
-      "prompt": "USER_APPROVED_PROMPT_2",
+      "profile": "studio",
+      "model": "gpt-image-2",
+      "prompt": "A blank white poster on a brick wall.",
       "count": 1
     }
   ]
@@ -69,22 +73,23 @@ Keep geometry and count at the top level; put OpenAI quality inside `provider_pa
 
 ## Preview each child
 
-`batch submit` doesn't accept `--dry-run`. Never use `--async` for preview. Write each child object to its own JSON file and run the matching command:
+`batch submit` doesn't accept `--dry-run`. Never use `--async` for preview. Ordinary `generate` and `edit` execute immediately. Write each child object to its own private JSON file and keep `--dry-run` on each preview:
 
 ```bash
-imagen generate --input-json child.json --dry-run --agent
+imagen edit --input-json first.json --dry-run --agent
+imagen generate --input-json second.json --dry-run --agent
 ```
 
 Use `imagen edit` for edit children. Per-child `--dry-run` is offline and **does not dispatch**, but it is **not read-only**. It writes the frozen plan and stages `file:` inputs. To avoid changing the active workspace, use an isolated `--workspace` with the required sessions, profiles, and inputs available.
 
-Check the exit code and `status=planned`. Present `data.plan.normalized_parameters`, target, and available costs. A refused child has no executable plan. For preview only, leave the plans unapproved and stop.
+Check the exit code and `status=planned`. Review each session and prompt, then the ordered edit sources against `data.plan.input_hashes`, target, model, `normalized_parameters` and cost. Apply [input limits](../imagen/SKILL.md#one-ordered-edit) per child. `generate` takes no primary inputs. Never drop a source or switch routes to fit. Leave previews unapproved. Submission plans the children again, so recheck files and settings before dispatch. If anything changed, preview again and renew consent.
 
 ## Submit once after authorization
 
 Confirm every prompt, input upload, endpoint, model, count, and potential charge. A `null` cost is unknown, not free. Only after explicit authorization for the entire batch, run:
 
 ```bash
-imagen batch submit --input-json requests.json --agent
+imagen batch submit --input-json requests.json --yes --agent
 ```
 
 `--input-json -` reads the same JSON from stdin. Record `data.batch.id`, `data.summary`, and `data.children[]` even on nonzero exit when available.

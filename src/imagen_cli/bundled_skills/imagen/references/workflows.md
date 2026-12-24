@@ -4,7 +4,7 @@ Use the user's language for explanations and approval requests. Keep CLI syntax 
 
 ## Configure endpoints: OpenAI-compatible first
 
-Prefer an existing user-selected profile. Create or update configuration only when requested. These commands store references, never literal keys:
+Use the explicitly selected provider, otherwise the session provider. Ask which provider only if unresolved. Never substitute a provider. Create or update configuration only when requested. These commands store references, never literal keys:
 
 ```bash
 imagen profile set local \
@@ -49,7 +49,7 @@ These are this build's local acceptance rules, not proof that a gateway serves t
 
 - This geometry table covers `openai/images` and `gemini/generate_content` (the routes below). `novelai`/`generate_image` also dispatches — follow [novelai.md](novelai.md) for it, do not apply this table. Any other profile fails with `unsupported_capability` before a plan exists. Keep the user's endpoint/model; report the limit instead of switching silently.
 
-Model resolution is `request.model` → session default → profile default, resolved independently of an explicitly chosen profile: a reused session can silently supply another profile's model. Always set `profile` **and** `model` explicitly, then verify `data.plan.model` together with `target_snapshot` and `normalized_parameters` before approving.
+An explicit `request.model` wins. Otherwise, use the session's default model only when the selected profile matches the session profile. If the profile changed or the session has no model, use the selected profile's own default. On previews, verify `data.plan.model`, `target_snapshot` and `normalized_parameters`.
 - OpenAI `size` accepts `auto`, `1024x1024`, `1536x1024`, and `1024x1536`. The `gpt-image-2*` family also accepts `WIDTHxHEIGHT`: both edges divisible by 16, ratio 1:3–3:1, each edge at most 3840, total pixels 655,360–8,294,400. `count` is 1–10.
 - OpenAI `provider_params.quality` accepts `auto`, `low`, `medium`, `high`; `gpt-image-2.5*` also accepts `xhigh`, `max`. `input_fidelity` is edit-only. Never duplicate `count` or geometry in `provider_params`.
 - Namespaced model IDs such as `A6N/gpt-image-2.5-sunburst` retain the full ID in requests; local model-family checks use its last slash-delimited segment. This does not establish gateway compatibility.
@@ -88,7 +88,50 @@ For the user's Gemini `gemini-3.1-flash-image` request, use their Gemini profile
 imagen generate --input-json request.json --dry-run --agent
 ```
 
-Expect `planned` with `data.plan.normalized_parameters`; no creation request is sent — but it is **not read-only**: the plan is persisted and `file:` inputs are staged into the workspace, so run previews in an isolated workspace when they must not write. Without `--dry-run` (and without `--async`), expect `approval_required`. A valid plan is not a generated artifact or proof of remote availability. `validation_error` / `unsupported_capability` exit with 2; retain the error's reason and do not approve a refused request.
+Expect `planned` with `data.plan.normalized_parameters`. A preview saves the plan and stages files offline. Use an isolated workspace to keep those writes separate. A valid plan doesn't prove remote availability. `validation_error` and `unsupported_capability` exit with 2. Report the reason and keep the chosen route.
+
+## Ordered edit JSON
+
+For the [two-file edit](../SKILL.md#one-ordered-edit), resolve the user's attachments yourself. Use PNG, JPEG or WebP for OpenAI and Gemini. With flags, `generate` plus `--input` runs an edit immediately on the same route. The examples below use `--dry-run` to preview only. Choose one and check `data.plan.operation` is `edit`:
+
+```bash
+imagen generate --session poster --profile studio --model gpt-image-2 \
+  --prompt 'Place the subject from image 1 on the background from image 2.' \
+  --input 'first image.png' --input background.png --count 1 --dry-run --agent
+```
+
+Never add `--async` to a preview. Queueing an authorized image edit requires `edit --async` explicitly. Don't queue a request you've already executed.
+
+Inline prompts may remain in shell history or appear in process listings. For a private or long prompt, save that text in a protected `prompt.txt` and use `--prompt-file` instead of `--prompt`:
+
+```bash
+imagen edit --session poster --profile studio --model gpt-image-2 \
+  --prompt-file prompt.txt --input 'file:first image.png' --input file:background.png \
+  --count 1 --dry-run --agent
+```
+
+For automation, save this as `edit.json`. JSON never infers the operation: use `edit` for primary inputs and prefix every source with `file:` or `artifact:`. Number images in the prompt starting at 1, in `inputs` order.
+
+```json
+{
+  "schema_version": 1,
+  "operation": "edit",
+  "session": "poster",
+  "profile": "studio",
+  "model": "gpt-image-2",
+  "prompt": "Place the subject from image 1 on the background from image 2.",
+  "inputs": ["file:first image.png", "file:background.png"],
+  "count": 1
+}
+```
+
+```bash
+imagen edit --input-json edit.json --dry-run --agent
+```
+
+To reuse a saved background, verify its ID with `session show` and `asset open`. Replace only the second token with `artifact:art_<32 hex>` using the actual ID. Don't import plain files just to mix sources. Check [route limits](../SKILL.md#one-ordered-edit) before planning. NovelAI img2img needs one primary plus explicit strength and noise. See [NovelAI references](novelai.md) for separate roles.
+
+On `planned`, compare `data.plan.input_hashes` with the source hashes in order and `portable_context.input_artifact_ids` with the staged or selected artifacts. Review the original prompt if the snapshot is redacted. Stop here for a preview. For a direct edit instead, run `imagen edit --input-json edit.json --agent` once.
 
 ## Create and execute
 
@@ -105,8 +148,12 @@ Create a user-named session with `imagen session create NAME --agent`, or reuse 
 }
 ```
 
+A direct request for one image authorizes immediate execution, even if cost is unknown. Run `imagen generate --input-json request.json --agent` once without a second confirmation. Use `--async` only for an explicit queue request.
+
+If the user wants a separate approval step instead:
+
 ```bash
-imagen generate --input-json request.json --agent
+imagen generate --input-json request.json --plan-only --agent
 ```
 
 For `approval_required`, read `data.plan.id` and `data.plan.plan_digest`, present the plan, and obtain authorization before execution:
@@ -165,6 +212,6 @@ The default scope is project; `--scope global` affects other projects. `--target
 ## NovelAI-compatible requests
 
 Read [novelai.md](novelai.md) before configuring or dispatching NovelAI-compatible work.
-Keep encoding approval separate from generation approval, including batches; no hidden retries
+Get separate approval for encoding, including batches; no hidden retries
 or preparation. Unknown outcomes may already be charged. Preserve explicit image roles and
 private-cache provenance. Offline tests do not establish live service compatibility.

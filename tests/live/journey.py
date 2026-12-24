@@ -228,7 +228,7 @@ def run(journey: Journey, root: Path, *, prompt: str = PROMPT) -> dict[str, Any]
             "--model", journey.resolved_model())
         pending = cli(
             "generate", "--session", session, "--prompt-file", str(prompt_file),
-            "--size", "1024x1024", expected=6,
+            "--size", "1024x1024", "--plan-only", expected=6,
         )["plan"]
         dossier["parameters"] = pending.get("normalized_parameters", {})
         cli("plan", "approve", pending["id"], "--digest", pending["plan_digest"])
@@ -254,7 +254,7 @@ def run(journey: Journey, root: Path, *, prompt: str = PROMPT) -> dict[str, Any]
         if "edit" in journey.operations:
             edit_plan = cli(
                 "edit", "--session", session, "--input", "artifact:" + first["id"],
-                "--prompt-file", str(prompt_file), "--size", "1024x1024", expected=6,
+                "--prompt-file", str(prompt_file), "--size", "1024x1024", "--plan-only", expected=6,
             )["plan"]
             cli("plan", "approve", edit_plan["id"], "--digest", edit_plan["plan_digest"])
             edited = cli("plan", "execute", edit_plan["id"])

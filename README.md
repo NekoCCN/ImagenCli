@@ -2,7 +2,7 @@
 
 <p align="center"><img src="assets/imagen-title-catgirl.png" alt="Imagen project artwork" width="240"></p>
 
-**Process images offline or review generation plans in the terminal. You and your coding agent share the same CLI and TUI sessions.**
+**Generate, edit or process images in the terminal. You and your coding agent share the same CLI and TUI sessions.**
 
 <!-- README-I18N:START -->
 **English** · [中文](README.zh-CN.md)
@@ -124,32 +124,24 @@ Set `IMAGEN_API_KEY` securely before execution. Write `request.json` using the r
 }
 ```
 
-Create and inspect the plan; no creation request has been sent yet:
+`generate` and `edit` execute immediately by default and may incur charges. This example previews offline:
 
 ```bash
-imagen generate --input-json request.json --agent
-imagen plan show PLAN_ID
+imagen generate --input-json request.json --dry-run --agent
 ```
 
-Replace `PLAN_ID` and `PLAN_DIGEST` with the returned values. **Only after reviewing the request and accepting any provider charges**, approve and execute:
-
-```bash
-imagen plan approve PLAN_ID --digest PLAN_DIGEST
-imagen plan execute PLAN_ID
-```
-
-The TUI follows the same flow: `g` opens generation, `m` opens editing, `a` approves the plan, and `enter` executes it. `--async` and `batch submit` can queue or send requests directly; they require explicit authorization for that request or batch.
+To generate the image, run once without `--dry-run`. For separate approval, choose [plan-only mode](#review-the-plan) instead. `--async` explicitly queues work. `batch submit` requires `--yes` after batch authorization.
 
 ## What you can do
 
 Browse and work with images in the terminal, or let a coding agent use the same workspace through structured JSON commands. Both interfaces keep the same sessions, plans, jobs, and saved artifacts, so you can inspect and continue each other's work.
 
-Connect an OpenAI-compatible Images endpoint, Gemini native `generateContent`, or a NovelAI-compatible `generate_image` endpoint for generation and editing. Requests are planned locally before you approve and execute them.
+Connect an OpenAI-compatible Images endpoint, Gemini native `generateContent`, or a NovelAI-compatible `generate_image` endpoint for generation and editing.
 
 For local transforms, restoration, upscaling, and matting, pass `--file` to write a new image without changing the original. Add `--store` to save the result in the workspace. `compare --file a.png --second-file b.png` returns metrics only. To create a contact sheet, repeat `--files` for each input: `sheet --files a.png --files b.png --to sheet.png`.
 
 - **Move between people and agents.** Review in the TUI, automate with CLI/JSON, and resume the same sessions from either interface.
-- **Review before generating.** Inspect a frozen request and its digest, then approve and execute it as separate steps. Unknown outcomes are not retried automatically.
+- **Choose when to run.** Execute directly, preview offline with `--dry-run`, or request separate approval with `--plan-only`. Unknown outcomes are never retried automatically.
 - **Keep image work together.** Browse, fork, export, compare, and make contact sheets from saved artifacts and their provenance.
 - **Process locally.** Use ordinary transforms or the separate model-processing page for restoration and upscaling. Large processing asks for budget confirmation first. For these operations, `--file` keeps the result outside the workspace database unless you add `--store`.
 - **Remove watermarks on explicit terms.** Inspect first, keep the source, and confirm the pipeline license and any image upload before a run.
@@ -164,9 +156,10 @@ Help, errors, and TUI text support English and Simplified Chinese. JSON keys, st
 ## How it fits together
 
 ```text
-request ──► plan (review) ──► approve ──► execute ──► job + artifact
-                                                        │
-                                          postprocess ◄─┴─► compare / sheet
+generate / edit   → execute → job + artifact → postprocess / compare / sheet
+  --dry-run       → offline preview
+  --plan-only     → review → approve → execute
+  --async         → queue → worker
 ```
 
 A **session** groups creation attempts (**turns**) and saved images (**artifacts**). A **plan** freezes the request and digest for review; a **job** records execution. These records live in the local workspace, independently of which interface you use.
@@ -288,7 +281,7 @@ Use `"profile": "gemini"` in the [generation or edit request](#generate-and-edit
 
 ### NovelAI-compatible (tested)
 
-Offline tests cover the CLI, TUI, request format and reference workflows. Check model availability with your endpoint before approving a paid request.
+Offline tests cover the CLI, TUI, request format and reference workflows. Check model availability with your endpoint before execution.
 
 Use `novelai / generate_image` for text-to-image, single-image img2img, Vibe inspiration,
 and precise character or character-and-style references. Model capabilities must be declared;
@@ -317,7 +310,7 @@ Encoded Vibe has a separate approval: `vibe plan`, review, then `vibe execute --
 Encoding may be charged separately; pricing is unknown. Status only observes. Exact cache
 matches bind endpoint/profile, source hash, model, and extraction settings. Encoded bytes stay
 private and are not portable exported assets. Raw mode is only for documented raw-reference
-servers. Generation still needs its own plan, approval, and execution.
+servers. Encoding consent covers only preparation. Ordinary generation runs immediately when requested.
 
 Vibe encoding defaults to the official JSON contract: base64 `image`, `model`, and
 `information_extracted`, with a binary response including HTTP 201. For a gateway that documents
@@ -339,14 +332,47 @@ The TUI uses the same typed controls and separate preparation plan, execute, and
 
 ## Generate and edit
 
-Both operations follow the same lifecycle. `generate` creates an image; `edit` takes existing artifacts or files as inputs (masked editing is not supported during planning).
+One prompt can use several images. Press `g` in the TUI and paste image paths into the prompt, press `F6` to paste a clipboard image, or add files and current-session images. Use `Ctrl+↑↓` to reorder and `Del` to remove. Adding an image switches to edit. Press `m` to start with the selected image. `count` sets the number of outputs.
+
+For independent provider requests, [preview each child](#batch-requests) in a distinct session before authorizing the batch. To process files separately on your machine, use `image batch` for a pipeline or `image export --directory` for conversion. Use `sheet` for a contact sheet.
+
+### Two images, one edit
+
+Assume an existing `poster` session and `studio` OpenAI profile. Write your prompt and attach each file in order. Quote paths with spaces. This example previews only. Omit `--dry-run` to execute once:
 
 ```bash
-imagen generate --input-json request.json --output json
-imagen edit --input-json edit-request.json --output json
+imagen edit --session poster --profile studio --model gpt-image-2 \
+  --prompt 'Place the subject from image 1 on the background from image 2.' \
+  --input 'first image.png' --input background.png \
+  --count 1 --dry-run --agent
 ```
 
-The result is a plan with an ID and a digest. A plan does not contact the provider.
+`--input` also accepts `file:` and `artifact:` sources. OpenAI and Gemini accept PNG, JPEG and WebP images. Inline prompts may appear in shell history and process listings. For private text, replace `--prompt '…'` with `--prompt-file prompt.txt` using a protected file, or use `--prompt-stdin`.
+
+Like `edit`, `generate` with `--input` flags runs an edit immediately on the same route. Add `--dry-run` for a preview and check `data.plan.operation`. To queue an image edit, use `edit --async` explicitly.
+
+JSON requires explicit prefixes and rejects `generate` with primary inputs. To preview the same request from JSON, save this as `edit.json` and run `imagen edit --input-json edit.json --dry-run --agent`:
+
+```json
+{
+  "schema_version": 1, "operation": "edit", "session": "poster",
+  "profile": "studio", "model": "gpt-image-2",
+  "prompt": "Place the subject from image 1 on the background from image 2.",
+  "inputs": ["file:first image.png", "file:background.png"], "count": 1
+}
+```
+
+Each entry can be `file:<path>` or `artifact:art_<32 hex>`. `openai/images` accepts up to 16 primary images. On `gemini/generate_content`, Gemini 3 series and `gemini-nano-banana-2.1` accept up to 14. For `gemini-2.5-flash-image`, 3 is a recommendation, not a cap. The schema allows 100, but endpoint support varies. `novelai/generate_image` edits require exactly one primary image, with `references` separate. If a limit blocks the request, ask before changing inputs or routes.
+
+### Review the plan
+
+`--dry-run` saves a plan and stages files offline. Stop there for a preview. To hold an edit for separate approval instead, use `--plan-only`:
+
+```bash
+imagen edit --input-json edit.json --plan-only --agent
+```
+
+Check the session, prompt, source order (`data.plan.input_hashes`), endpoint, model, output count and cost. Use the returned ID and digest to approve and execute that plan once:
 
 ```bash
 imagen plan show PLAN_ID
@@ -367,7 +393,7 @@ Rules that matter:
 - `plan execute` may incur a provider charge.
 - A failed request can be retried with `plan retry`, which creates a new plan; it does not reuse the old approval.
 
-Async execution uses the local worker:
+`--async` queues real work. Check and authorize the full queue before starting a worker:
 
 ```bash
 imagen generate --input-json request.json --async
@@ -378,7 +404,7 @@ imagen worker recover
 
 `--wait` waits for completion instead of returning as soon as the job is queued.
 
-In the TUI, `g` generates and `m` edits. The plan screen supports approve (`a`), execute (`enter`), and retry (`r`). Approval and execution stay separate keys.
+Submitting a single request in the TUI runs it immediately. The optional plan screen supports approve (`a`), execute (`enter`), and retry (`r`).
 
 ## Sessions, turns, and artifacts
 
@@ -448,10 +474,10 @@ imagen job cancel job_...
 
 ## Batch requests
 
-`batch submit` validates every child request offline, approves and executes the batch, and creates one job per child.
+Preview each child separately. Only after authorization for the whole batch, including uploads and possible charges, pass the required `--yes` to `batch submit`:
 
 ```bash
-imagen batch submit --input-json requests.json
+imagen batch submit --input-json requests.json --yes
 imagen batch get bat_...
 imagen batch wait bat_... --timeout 600
 ```
@@ -486,7 +512,7 @@ Give every child its own distinct session: `batch submit` resolves each child's 
 
 `batch submit` itself does not accept `--dry-run`; to preview children before submitting, run `imagen generate --input-json child.json --dry-run` (or `edit`) per child. `--dry-run` does not dispatch to a provider, but it is not read-only: it still writes the frozen plan to the workspace and stages any `file:` inputs, so pass an isolated `--workspace` when previews must not write.
 
-Batch submission sends real requests. In the CLI, `batch submit` approves and executes directly without a second prompt; in the TUI command palette (`:` → `batch submit`), submitting the form opens a confirmation dialog (defaulting to No) showing the request count and charge disclosure before dispatching. Obtain explicit authorization for the whole batch first.
+`batch submit --yes` sends real requests without another prompt. The TUI asks for confirmation before dispatch.
 
 ## Convert, compress and resize images
 
@@ -940,7 +966,7 @@ imagen deploy remove --vendor modal --modal-token-id-ref env:MODAL_TOKEN_ID --mo
 
 ## Agent skills
 
-Imagen ships skills that teach coding agents when to use it, how to discover commands and schemas, how to follow the plan and approval lifecycle, how to handle unknown outcomes, and how to respect cost, credential, and weight-download boundaries.
+Give the agent your images and describe the result. It uses the attachments directly, without asking you to type paths or convert them to IDs. A direct request for one image is enough, even with multiple inputs or unknown cost. The agent uses your chosen provider or the session provider, asks only if neither resolves it, and never switches providers on its own. Batch submission and Vibe encoding require separate consent.
 
 ```bash
 imagen                                   # terminal launcher: workbench, skills, or help
@@ -1039,7 +1065,7 @@ imagen tui
 
 ## Troubleshooting
 
-**`approval_required`.** For generation, review the plan, run `plan approve` with its digest, then `plan execute`. For oversized local processing, review the budget report and repeat the same request with `--budget-approval DIGEST`; that digest is its own confirmation, separate from a generation-plan approval.
+**`approval_required`.** With `--plan-only`, review the plan, run `plan approve` with its digest, then `plan execute`. For oversized local processing, review the budget report and repeat the same request with `--budget-approval DIGEST`; that digest is its own confirmation, separate from a generation-plan approval.
 
 **`unknown` outcome.** Do not rerun the request. Use `job get` and, when a response was persisted, `job fetch` or `job reconcile`.
 
@@ -1061,7 +1087,7 @@ imagen tui
 
 ## What's new
 
-The current release is [v0.1.42](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.42).
+The current release is [v0.1.43](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.43).
 
 - **Image export** converts individual images or whole folders. Use `--percent 50` to halve dimensions or `--max-percent 50` to cap the file size at half the original.
 - **Animation and video**: map alpha, extract frames, convert GIF, APNG and animated WebP, or trim video in **More → Export video / GIF**.
@@ -1120,7 +1146,7 @@ Source layout:
 
 For usage questions or reproducible bugs, [open an issue](https://github.com/NekoCCN/ImagenCli/issues) with the Imagen version, OS, command, and sanitized error. Do not attach API keys, raw provider responses, or private workspace exports. See [Releases](https://github.com/NekoCCN/ImagenCli/releases) for published changes.
 
-Small, focused changes are preferred. Add tests for behavior changes, keep provider requests behind the plan and approval boundary, and do not add live or paid provider tests without explicit authorization.
+Small, focused changes are preferred. Add tests for behavior changes, keep previews offline, and don't add live or paid provider tests without explicit authorization.
 
 ## Acknowledgements
 

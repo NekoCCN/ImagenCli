@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -16,6 +17,7 @@ from textual.widgets.selection_list import Selection
 from imagen_cli.i18n import t
 from imagen_cli.providers.vocabulary import specs
 
+from .edit_inputs import EditInputs, ImagePrompt, creation_operation
 from .guidance import Suggestions, browse, guide_label, path_mode
 from .modal import Modal
 
@@ -24,6 +26,7 @@ GEOMETRY = ("aspect_ratio", "image_size")
 
 class ChoiceForm(Modal[dict[str, str] | None]):
     command = ""
+    prompt_type: type[Input] = Input
     DEFAULT_CSS = """
     ChoiceForm { align: center middle; }
     ChoiceForm #choice-form { width: 90%; max-width: 100; height: 90%; padding: 1 2;
@@ -116,12 +119,13 @@ class ChoiceForm(Modal[dict[str, str] | None]):
                     options = list(self.choices[name])
                     if default and default not in {value for _, value in options}:
                         options.append((default, default))
-                    if name == "remote":
+                    if name in {"remote", "delivery"}:
                         yield Select[str](options, value=default, allow_blank=False, id=name)
                     else:
                         yield Select[str](options, value=default or Select.NULL, id=name)
                 else:
-                    field = Input(
+                    input_type = self.prompt_type if name == "prompt" else Input
+                    field = input_type(
                         value=default,
                         placeholder=placeholder,
                         id=name,
@@ -191,6 +195,9 @@ class ChoiceForm(Modal[dict[str, str] | None]):
         return str(widget.value or "") if isinstance(widget, (Input, Select)) else ""
 
     def on_select_changed(self, event: Select.Changed) -> None:
+        # Replacing the choices briefly selects the first option before restoring Custom.
+        if event.value != event.select.value:
+            return
         selector_id = str(event.select.id or "")
         name = selector_id.removesuffix("-choice")
         if name not in self.custom or not isinstance(event.value, str):
@@ -674,6 +681,13 @@ class SheetForm(ChoiceForm):
 class CreationForm(ChoiceForm):
     """Choose a saved endpoint and its model without changing saved defaults."""
 
+    prompt_type = ImagePrompt
+    BINDINGS = [Binding("f6", "paste_image", t("Paste image", "粘贴图片"))]
+
+    def action_paste_image(self) -> None:
+        if self.images is not None:
+            self.images.action_paste_image()
+
     def __init__(
         self,
         title: str,
@@ -685,12 +699,16 @@ class CreationForm(ChoiceForm):
         fetch_models: Callable[[str], list[str]] | None = None,
         add_profile: Callable[[], None] | None = None,
         artifacts: list[tuple[str, str]] | None = None,
+        edit_inputs: list[str] | None = None,
         vibe_action: Callable[[str], None] | None = None,
         operation: str = "generate",
     ) -> None:
         self.fetch_models = fetch_models
         self.add_profile = add_profile
         self.artifacts = artifacts or []
+        self.images = (
+            EditInputs(edit_inputs, self.artifacts, operation) if edit_inputs is not None else None
+        )
         self.vibe_action = vibe_action
         self.operation = operation
         self.request_version = 0
@@ -704,6 +722,9 @@ class CreationForm(ChoiceForm):
             title,
             fields,
             optional=optional,
+            submit_label=t("Run · Ctrl+Enter", "执行 · Ctrl+Enter")
+            if self.images is not None
+            else None,
             choices={
                 "profile": [
                     (
@@ -712,7 +733,12 @@ class CreationForm(ChoiceForm):
                     )
                     for identity, row in self.profiles.items()
                 ],
-                "async": [(t("Yes", "是"), "true"), (t("No", "否"), "false")],
+                "delivery": [
+                    (t("Run now", "直接执行"), "run"),
+                    (t("Offline preview", "仅预览"), "dry_run"),
+                    (t("Review before running", "先审批"), "plan_only"),
+                    (t("Queue", "入队"), "async"),
+                ],
                 **{
                     name: [(value, value) for value in values]
                     for name, values in self.geometry.items()
@@ -723,6 +749,8 @@ class CreationForm(ChoiceForm):
         )
 
     def field_choices(self, name: str, default: str) -> ComposeResult:
+        if name == "profile" and self.images is not None:
+            yield self.images
         if name == "model":
             yield Static(t("Model", "模型"))
             yield Select[str](
@@ -769,6 +797,8 @@ class CreationForm(ChoiceForm):
                     ],
                 ),
             ):
+                if name == "primary" and self.images is not None:
+                    continue
                 yield Static(t("Explicit " + name, "显式选择 " + name), classes="nai-field")
                 yield Select[str](options, id="nai_" + name, classes="nai-field")
             yield Static(
@@ -820,6 +850,34 @@ class CreationForm(ChoiceForm):
         super().on_mount()
         self._models(self.initial_profile, reset=False)
         self._novelai_fields()
+        if self.images is not None:
+            self.query_one("#label-prompt", Static).update(t("Prompt", "提示词"))
+            self.query_one("#label-profile", Static).update(t("Profile", "端点"))
+            if self.query("#label-delivery"):
+                self.query_one("#label-delivery", Static).update(t("Submission", "提交方式"))
+            if self.query("#label-count"):
+                self.query_one("#label-count", Static).update(t("Outputs", "输出张数"))
+            self._edit_route()
+
+    def _edit_route(self) -> None:
+        if self.images is None:
+            return
+        row = self.profiles.get(self.field_value("profile"), {})
+        self.images.set_route(
+            str(row.get("provider", "")),
+            str(row.get("family", "")),
+            self.field_value("model").strip() or str(row.get("model_default", "")),
+        )
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id == "model":
+            self._edit_route()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if isinstance(event.input, ImagePrompt) and event.input.attach(event.value):
+            event.input.value = ""
+            event.prevent_default()
+            event.stop()
 
     def _novelai_fields(self, *, clear: bool = False) -> None:
         enabled = self.profiles.get(self.initial_profile, {}).get("provider") == "novelai"
@@ -832,6 +890,8 @@ class CreationForm(ChoiceForm):
 
     def values(self) -> dict[str, str]:
         values = super().values()
+        if self.images is not None and self.images.sources:
+            values["inputs"] = json.dumps(self.images.sources)
         if self.profiles.get(self.initial_profile, {}).get("provider") == "novelai":
             for widget in self.query(".nai-field"):
                 if isinstance(widget, Input) and widget.value:
@@ -898,6 +958,7 @@ class CreationForm(ChoiceForm):
                     if name in {field for field, _, _ in self.fields}:
                         self.query_one("#" + name, Input).value = ""
                 self._novelai_fields(clear=True)
+                self._edit_route()
         elif event.select.id == "model-choice" and isinstance(event.value, str):
             self.custom_input("model", event.value == "custom")
             if event.value != "custom":
@@ -945,6 +1006,23 @@ class CreationForm(ChoiceForm):
 
     def submit(self) -> None:
         values = self.values()
+        if self.images is not None:
+            if self.images.pasting:
+                return
+            if values.get("profile") not in self.profiles:
+                self.query_one("#form-status", Static).update(t("Choose a profile", "请选择端点"))
+                self.query_one("#add-profile" if self.query("#add-profile") else "#profile").focus()
+                return
+            self._edit_route()
+            if self.operation == "edit" and not self.images.sources:
+                self.query_one("#form-status", Static).update(
+                    t("Add an input image first", "请先添加输入图")
+                )
+                self.query_one("#edit-file").focus()
+                return
+            if len(self.images.sources) > self.images.maximum:
+                self.query_one("#profile" if not self.images.maximum else "#edit-inputs").focus()
+                return
         try:
             if self.profiles.get(values.get("profile", ""), {}).get("provider") == "novelai":
                 from .novelai_forms import parameters, reference
@@ -956,7 +1034,9 @@ class CreationForm(ChoiceForm):
                     return
                 parameters(
                     values,
-                    operation="edit" if values.get("nai_primary") else self.operation,
+                    operation=creation_operation(
+                        self.operation, bool(values.get("inputs") or values.get("nai_primary"))
+                    ),
                     model=values.get("model", ""),
                 )
                 reference(values)

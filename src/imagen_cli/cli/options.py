@@ -11,6 +11,7 @@ class SharedOptions(BaseModel):
     output: Literal["human", "json", "jsonl"] | None = None
     no_interactive: bool = False
     dry_run: bool = False
+    plan_only: bool = False
     timeout: int = Field(default=300, ge=0, le=86400)
     wait: bool = False
     async_: bool = False
@@ -20,6 +21,8 @@ class SharedOptions(BaseModel):
 
     @model_validator(mode="after")
     def exclusive_wait(self) -> Self:
+        if self.plan_only and (self.async_ or self.dry_run):
+            raise ValueError("--plan-only cannot be combined with --async or --dry-run")
         if self.wait and self.async_:
             raise ValueError("wait and async are mutually exclusive")
         return self
@@ -35,6 +38,12 @@ OPTION_METADATA: dict[str, dict[str, Any]] = {
     "en": {"type": "boolean", "default": False},
     "no-interactive": {"type": "boolean", "default": False},
     "dry-run": {"type": "boolean", "default": False},
+    "plan-only": {"type": "boolean", "default": False},
+    "prompt": {"type": "string"},
+    "prompt-file": {"type": "string"},
+    "prompt-stdin": {"type": "boolean", "default": False},
+    "input": {"type": "string", "repeatable": True},
+    "input-json": {"type": "string"},
     "timeout": {"type": "integer", "default": 300, "minimum": 0, "maximum": 86400},
     "wait": {"type": "boolean", "default": False},
     "async": {"type": "boolean", "default": False},
@@ -58,6 +67,7 @@ COMMAND_CONTROLS: dict[str, set[str]] = {
     "session list": {"limit", "cursor"},
     "job wait": {"timeout"},
     "batch wait": {"timeout"},
+    "batch submit": {"yes"},
     "plan execute": {"timeout"},
     "session delete": {"yes"},
     "session remove-artifact": {"purge"},
@@ -89,6 +99,6 @@ COMMAND_CONTROLS: dict[str, set[str]] = {
         "credential_ref",
         "revision",
     },
-    "generate": {"dry_run", "timeout", "wait", "async_"},
-    "edit": {"dry_run", "timeout", "wait", "async_"},
+    "generate": {"dry_run", "plan_only", "timeout", "wait", "async_"},
+    "edit": {"dry_run", "plan_only", "timeout", "wait", "async_"},
 }
