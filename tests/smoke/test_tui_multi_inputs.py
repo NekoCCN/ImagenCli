@@ -61,6 +61,18 @@ def studio(tmp_path, monkeypatch):
         yield WorkbenchApp(deps), session["id"], local
 
 
+async def wait_for_preview(pilot):
+    # The screen stack changes before PlanScreen.on_mount finishes.
+    await until(
+        pilot,
+        lambda: (
+            isinstance(pilot.app.screen, PlanScreen)
+            and pilot.app.screen.is_mounted
+            and pilot.app.screen.query_one("#plan-cancel", Button).region.height > 0
+        ),
+    )
+
+
 async def pick_file(pilot, source):
     form = pilot.app.screen
     await pilot.wait_for_scheduled_animations()
@@ -111,7 +123,7 @@ def test_clipboard_image_requires_gesture_and_survives_form_dismissal(studio, mo
                 assert not (pasted.stat().st_mode & 0o077)
             assert not app.deps.repositories.list("artifacts")
             await pilot.press("ctrl+enter")
-            await until(pilot, lambda: isinstance(app.screen, PlanScreen))
+            await wait_for_preview(pilot)
             assert app.screen.plan["input_hashes"] == [sha256(png).hexdigest()]
             assert app.screen.plan["operation"] == "edit"
         assert not pasted.parent.exists()
@@ -143,7 +155,7 @@ def test_prompt_accepts_text_and_dropped_paths_in_order(studio, tmp_path, key):
             assert app.focused is prompt
             assert i18n.t("Edit", "编辑") in str(form.query_one("#edit-limit", Static).render())
             await pilot.press("ctrl+enter")
-            await until(pilot, lambda: isinstance(app.screen, PlanScreen))
+            await wait_for_preview(pilot)
             assert app.screen.plan["operation"] == "edit"
             assert app.screen.plan["prompt_snapshot"] == "combine these photos"
             assert app.screen.plan["input_hashes"] == [
@@ -170,7 +182,7 @@ def test_generate_reverts_to_text_only_when_attachments_are_removed(studio):
             await until(pilot, lambda: app.screen is form)
             assert form.query_one("#edit-inputs", DataTable).row_count == 2
             await pilot.press("delete", "delete", "ctrl+enter")
-            await until(pilot, lambda: isinstance(app.screen, PlanScreen))
+            await wait_for_preview(pilot)
             assert app.screen.plan["operation"] == "generate"
             assert app.screen.plan["input_hashes"] == []
 
@@ -206,7 +218,7 @@ def test_empty_session_edits_a_file_without_import(studio, size, lang):
             await pick_file(pilot, source)
             assert not app.deps.repositories.list("artifacts")
             await pilot.press("ctrl+enter")
-            await until(pilot, lambda: isinstance(app.screen, PlanScreen))
+            await wait_for_preview(pilot)
             assert app.screen.plan["session_id"] == session
             assert app.screen.plan["input_hashes"] == [sha256(source.read_bytes()).hexdigest()]
             assert app.screen.query_one("#plan-execute", Button).disabled
@@ -271,7 +283,7 @@ def test_edit_preserves_mixed_order_across_provider_changes(studio, tmp_path):
             await until(pilot, lambda: "3/16" in str(limit.render()))
             form.query_one("#count", Input).value = "2"
             await pilot.press("ctrl+enter")
-            await until(pilot, lambda: isinstance(app.screen, PlanScreen))
+            await wait_for_preview(pilot)
             plan = app.screen.plan
             local, *ordered = plan["portable_context"]["input_artifact_ids"]
             assert ordered == [first, second]
@@ -309,7 +321,7 @@ def test_flash_recommendation_allows_four_explicit_inputs(studio):
             assert "4/100" in hint and "3" in hint
             assert form.field_value("image_size") == form.field_value("aspect_ratio") == ""
             await pilot.press("ctrl+enter")
-            await until(pilot, lambda: isinstance(app.screen, PlanScreen))
+            await wait_for_preview(pilot)
             assert app.screen.plan["portable_context"]["input_artifact_ids"] == [saved] * 4
 
     asyncio.run(run())

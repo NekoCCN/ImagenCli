@@ -187,9 +187,16 @@ def test_transform_studio_locations(app, tmp_path, library_input, library_output
 
 async def choose_local(app, pilot):
     for output in (False, True):
-        await until(pilot, lambda output=output: getattr(app.screen, "output", None) is output)
+        await until(
+            pilot,
+            lambda output=output: (
+                getattr(app.screen, "output", None) is output
+                and app.screen.is_mounted
+                and app.focused is app.screen.query_one("#location-local")
+            ),
+        )
         await pilot.press("1")
-    await until(pilot, lambda: bool(app.screen.query("#file")))
+    await until(pilot, lambda: app.screen.is_mounted and bool(app.screen.query("#file")))
 
 
 def test_guided_export_search_cancel_save_and_resize(app, tmp_path, monkeypatch):
@@ -204,18 +211,27 @@ def test_guided_export_search_cancel_save_and_resize(app, tmp_path, monkeypatch)
             form = app.screen
             await pilot.wait_for_scheduled_animations()
             assert await pilot.click("#guide-file")
-            await pilot.click("#picker-search")
+            await until(pilot, lambda: app.screen is not form and app.screen.is_mounted)
+            assert await pilot.click("#picker-search")
+            await until(pilot, lambda: app.focused is app.screen.query_one("#picker-search"))
             await pilot.press("r", "e", "d", "enter")
-            await until(pilot, lambda: app.screen is form)
+            await until(pilot, lambda: app.screen is form and bool(form.field_value("file")))
             assert form.field_value("file") == str(source)
             form.query_one("#file").focus()
-            await pilot.press("f4", "escape")
+            await until(pilot, lambda: app.focused is form.query_one("#file"))
+            await pilot.press("f4")
+            await until(pilot, lambda: app.screen is not form and app.screen.is_mounted)
+            await pilot.press("escape")
+            await until(pilot, lambda: app.screen is form)
             assert app.screen is form and form.field_value("file") == str(source)
             assert await pilot.click("#guide-to")
+            await until(pilot, lambda: app.screen is not form and app.screen.is_mounted)
             name = app.screen.query_one("#picker-name", Input)
             name.value = "copy.png"
             name.focus()
+            await until(pilot, lambda: app.focused is name)
             await pilot.press("enter")
+            await until(pilot, lambda: app.screen is form and bool(form.field_value("to")))
             assert form.field_value("to") == str(tmp_path / "copy.png")
             assert not (tmp_path / "copy.png").exists()
             form.query_one("#resize", Select).value = "percent"
@@ -224,6 +240,7 @@ def test_guided_export_search_cancel_save_and_resize(app, tmp_path, monkeypatch)
             await pilot.press("f4")
             await pilot.wait_for_scheduled_animations()
             assert await pilot.click("#preset-50")
+            await until(pilot, lambda: app.screen is form and form.field_value("percent") == "50")
             assert form.field_value("percent") == "50"
             await submit(app, pilot)
             with Image.open(tmp_path / "copy.png") as result:
