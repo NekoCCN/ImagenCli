@@ -32,6 +32,9 @@ _CONTRACTS = {
     ("imagineart", "image"): ProviderContract(
         "imagineart", "image", transport="async", idempotency_scope="none",
     ),
+    ("martllm", "images"): ProviderContract(
+        "martllm", "images", idempotency_scope="none",
+    ),
 }
 
 
