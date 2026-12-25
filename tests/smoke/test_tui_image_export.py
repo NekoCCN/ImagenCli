@@ -262,14 +262,22 @@ def test_guided_batch_uses_current_folder_and_preserves_cancel(app, tmp_path, mo
             form.query_one("#source", Select).value = "directory"
             await until(pilot, lambda: form.query_one("#guide-directory").region.height == 1)
             assert await pilot.click("#guide-directory")
-            await pilot.click("#picker-search")
+            await until(pilot, lambda: app.screen is not form and app.screen.is_mounted)
+            assert await pilot.click("#picker-search")
+            await until(pilot, lambda: app.focused is app.screen.query_one("#picker-search"))
             await pilot.press("i", "n", "p", "enter")
+            await until(
+                pilot, lambda: app.screen.query_one("#picker-path", Input).value == str(folder)
+            )
             assert await pilot.click("#picker-confirm")
+            await until(pilot, lambda: app.screen is form and bool(form.field_value("directory")))
             assert form.field_value("directory") == str(folder)
             form.query_one("#to", Input).value = str(tmp_path)
             assert await pilot.click("#guide-to")
+            await until(pilot, lambda: app.screen is not form and app.screen.is_mounted)
             assert not app.screen.query("#picker-name")
             await pilot.press("escape")
+            await until(pilot, lambda: app.screen is form)
             assert form.field_value("to") == str(tmp_path)
 
     asyncio.run(run())
