@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.44
+
+### 中文
+
+`imagen-cli[vertex]` 现在要求 `pyasn1>=0.6.5`，修复 CVE-2026-119194。感谢 @anu-agent 在 #5 中提醒。
+
+### English
+
+`imagen-cli[vertex]` now requires `pyasn1>=0.6.5` to address CVE-2026-119194. Thanks to @anu-agent for reporting this in #5.
+
 ## 0.1.43
 
 ### 中文

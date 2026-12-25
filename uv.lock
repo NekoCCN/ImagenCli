@@ -823,7 +823,7 @@ wheels = [
 
 [[package]]
 name = "imagen-cli"
-version = "0.1.43"
+version = "0.1.44"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
@@ -871,6 +871,7 @@ tui = [
 ]
 vertex = [
     { name = "google-auth" },
+    { name = "pyasn1" },
 ]
 worker = [
     { name = "fastapi" },
@@ -914,6 +915,7 @@ requires-dist = [
     { name = "onnxruntime-openvino", marker = "extra == 'ai-openvino'", specifier = ">=1.20" },
     { name = "pillow", specifier = ">=11" },
     { name = "platformdirs", specifier = ">=4" },
+    { name = "pyasn1", marker = "extra == 'vertex'", specifier = ">=0.6.5" },
     { name = "pydantic", specifier = ">=2.10,<3" },
     { name = "python-multipart", marker = "extra == 'worker'", specifier = ">=0.0.12" },
     { name = "rich", specifier = ">=13" },

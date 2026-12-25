@@ -1058,7 +1058,7 @@ imagen tui
 
 ## 新更新
 
-当前版本为 [v0.1.43](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.43)。
+当前版本为 [v0.1.44](https://github.com/NekoCCN/ImagenCli/releases/tag/v0.1.44)。
 
 - **图片导出**支持单图和整个目录。`--percent 50` 将宽高各缩小一半，`--max-percent 50` 将文件体积限制在原来的一半以内。
 - **动图与视频**支持透明通道映射、抽帧、GIF／APNG／动态 WebP 互转。进入**更多 → 导出视频 / GIF** 可截取视频片段。
