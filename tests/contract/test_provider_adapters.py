@@ -20,6 +20,7 @@ from imagen_cli.providers.bfl import BFLAdapter
 from imagen_cli.providers.comfyui import ComfyUIAdapter
 from imagen_cli.providers.google_cloud import VertexGeminiAdapter, VertexImagenAdapter
 from imagen_cli.providers.imagineart import ImagineArtAdapter
+from imagen_cli.providers.martllm import MartLLMAdapter
 from imagen_cli.providers.model_platforms import (
     FalAdapter,
     ModelDeclaration,
@@ -274,6 +275,130 @@ def test_imagineart_poll_states_and_untrusted_output_host(png_bytes: bytes) -> N
     })
     with pytest.raises(ProviderFailure, match="provider_error"):
         adapter.fetch(untrusted)
+
+
+def test_martllm_generate_is_synchronous_inline_and_has_no_cancel(png_bytes: bytes) -> None:
+    calls: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(str(req.url))
+        assert req.headers["authorization"] == "Bearer fixture-secret"
+        assert json.loads(req.content) == {
+            "model": "google/nano-banana-pro", "prompt": "a red kite", "n": 1,
+            "response_format": "b64_json", "aspect_ratio": "16:9",
+        }
+        return httpx.Response(200, json={
+            "data": [{"b64_json": encoded(png_bytes)}], "usage": {"cost_usd": 0.1},
+        })
+
+    target = profile("martllm", "images", "https://api.martllm.com/v1", "google/nano-banana-pro")
+    adapter = MartLLMAdapter(
+        target, transport=httpx.MockTransport(handler),
+        resolve_credential=lambda ref: "fixture-secret",
+    )
+    result = adapter.create(request(target, parameters={"aspect_ratio": "16:9"}))
+    assert result.artifacts[0].content == png_bytes
+    assert result.usage == {"cost_usd": 0.1}
+    assert calls == ["https://api.martllm.com/v1/images/generations"]
+    assert adapter.cancel(object()).state == "unsupported"
+    with pytest.raises(ProviderFailure, match="unsupported"):
+        adapter.poll(object())
+    with pytest.raises(ProviderFailure, match="unsupported"):
+        adapter.fetch(RemoteObservation("succeeded"))
+
+
+def test_martllm_edit_sends_inline_data_uris_and_reads_its_own_file_links(
+    png_bytes: bytes,
+) -> None:
+    calls: list[tuple[str, str]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append((req.method, req.url.path))
+        assert req.headers["authorization"] == "Bearer fixture-secret"
+        if req.method == "POST":
+            body = json.loads(req.content)
+            assert body["model"] == "google/nano-banana-pro-edit"
+            assert body["input_images"] == ["data:image/png;base64," + encoded(png_bytes)]
+            assert "mask" not in body
+            return httpx.Response(200, json={
+                "data": [{"url": "https://api.martllm.com/v1/files/file_1/content"}],
+            })
+        return httpx.Response(200, content=png_bytes)
+
+    target = profile("martllm", "images", "https://api.martllm.com", "google/nano-banana-pro-edit")
+    adapter = MartLLMAdapter(
+        target, transport=httpx.MockTransport(handler),
+        resolve_credential=lambda ref: "fixture-secret",
+    )
+    result = adapter.create(request(target, operation="edit", inputs=(png_bytes,)))
+    assert result.artifacts[0].content == png_bytes
+    assert calls == [("POST", "/v1/images/edits"), ("GET", "/v1/files/file_1/content")]
+
+
+def test_martllm_refuses_before_sending_and_never_follows_redirects(png_bytes: bytes) -> None:
+    calls: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(req.method)
+        return httpx.Response(307, headers={"location": "https://evil.example.test/"})
+
+    target = profile("martllm", "images", "https://api.martllm.com/v1", "google/nano-banana-pro")
+    adapter = MartLLMAdapter(
+        target, transport=httpx.MockTransport(handler),
+        resolve_credential=lambda ref: "fixture-secret",
+    )
+    with pytest.raises(ProviderFailure, match="approval_required"):
+        adapter.create(request(target, authorized=False))
+    # A ratio the model lacks, a field it does not take, an undeclared model,
+    # an edit on a generate model, a mask and an object in a string field are
+    # each refused locally instead of being sent.
+    for refused in (
+        request(target, parameters={"aspect_ratio": "7:3"}),
+        request(target, parameters={"size": "1024x1024"}),
+        request(target, parameters={"aspect_ratio": {}}),
+        request(target, parameters={"count": 11}),
+        request(target, model="vendor/undeclared"),
+        request(target, operation="edit", inputs=(png_bytes,)),
+        request(
+            target, model="google/nano-banana-pro-edit", operation="edit",
+            inputs=(png_bytes,), mask=png_bytes,
+        ),
+    ):
+        with pytest.raises(ProviderFailure):
+            adapter.create(refused)
+    assert calls == []
+    with pytest.raises(ProviderFailure) as failure:
+        adapter.create(request(target))
+    assert failure.value.type == "outcome_unknown"
+    assert calls == ["POST"]
+
+
+def test_martllm_base_url_and_result_links_stay_on_its_host(png_bytes: bytes) -> None:
+    calls: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(str(req.url))
+        return httpx.Response(200, json={"data": [{"url": "https://evil.example.test/a.png"}]})
+
+    for base_url in ("https://api.martllm.com:8443/v1", "https://api.martllm.com/other"):
+        target = profile("martllm", "images", base_url, "venice/z-image-turbo")
+        adapter = MartLLMAdapter(
+            target, transport=httpx.MockTransport(handler),
+            resolve_credential=lambda ref: "fixture-secret",
+        )
+        with pytest.raises(ProviderFailure, match="validation_error"):
+            adapter.create(request(target))
+    assert calls == []
+
+    target = profile("martllm", "images", "https://api.martllm.com/v1/", "venice/z-image-turbo")
+    adapter = MartLLMAdapter(
+        target, transport=httpx.MockTransport(handler),
+        resolve_credential=lambda ref: "fixture-secret",
+    )
+    with pytest.raises(ProviderFailure, match="provider_error"):
+        adapter.create(request(target, parameters={"size": "1024x1024"}))
+    # The key is never sent to a result link on another host.
+    assert calls == ["https://api.martllm.com/v1/images/generations"]
 
 
 def test_stability_generate_and_safety_refusal_use_json_multipart(png_bytes: bytes) -> None:
