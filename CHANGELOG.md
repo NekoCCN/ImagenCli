@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.45
+
+### 中文
+
+- 合入 MartLLM 同步图片适配器：`google/nano-banana-pro` 和 `venice/z-image-turbo` 支持生成，`google/nano-banana-pro-edit` 支持最多 8 张图的编辑。感谢 @al-global-tech 的贡献！
+- 改进 Windows CI 中 TUI 导出菜单测试等待焦点和滚动的时序。
+
+### English
+
+- Added the MartLLM synchronous Images adapter: `google/nano-banana-pro` and `venice/z-image-turbo` generate images, and `google/nano-banana-pro-edit` edits up to eight inputs. Thanks to @al-global-tech!
+- Stabilized the TUI export-menu test on Windows by waiting for menu focus and scrolling.
+
 ## 0.1.44
 
 ### 中文
