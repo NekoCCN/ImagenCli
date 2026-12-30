@@ -307,6 +307,20 @@ def test_guided_sheet_appends_paths_containing_commas(app, tmp_path, monkeypatch
     asyncio.run(run())
 
 
+async def open_more_menu(app, pilot):
+    await pilot.press("f10")
+    await until(
+        pilot,
+        lambda: (
+            app.screen.is_mounted
+            and bool(app.screen.query("#more-actions"))
+            and isinstance(app.focused, Button)
+            and app.focused.screen is app.screen
+        ),
+    )
+    await pilot.wait_for_scheduled_animations()
+
+
 async def submit(app, pilot):
     form = app.screen
     button = form.query_one("#submit", Button)
@@ -324,9 +338,7 @@ async def submit(app, pilot):
 def test_more_export_interaction_and_layout(app, size, language):
     async def run():
         async with app.run_test(size=size) as pilot:
-            await pilot.press("f10")
-            await until(pilot, lambda: bool(app.screen.query("#more-actions")))
-            await pilot.wait_for_scheduled_animations()
+            await open_more_menu(app, pilot)
             button = app.screen.query_one("#more-image_export", Button)
             assert i18n.t("Export image", "导出图片") in str(button.label)
             assert await pilot.click(button, offset=(3, 0))
@@ -609,10 +621,9 @@ def test_animated_export_and_size_limits(app, animation, tmp_path):
 def test_video_more_fields_and_validation(app, size, language):
     async def run():
         async with app.run_test(size=size) as pilot:
-            await pilot.press("f10")
-            await pilot.wait_for_scheduled_animations()
-            assert app.screen.query("#more-video_export")
-            assert await pilot.click("#more-video_export", offset=(3, 0))
+            await open_more_menu(app, pilot)
+            button = app.screen.query_one("#more-video_export", Button)
+            assert await pilot.click(button, offset=(3, 0))
             await choose_local(app, pilot)
             await until(pilot, lambda: bool(app.screen.query("#video-export")))
             form = app.screen
