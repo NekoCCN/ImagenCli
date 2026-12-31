@@ -9,6 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from imagen_cli.domain.models import ProviderProfile
+from imagen_cli.providers.aiapi_network import AIAPINetworkAdapter
 from imagen_cli.providers.automatic1111 import Automatic1111Adapter
 from imagen_cli.providers.base import (
     ProviderFailure,
@@ -399,6 +400,135 @@ def test_martllm_base_url_and_result_links_stay_on_its_host(png_bytes: bytes) ->
         adapter.create(request(target, parameters={"size": "1024x1024"}))
     # The key is never sent to a result link on another host.
     assert calls == ["https://api.martllm.com/v1/images/generations"]
+
+
+def test_aiapi_network_generate_is_synchronous_inline_and_has_no_cancel(png_bytes: bytes) -> None:
+    calls: list[str] = []
+    usage = {"input_tokens": 4, "output_tokens": 1290, "total_tokens": 1294}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(str(req.url))
+        assert req.headers["authorization"] == "Bearer fixture-secret"
+        assert json.loads(req.content) == {
+            "model": "nano-banana-pro", "prompt": "a red kite", "n": 1,
+            "response_format": "b64_json", "aspect_ratio": "16:9",
+        }
+        return httpx.Response(200, json={
+            "data": [{"b64_json": encoded(png_bytes)}], "usage": usage,
+        })
+
+    target = profile("aiapi-network", "images", "https://api.aiapi.network/v1", "nano-banana-pro")
+    adapter = AIAPINetworkAdapter(
+        target, transport=httpx.MockTransport(handler),
+        resolve_credential=lambda ref: "fixture-secret",
+    )
+    result = adapter.create(request(target, parameters={"aspect_ratio": "16:9"}))
+    assert result.artifacts[0].content == png_bytes
+    assert result.usage == usage
+    assert calls == ["https://api.aiapi.network/v1/images/generations"]
+    assert adapter.cancel(object()).state == "unsupported"
+    with pytest.raises(ProviderFailure, match="unsupported"):
+        adapter.poll(object())
+    with pytest.raises(ProviderFailure, match="unsupported"):
+        adapter.fetch(RemoteObservation("succeeded"))
+
+
+def test_aiapi_network_edit_sends_inline_data_uris_and_reads_its_own_file_links(
+    png_bytes: bytes,
+) -> None:
+    calls: list[tuple[str, str]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append((req.method, req.url.path))
+        assert req.headers["authorization"] == "Bearer fixture-secret"
+        if req.method == "POST":
+            body = json.loads(req.content)
+            assert body["model"] == "nano-banana-pro-edit"
+            assert body["image"] == ["data:image/png;base64," + encoded(png_bytes)]
+            assert "mask" not in body
+            return httpx.Response(200, json={
+                "data": [{"url": "https://api.aiapi.network/v1/files/file_1"}],
+            })
+        return httpx.Response(200, content=png_bytes)
+
+    target = profile("aiapi-network", "images", "https://api.aiapi.network", "nano-banana-pro-edit")
+    adapter = AIAPINetworkAdapter(
+        target, transport=httpx.MockTransport(handler),
+        resolve_credential=lambda ref: "fixture-secret",
+    )
+    result = adapter.create(request(target, operation="edit", inputs=(png_bytes,)))
+    assert result.artifacts[0].content == png_bytes
+    assert calls == [("POST", "/v1/images/edits"), ("GET", "/v1/files/file_1")]
+
+
+def test_aiapi_network_refuses_before_sending_and_never_follows_redirects(png_bytes: bytes) -> None:
+    calls: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(req.method)
+        return httpx.Response(307, headers={"location": "https://evil.example.test/"})
+
+    target = profile("aiapi-network", "images", "https://api.aiapi.network/v1", "nano-banana-pro")
+    adapter = AIAPINetworkAdapter(
+        target, transport=httpx.MockTransport(handler),
+        resolve_credential=lambda ref: "fixture-secret",
+    )
+    with pytest.raises(ProviderFailure, match="approval_required"):
+        adapter.create(request(target, authorized=False))
+    # A ratio the model lacks, a field it does not take, an undeclared model,
+    # two edits at once, an edit on a generate model, a mask and an object in a
+    # string field are each refused locally instead of being sent.
+    for refused in (
+        request(target, parameters={"aspect_ratio": "7:3"}),
+        request(target, parameters={"size": "1024x1024"}),
+        request(target, parameters={"aspect_ratio": {}}),
+        request(target, parameters={"count": 11}),
+        request(target, model="vendor/undeclared"),
+        request(
+            target, model="nano-banana-pro-edit", operation="edit",
+            inputs=(png_bytes,), parameters={"count": 2},
+        ),
+        request(target, operation="edit", inputs=(png_bytes,)),
+        request(
+            target, model="nano-banana-pro-edit", operation="edit",
+            inputs=(png_bytes,), mask=png_bytes,
+        ),
+    ):
+        with pytest.raises(ProviderFailure):
+            adapter.create(refused)
+    assert calls == []
+    with pytest.raises(ProviderFailure) as failure:
+        adapter.create(request(target))
+    assert failure.value.type == "outcome_unknown"
+    assert calls == ["POST"]
+
+
+def test_aiapi_network_base_url_and_result_links_stay_on_its_host(png_bytes: bytes) -> None:
+    calls: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(str(req.url))
+        return httpx.Response(200, json={"data": [{"url": "https://evil.example.test/a.png"}]})
+
+    for base_url in ("https://api.aiapi.network:8443/v1", "https://api.aiapi.network/other"):
+        target = profile("aiapi-network", "images", base_url, "z-image-turbo")
+        adapter = AIAPINetworkAdapter(
+            target, transport=httpx.MockTransport(handler),
+            resolve_credential=lambda ref: "fixture-secret",
+        )
+        with pytest.raises(ProviderFailure, match="validation_error"):
+            adapter.create(request(target))
+    assert calls == []
+
+    target = profile("aiapi-network", "images", "https://api.aiapi.network/v1/", "z-image-turbo")
+    adapter = AIAPINetworkAdapter(
+        target, transport=httpx.MockTransport(handler),
+        resolve_credential=lambda ref: "fixture-secret",
+    )
+    with pytest.raises(ProviderFailure, match="provider_error"):
+        adapter.create(request(target, parameters={"size": "1024x1024"}))
+    # The key is never sent to a result link on another host.
+    assert calls == ["https://api.aiapi.network/v1/images/generations"]
 
 
 def test_stability_generate_and_safety_refusal_use_json_multipart(png_bytes: bytes) -> None:

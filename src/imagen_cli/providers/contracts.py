@@ -35,6 +35,9 @@ _CONTRACTS = {
     ("martllm", "images"): ProviderContract(
         "martllm", "images", idempotency_scope="none",
     ),
+    ("aiapi-network", "images"): ProviderContract(
+        "aiapi-network", "images", idempotency_scope="none",
+    ),
 }
 
 
